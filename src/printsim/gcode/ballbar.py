@@ -283,15 +283,14 @@ def _run_zoh_lti(
     u0 = u_cmd[0]
     # Shift coordinates relative to initial rest point u0 so initial state is exactly 0
     du = u_cmd - u0[None, :]
+    bu = du @ B_d.T
+    x_hist = np.empty((n_steps, n_state), dtype=float)
     x = np.zeros(n_state, dtype=float)
-    y_out = np.empty((n_steps, 2), dtype=float)
-    c_t = C_noz.T
     a_t = A_d.T
-    b_t = B_d.T
     for k in range(n_steps):
-        y_out[k] = x @ c_t + du[k] @ D.T + u0
-        x = x @ a_t + du[k] @ b_t
-    return y_out
+        x_hist[k] = x
+        x = x @ a_t + bu[k]
+    return x_hist @ C_noz.T + du @ D.T + u0[None, :]
 
 
 def _resolve_shaper(

@@ -1,0 +1,144 @@
+name: Monolith AWD 300 — Tungsten Capstan + 2.4× Reducer
+description: >-
+  Zero-backlash capstan-driven AWD CoreXY built on the fixed-gantry Monolith 300 chassis:
+  4x Leadshine ELVM4010V48FH 48V 100W 5-pole-pair BLDC servos coupled through 2.44:1 two-stage
+  twin-cable tungsten capstan speed reducers (16mm pinion -> 40mm drum, 0.61mm 7x19 tungsten
+  cable @ 120 N) driving 0.91mm 7x19 tungsten wire-rope gantry loops @ 90 N over 24mm helical-grooved
+  7075-T6 aluminum capstan drums (D/d > 26, fleet angle 1.1 deg, zero tooth shear, zero chordal VFA).
+architecture: corexy
+frame:
+  width_mm: 460
+  depth_mm: 460
+  height_mm: 500
+  profile: extrusion_2020
+  upright_profile: extrusion_4040
+  material: aluminum_6063_t5
+  bracing: rear_cross
+  corner_joint_type: corner_cube
+  enclosed_panels: true
+  top_panel: true
+  panel_mounting: bolted_structural
+  panel_material: aluminum_5052_sheet
+  panel_thickness_mm: 4.0
+  bolt_panels_to_gantry: true
+  gantry_top_clearance_mm: 110.0
+  feet_type: rigid_bolted
+  chamber_temp_c: 25.0
+  chamber_heater_id: monolith_500w_ptc
+  chamber_insulation_mm: 20.0
+  rear_bottom_extrusion: true
+gantry:
+  drive_mode: awd
+  belt_routing: monolith_short
+  double_shear_pulleys: true
+  bracket_material: slm_aluminum
+  x_beam_profile: cf_tube_20x20_carbonara
+  x_beam_material: carbon_fiber_m40j_hm
+  cf_rail_mounting: two_wall_clamped_inserts
+  x_rail_profile: mgn12_hollow_rail
+  y_rail_profile: mgn9_rail
+  rail_material: steel_4140
+  x_rail_mount: front
+  y_rail_mount: inner
+  carriage_mass_g: 175.0
+  stepper_thermal_gasket: ptfe_2mm
+  idler_axial_preload: disc_spring_m5
+  belt:
+    type: capstan_tungsten_0_9mm
+    core: tungsten
+    pulley_teeth: 38
+    pitch_mm: 2.0
+    pretension_n: 90.0
+  capstan:
+    drum_diameter_mm: 24.0
+    termination: clamped_pinned
+    wrap_turns: 3.5
+    drum_material: aluminum_7075
+    groove_style: helical_grooved
+    reducer_enabled: true
+    input_pinion_diameter_mm: 16.0
+    output_drum_diameter_mm: 40.0
+    stage1_cable_type: capstan_tungsten_0_6mm
+    stage1_pretension_n: 120.0
+    stage1_center_distance_mm: 36.0
+    stage1_wrap_turns: 3.5
+    stage1_dual_cable: true
+kinematics:
+  build_volume_mm: [300, 300, 250]
+  max_velocity_mm_s: 1200
+  max_accel_mm_s2: 80000
+  max_z_velocity_mm_s: 25
+  max_z_accel_mm_s2: 300
+  square_corner_velocity_mm_s: 12.0
+  input_shaper: auto
+  shaper_firmware: kalico
+  drive_type: foc_servo
+  servo_vel_bw_hz: 500.0
+  servo_pos_bw_hz: 100.0
+  awd_sync_mode: position_equalizer
+  foc_ff_source: host_table
+  belt_freq_map: true
+  belt_freq_map_residual_spread_pct: 2.0
+  xy_stepper:
+    preset_id: leadshine_elvm4010_48v_servo
+    supply_voltage_v: 48.0
+  z_stepper:
+    name: NEMA17-48mm Cra-Z Leadscrew Z
+    holding_torque_nm: 0.55
+    rated_current_a: 2.0
+    inductance_mh: 2.7
+    supply_voltage_v: 24.0
+    rotor_inertia_kg_m2: 8.2e-6
+    motor_mass_g: 360
+toolhead:
+  preset_id: monolith_toolhead_cpap
+  name: Monolith Toolhead (Belt-Coplanar CPAP + 37:2 Worm)
+  total_mass_g: 218
+  cog_offset_mm: [0, -28.0, -1.5]
+  nozzle_offset_mm: [0, -34.0, -52.0]
+  mount_material: slm_aluminum
+  body_construction: cnc_monoblock
+  internal_stiffness_n_per_mm: 2400.0
+  z_probe_type: static_eddy
+  cpap_blower_id: wm7575_220vac
+  cpap_hose_id_mm: 15.0
+  cpap_pwm_pct: 65.0
+  shared_heatsink_cpap_duct: false
+  envelope_mm: [58, 56, 78]
+  hotend:
+    preset_id: monolith_50mm_hf
+    name: Monolith HF3 45mm+V6 HF Hotend (Al Block, 100W PT1000)
+    mount_style: rigid_4bolt_m3
+    structural_stiffness_n_per_mm: 920.0
+    overall_length_mm: 68.0
+    mass_g: 52.0
+    heater_power_w: 100
+    block_material: aluminum_6061_t6
+    block_mass_g: 22
+    nozzle_material: copper_c110
+    nozzle_diameter_mm: 0.4
+    melt_zone_length_mm: 45
+    heatbreak_material: titanium_grade5
+    heatbreak_length_mm: 10.5
+    heatbreak_wall_mm: 0.25
+    heatbreak_id_mm: 2.0
+    heatsink_thermal_resistance_k_w: 2.4
+    part_cooling_cfm: 24.0
+    max_temp_c: 350
+    ambient_temp_c: 25
+  extruder:
+    type: direct_drive
+    gear_ratio: 18.5
+    max_push_force_n: 120
+    filament_diameter_mm: 1.75
+bed:
+  size_mm: [300, 300]
+  plate_material: atp5_aluminum
+  plate_thickness_mm: 8.0
+  heater_power_w: 750
+  mass_g: 2650
+  z_drive: leadscrew_triple
+  z_rail_profile: mgn12_rail
+  z_leadscrew_type: tr8x4_pom
+  target_temp_c: 100.0
+  mount_type: craz_kinematic_ge5c

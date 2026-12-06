@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import base64
 import inspect
+import json
 import re
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
@@ -15,6 +17,7 @@ from typing import Any, Literal
 import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -75,6 +78,7 @@ from printsim.presets import (
     annotate_z_probes,
     annotate_z_rail_profiles,
     build_catalog_presets_payload,
+    load_preset_by_id,
     load_presets,
 )
 from printsim.schema import (
@@ -581,6 +585,20 @@ def create_app() -> FastAPI:
         cors_kwargs["allow_private_network"] = True
 
     api.add_middleware(CORSMiddleware, **cors_kwargs)
+    api.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
+
+    def _encode_json_bytes(data: Any) -> bytes:
+        return json.dumps(
+            data,
+            separators=(",", ":"),
+            default=lambda o: o.item() if hasattr(o, "item") else str(o),
+        ).encode("utf-8")
+
+    _catalog_cache_bytes: bytes | None = None
+    _hw_cache_bytes: dict[bool, bytes] = {}
+    _sim_cache_lock = threading.Lock()
+    _sim_cache: OrderedDict[tuple[Any, ...], tuple[bytes, dict[str, Any]]] = OrderedDict()
+    _sim_cache_max = 16
 
     @api.middleware("http")
     async def add_private_network_access_header(request: Request, call_next):
@@ -632,8 +650,11 @@ def create_app() -> FastAPI:
         return {"ok": True, "cancelled": True}
 
     @api.get("/api/catalog")
-    def catalog() -> dict:
-        return {
+    def catalog() -> Response:
+        nonlocal _catalog_cache_bytes
+        if _catalog_cache_bytes is not None:
+            return Response(content=_catalog_cache_bytes, media_type="application/json")
+        payload = {
             "materials": [m.model_dump(mode="json") for m in MATERIAL_CATALOG.values()],
             "profiles": annotate_profiles(PROFILE_CATALOG),
             "filaments": [f.model_dump(mode="json") for f in FILAMENT_CATALOG.values()],
@@ -802,13 +823,17 @@ def create_app() -> FastAPI:
             ],
             "presets": build_catalog_presets_payload(),
         }
+        _catalog_cache_bytes = _encode_json_bytes(payload)
+        return Response(content=_catalog_cache_bytes, media_type="application/json")
 
     @api.get("/api/presets/{preset_id}")
     def get_preset(preset_id: str) -> dict:
-        presets = _load_presets(include_test_builds=True)
-        if preset_id not in presets:
-            raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found")
-        spec = presets[preset_id]
+        spec = load_preset_by_id(preset_id)
+        if spec is None:
+            presets = _load_presets(include_test_builds=True)
+            if preset_id not in presets:
+                raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found")
+            spec = presets[preset_id]
         return {
             "id": preset_id,
             "spec": spec.model_dump(mode="json"),
@@ -816,17 +841,28 @@ def create_app() -> FastAPI:
         }
 
     @api.get("/api/assets/hardware")
-    def get_hardware_assets() -> dict[str, Any]:
+    def get_hardware_assets(full: bool = False) -> Response:
+        flag = bool(full)
+        cached_bytes = _hw_cache_bytes.get(flag)
+        if cached_bytes is not None:
+            return Response(content=cached_bytes, media_type="application/json")
         try:
             from printsim.cad_assets.registry import list_hardware_assets
+
+            try:
+                data = list_hardware_assets(include_explicit_joint_report=flag)
+            except TypeError:
+                data = list_hardware_assets()
         except ImportError:
-            return {
+            data = {
                 "hotends": {},
                 "toolheads": {},
                 "assemblies": {},
                 "gantry_brackets": {},
             }
-        return list_hardware_assets()
+        encoded = _encode_json_bytes(data)
+        _hw_cache_bytes[flag] = encoded
+        return Response(content=encoded, media_type="application/json")
 
     @api.get("/api/assets/hardware/{category}/{asset_id}/visual.glb")
     def get_hardware_asset_visual_glb(category: str, asset_id: str) -> FileResponse:
@@ -858,7 +894,7 @@ def create_app() -> FastAPI:
         )
 
     @api.post("/api/simulate")
-    def run_simulation(req: SimulateRequest) -> dict:
+    def run_simulation(req: SimulateRequest) -> Response:
         if req.spec is not None:
             spec = req.spec
         elif req.yaml_text:
@@ -869,6 +905,32 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=422, detail=f"Invalid YAML spec: {exc}") from exc
         else:
             raise HTTPException(status_code=422, detail="Provide either 'spec' or 'yaml_text'")
+
+        cache_key = (
+            spec.model_dump_json(),
+            req.gcode_text,
+            tuple(float(v) for v in req.toolhead_rel_pos),
+            str(req.filament_id),
+            int(req.panel_mesh_n),
+            int(req.bed_mesh_n),
+            None if req.accel_override_mm_s2 is None else float(req.accel_override_mm_s2),
+            bool(req.include_toolpath_segments),
+        )
+        cached_hit: tuple[bytes, dict[str, Any]] | None = None
+        with _sim_cache_lock:
+            hit = _sim_cache.get(cache_key)
+            if hit is not None:
+                _sim_cache.move_to_end(cache_key)
+                cached_hit = hit
+
+        if cached_hit is not None:
+            cached_bytes, cached_payload = cached_hit
+            if req.record_studio_session:
+                try:
+                    record_simulation(spec, cached_payload, req.toolhead_rel_pos, req.filament_id)
+                except Exception:
+                    pass
+            return Response(content=cached_bytes, media_type="application/json")
 
         try:
             report = evaluate_printer(
@@ -883,12 +945,18 @@ def create_app() -> FastAPI:
             payload = report.to_dict(include_toolpath_segments=req.include_toolpath_segments)
             payload["spec"] = spec.model_dump(mode="json")
             payload["yaml_text"] = spec.to_yaml()
+            encoded = _encode_json_bytes(payload)
+            with _sim_cache_lock:
+                _sim_cache[cache_key] = (encoded, payload)
+                _sim_cache.move_to_end(cache_key)
+                while len(_sim_cache) > _sim_cache_max:
+                    _sim_cache.popitem(last=False)
             if req.record_studio_session:
                 try:
                     record_simulation(spec, payload, req.toolhead_rel_pos, req.filament_id)
                 except Exception:
                     pass
-            return payload
+            return Response(content=encoded, media_type="application/json")
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

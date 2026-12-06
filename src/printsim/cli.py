@@ -2884,6 +2884,148 @@ def parse_shaper_output_cmd(
     print(yaml.safe_dump({"measured": measured}, sort_keys=False, default_flow_style=None).rstrip())
 
 
+@app.command("flow-benchmark")
+def flow_benchmark_cmd(
+    manifest: Optional[Path] = typer.Option(
+        None, "--manifest", "-m", help="Path to curated hotend flow benchmark YAML manifest"
+    ),
+    split: Optional[str] = typer.Option(
+        None, "--split", help="Filter flow cases to calibration or holdout"
+    ),
+    save: Optional[Path] = typer.Option(
+        None, "--save", help="Save JSON benchmark snapshot to this path for later regression checks"
+    ),
+    compare: Optional[Path] = typer.Option(
+        None, "--compare", exists=True, help="Compare current run against a saved baseline JSON snapshot"
+    ),
+    max_regression_pp: float = typer.Option(
+        0.5,
+        "--max-regression-pp",
+        help="With --compare: exit 1 if overall/holdout/force-curve MAPE regresses by more than this many pp",
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Emit JSON benchmark report"),
+) -> None:
+    """Validate PrintSim's 2D hotend melt-flow PDE against primary literature & controlled benchmarks."""
+    from printsim.kb.hotend_flow_benchmarks import (
+        compare_flow_benchmark_reports,
+        run_hotend_flow_benchmarks,
+        save_flow_benchmark_report,
+    )
+
+    rep = run_hotend_flow_benchmarks(manifest_path=manifest, split_filter=split)
+    if save is not None:
+        save_flow_benchmark_report(rep, save)
+
+    cmp_res = None
+    if compare is not None:
+        baseline = json.loads(compare.read_text(encoding="utf-8"))
+        cmp_res = compare_flow_benchmark_reports(rep, baseline, max_regression_pp=max_regression_pp)
+        rep["comparison"] = cmp_res
+
+    if json_out:
+        print(json.dumps(rep, indent=2))
+        if cmp_res is not None and not cmp_res["ok"]:
+            raise typer.Exit(code=1)
+        return
+
+    s = rep["summary"]
+    console.print(
+        f"[bold cyan]PrintSim Hotend Melt-Flow Benchmark[/bold cyan]  "
+        f"Overall Flow MAPE: [bold]{s['flow_overall_mape_pct']:.1f}%[/bold] "
+        f"(Cal n={s['flow_calibration_n']}: {s['flow_calibration_mape_pct']:.1f}%, "
+        f"Holdout n={s['flow_holdout_n']}: {s['flow_holdout_mape_pct']:.1f}%) | "
+        f"Force Curves: {s['force_curves_mean_mape_pct']:.1f}% | "
+        f"CFD MAE: {s['cfd_mean_temp_mae_c']:.1f} °C | "
+        f"Power MAE: {s['power_duty_mae_pp']:.1f} pp | "
+        f"Sweeps Dir: {s['sweeps_direction_ok']}/{s['sweeps_total']}"
+    )
+
+    fc_tbl = Table(title="1. Force Curves & X-ray CT Air Gap (Zero-Fit Literature)", show_header=True)
+    fc_tbl.add_column("Dataset")
+    fc_tbl.add_column("Split")
+    fc_tbl.add_column("Points", justify="right")
+    fc_tbl.add_column("MAPE %", justify="right")
+    fc_tbl.add_column("CT Wetted % (Pred / Meas)")
+    for r in rep["force_curves"]:
+        ct_str = (
+            ", ".join(f"{c['u_fil_mm_s']:.1f}mm/s: {c['predicted_wetted_pct']:.0f}/{c['measured_wetted_pct']:.0f}%" for c in r["ct_wetted"])
+            if r["ct_wetted"]
+            else "—"
+        )
+        fc_tbl.add_row(r["name"], r["split"], str(r["n_points"]), f"{r['mape_pct']:.1f}%", ct_str)
+    console.print(fc_tbl)
+
+    cfd_tbl = Table(title="2. 3D Navier-Stokes CFD & Calorimetry Checks", show_header=True)
+    cfd_tbl.add_column("Check")
+    cfd_tbl.add_column("Split")
+    cfd_tbl.add_column("Predicted", justify="right")
+    cfd_tbl.add_column("Measured / CFD", justify="right")
+    cfd_tbl.add_column("Error", justify="right")
+    for r in rep["cfd_checks"]:
+        cfd_tbl.add_row(
+            r["name"],
+            r["split"],
+            f"{r['predicted_mean_c']:.1f}°C (core {r['predicted_core_c']:.1f}°C)",
+            f"{r['expected_mean_c']:.1f}°C (core {r['expected_core_c']:.1f}°C)",
+            f"{r['mean_err_c']:+.1f}°C",
+        )
+    for r in rep["power_checks"]:
+        cfd_tbl.add_row(
+            r["name"],
+            r["split"],
+            f"{r['predicted_duty_pct']:.1f}% ({r['idle_power_w']:.1f}W)",
+            f"{r['expected_duty_pct']:.1f}%",
+            f"{r['err_pp']:+.1f} pp",
+        )
+    console.print(cfd_tbl)
+
+    fl_tbl = Table(title="3. Volumetric Flow Benchmarks (Calibration vs Holdout)", show_header=True)
+    fl_tbl.add_column("Case")
+    fl_tbl.add_column("Split")
+    fl_tbl.add_column("Meas", justify="right")
+    fl_tbl.add_column("Pred", justify="right")
+    fl_tbl.add_column("Err%", justify="right")
+    fl_tbl.add_column("Limit", justify="left")
+    fl_tbl.add_column("F / M / P", justify="right")
+    fl_tbl.add_column("Ttip / Tcore", justify="right")
+    for r in rep["flow_cases"]:
+        fl_tbl.add_row(
+            r["name"],
+            r["split"],
+            f"{r['measured_mm3_s']:.1f}",
+            f"{r['predicted_mm3_s']:.1f}",
+            f"{r['err_pct']:+.1f}%",
+            r["limiting_factor"],
+            f"{r['q_force_mm3_s']:.0f}/{r['q_melt_mm3_s']:.0f}/{r['q_power_mm3_s']:.0f}",
+            f"{r['nozzle_tip_temp_c']:.0f}/{r['melt_exit_core_temp_c']:.0f}°C",
+        )
+    console.print(fl_tbl)
+
+    sw_tbl = Table(title="4. Controlled Same-Machine A/B Sweeps", show_header=True)
+    sw_tbl.add_column("Sweep")
+    sw_tbl.add_column("Meas Ratio", justify="right")
+    sw_tbl.add_column("Pred Ratio", justify="right")
+    sw_tbl.add_column("Ratio Err", justify="right")
+    sw_tbl.add_column("Dir OK")
+    for r in rep["sweeps"]:
+        sw_tbl.add_row(
+            r["name"],
+            f"{r['measured_ratio']:.2f}x",
+            f"{r['predicted_ratio']:.2f}x",
+            f"{r['ratio_err_pct']:+.1f}%",
+            "[green]YES[/green]" if r["direction_ok"] else "[red]NO[/red]",
+        )
+    console.print(sw_tbl)
+
+    if cmp_res is not None:
+        if cmp_res["ok"]:
+            console.print(f"[green]Baseline comparison PASSED[/green]: {cmp_res['deltas']}")
+        else:
+            for msg in cmp_res["regressions"]:
+                console.print(f"[red]REGRESSION:[/red] {msg}")
+            raise typer.Exit(code=1)
+
+
 @app.command("recommend-motors")
 def recommend_motors_cmd(
     spec_path: Path = typer.Argument(..., help="Path to printer YAML specification"),

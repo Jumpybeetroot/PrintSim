@@ -121,6 +121,10 @@ def _plane_stress_constitutive(
     return d_m, d_b, d_s, e_mem_h
 
 
+_MITC4_MATRIX_CACHE: dict[tuple, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+_MITC4_MATRIX_CACHE_MAX = 256
+
+
 def mitc4_shell_matrices(
     coords_3d: np.ndarray,
     e_pa: float,
@@ -147,6 +151,24 @@ def mitc4_shell_matrices(
         raise ValueError("e_pa must be positive")
     if not (-0.5 < nu < 0.5):
         raise ValueError(f"Poisson ratio nu={nu} out of valid range (-0.5, 0.5)")
+
+    c0 = coords_3d[0]
+    rel = coords_3d[1:] - c0
+    cache_key = (
+        round(float(rel[0, 0]), 9), round(float(rel[0, 1]), 9), round(float(rel[0, 2]), 9),
+        round(float(rel[1, 0]), 9), round(float(rel[1, 1]), 9), round(float(rel[1, 2]), 9),
+        round(float(rel[2, 0]), 9), round(float(rel[2, 1]), 9), round(float(rel[2, 2]), 9),
+        float(e_pa),
+        float(nu),
+        float(thickness_m),
+        float(areal_mass_kg_m2),
+        None if d_bend_nm is None else float(d_bend_nm),
+        None if g_transverse_h_n_m is None else float(g_transverse_h_n_m),
+        None if e_mem_h_n_m is None else float(e_mem_h_n_m),
+    )
+    cached = _MITC4_MATRIX_CACHE.get(cache_key)
+    if cached is not None:
+        return cached[0].copy(), cached[1].copy(), cached[2].copy()
 
     r_mat, xy, _ = mitc4_local_frame(coords_3d)
     x = xy[:, 0]
@@ -318,7 +340,10 @@ def mitc4_shell_matrices(
     for k in range(4):
         f_grav[6 * k + 2] = nodal_w
 
-    return k_glob, m_glob, f_grav
+    if len(_MITC4_MATRIX_CACHE) >= _MITC4_MATRIX_CACHE_MAX:
+        _MITC4_MATRIX_CACHE.clear()
+    _MITC4_MATRIX_CACHE[cache_key] = (k_glob, m_glob, f_grav)
+    return k_glob.copy(), m_glob.copy(), f_grav.copy()
 
 
 def mitc4_shell_von_mises_mpa(

@@ -699,6 +699,30 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Groove-collar radial play varies dramatically with printed vs machined clamp fit and axial retention."
             ),
         },
+        "e3d_volcano": {
+            "trust_pct": 74,
+            "basis": (
+                "E3D Classics Volcano datasheet (49 g dressed, 70.8 mm OAL, 21.0 mm melt zone, 40 W Al block) "
+                "and PrintDB components/hotends/e3d-volcano; volumetric flow validated against E3D 0.4 mm (20 mm³/s) "
+                "and CNC Kitchen controlled Hemera 0.6/1.0 mm brass sweeps (30 / 45 mm³/s PLA)."
+            ),
+            "caveat": (
+                "Groove-collar radial stiffness (36 N/mm estimated from V6 beam scaling over +8.5 mm longer lower block) "
+                "lacks a dedicated Tet4 CAD superelement."
+            ),
+        },
+        "bambu_x1_hotend": {
+            "trust_pct": 76,
+            "basis": (
+                "Bambu Lab X1/P1 complete hotend datasheet & PrintDB components/hotends/bambu-x1-hotend "
+                "(26 g dressed, 47.3 mm OAL, 16.5 mm melt zone, 48 W ceramic plate, monolithic hardened-steel nozzle); "
+                "flow anchored to Bambu official rating (21–24 mm³/s) and CNC Kitchen stock vs CHT tests (22 vs 33 mm³/s PLA)."
+            ),
+            "caveat": (
+                "Cantilever tip stiffness (280 N/mm estimated for 2-bolt M3 front flange + thin Ti throat) "
+                "is not yet backed by a baked Tet4 CAD superelement."
+            ),
+        },
         "e3d_revo_voron": {
             "trust_pct": 64,
             "basis": (
@@ -1018,6 +1042,86 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             ),
             "caveat": (
                 "Theoretical upper-bound capstan/band model with zero CoreXY ADXL validation; requires >=38 mm crowned pulleys and high-RPM servo drives."
+            ),
+        },
+        "capstan_ss_7x19_0_8mm": {
+            "trust_pct": 48,
+            "basis": (
+                "Carl Stahl Sava / Loos 7×19 AISI 304 stainless wire rope (0.80 mm OD, EA = 25.0 kN, 2.32 g/m, D/d >= 25), "
+                "Costello wire-rope EI and settling crimp, Werkmeister-Slocum (2007) wrap-arc coupling compliance, and Euler-Eytelwein traction."
+            ),
+            "caveat": (
+                "Theoretical on CoreXY 3D printers with zero ADXL shaper validation; requires >=20 mm grooved drums and <=2.0 deg fleet angle."
+            ),
+        },
+        "capstan_ss_7x19_1_2mm": {
+            "trust_pct": 48,
+            "basis": (
+                "Carl Stahl Sava / Loos 7×19 AISI 304 stainless wire rope (1.20 mm / 3/64 in OD, EA = 56.0 kN, 5.20 g/m, D/d >= 25), "
+                "Costello wire-rope EI, Werkmeister-Slocum (2007) wrap-arc compliance, and Euler-Eytelwein traction."
+            ),
+            "caveat": (
+                "Theoretical on CoreXY 3D printers with zero ADXL validation; >=30 mm sheaves require custom XY-joints or a capstan speed reducer."
+            ),
+        },
+        "capstan_tungsten_0_6mm": {
+            "trust_pct": 46,
+            "basis": (
+                "Sava / Asahi Intecc 7×19 drawn tungsten wire rope (0.61 mm / 0.024 in OD, E_w = 405 GPa -> EA = 30.7 kN, 3.28 g/m, D/d >= 25), "
+                "Costello wire-rope EI, Drucker-Tachau outer-wire bending stress, and Werkmeister-Slocum wrap-arc compliance."
+            ),
+            "caveat": (
+                "Theoretical Costello-scaled tungsten cable model with zero 3D-printer ADXL validation; specialty cable requiring careful swaged terminations."
+            ),
+        },
+        "capstan_tungsten_0_9mm": {
+            "trust_pct": 46,
+            "basis": (
+                "Sava / Asahi Intecc 7×19 drawn tungsten wire rope (0.91 mm / 0.036 in OD, E_w = 405 GPa -> EA = 68.2 kN, 7.30 g/m, D/d >= 25), "
+                "Costello wire-rope EI, Drucker-Tachau outer-wire bending stress, and Werkmeister-Slocum wrap-arc compliance."
+            ),
+            "caveat": (
+                "Theoretical Costello-scaled tungsten cable model with zero 3D-printer ADXL validation; requires >=22.8 mm grooved drums and <=2.0 deg fleet angle."
+            ),
+        },
+        "capstan_tungsten_1_2mm": {
+            "trust_pct": 45,
+            "basis": (
+                "Sava 7×49 ultra-flex 343-wire tungsten robotic cable (1.20 mm OD, EA = 100.6 kN, 11.75 g/m, Sava D/d >= 18 -> >=21.6 mm), "
+                "Costello wire-rope EI, Drucker-Tachau outer-wire bending stress, and Werkmeister-Slocum wrap-arc compliance."
+            ),
+            "caveat": (
+                "Theoretical upper-bound robotic cable model with zero 3D-printer ADXL validation; high cost and strict groove-edge quality requirements."
+            ),
+        },
+        "capstan_dyneema_sk99_1_0mm": {
+            "trust_pct": 46,
+            "basis": (
+                "Marlow / Liros 12-strand pre-stretched Dyneema SK99 HMPE braid (1.0 mm OD, 0.90 g/m, working EA = 42.0 kN, D/d >= 10), "
+                "Werkmeister-Slocum wrap-arc compliance, Euler-Eytelwein low-friction slip check (mu ~ 0.10), and negative axial CTE (-12 ppm/K)."
+            ),
+            "caveat": (
+                "Theoretical on CoreXY printers with zero ADXL validation; permanent preload creep and thermal softening above 45-60 C require re-tensioning."
+            ),
+        },
+        "capstan_dyneema_dm20_1_2mm": {
+            "trust_pct": 47,
+            "basis": (
+                "Avient / DSM Dyneema DM20 creep-engineered 12-strand HMPE braid (1.2 mm OD, 1.25 g/m, working EA = 48.0 kN, D/d >= 10), "
+                "Werkmeister-Slocum wrap-arc compliance, Euler-Eytelwein traction check (mu ~ 0.11), and negative axial CTE (-12 ppm/K)."
+            ),
+            "caveat": (
+                "Theoretical on CoreXY printers with zero ADXL validation; room-temp creep is suppressed vs SK99, but still limited to <=55-65 C chambers."
+            ),
+        },
+        "capstan_vectran_1_0mm": {
+            "trust_pct": 47,
+            "basis": (
+                "Kuraray Vectran HT/UM LCP 12-strand braided cord (1.0 mm OD, 1.15 g/m, working EA = 38.0 kN, zero creep, 150 C rating, D/d >= 10), "
+                "Werkmeister-Slocum wrap-arc compliance, Euler-Eytelwein traction (mu ~ 0.18), and axial CTE (-4.8 ppm/K)."
+            ),
+            "caveat": (
+                "Theoretical on CoreXY printers with zero ADXL validation; requires bedding-in preload cycle and UV-shielded / burr-free sheaves."
             ),
         },
     },

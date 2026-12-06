@@ -1457,26 +1457,54 @@ def _format_part_field_entry(
     normalized: bool = False,
 ) -> dict[str, Any] | None:
     """Evaluate ``rec.recover_field(q_b)`` + ``rec.recover(q_b)`` into the canonical part-field dict."""
-    f_data = rec.recover_field(q_b)
-    if not f_data:
-        return None
-
-    flex_list = f_data["flex_um"]
-    stress_list = f_data["stress_mpa"]
-    sp_idx_list = f_data["subpart_idx"]
+    if hasattr(rec, "_recover_field_arrays"):
+        raw = rec._recover_field_arrays(q_b)
+        if raw is None:
+            return None
+        fl_arr, st_arr, max_flex_raw, max_vm_raw = raw
+        flex_list = fl_arr.tolist()
+        stress_list = st_arr.tolist()
+        points_mm = rec._cached_points_mm_list()
+        sp_idx_list = rec._cached_subpart_idx_list()
+        idx_arr = (
+            rec.field_subpart_idx
+            if getattr(rec, "field_subpart_idx", None) is not None
+            else np.empty(0, dtype=np.int64)
+        )
+        source_str = "cad_3d_tet4"
+        max_flex_um = round(max_flex_raw, 3)
+        max_stress_mpa = round(max_vm_raw, 3)
+    else:
+        f_data = rec.recover_field(q_b)
+        if not f_data:
+            return None
+        flex_list = f_data["flex_um"]
+        stress_list = f_data["stress_mpa"]
+        points_mm = f_data["points_mm"]
+        sp_idx_list = f_data["subpart_idx"]
+        fl_arr = np.asarray(flex_list, dtype=np.float64)
+        st_arr = np.asarray(stress_list, dtype=np.float64)
+        idx_arr = np.asarray(sp_idx_list, dtype=np.int64) if sp_idx_list else np.empty(0, dtype=np.int64)
+        source_str = f_data["source"]
+        max_flex_um = float(f_data["max_flex_um"])
+        max_stress_mpa = float(f_data["max_stress_mpa"])
 
     subparts_out: list[dict[str, Any]] = []
     if hasattr(rec, "recover"):
         raw_subparts = rec.recover(q_b)
-        fl_arr = np.asarray(flex_list, dtype=np.float64)
-        st_arr = np.asarray(stress_list, dtype=np.float64)
-        idx_arr = np.asarray(sp_idx_list, dtype=np.int64) if sp_idx_list else np.empty(0, dtype=np.int64)
+        n_pts = len(fl_arr)
+        has_idx = len(idx_arr) == n_pts and n_pts > 0
         for sp_i, sp in enumerate(raw_subparts):
-            mask = (idx_arr == sp_i) if len(idx_arr) == len(fl_arr) else None
-            pt_count = int(np.sum(mask)) if mask is not None else 0
+            if has_idx:
+                mask = idx_arr == sp_i
+                pt_count = int(np.count_nonzero(mask))
+            else:
+                mask = None
+                pt_count = 0
             if mask is not None and pt_count > 0:
-                sp_max_stress = round(float(np.max(st_arr[mask])), 3)
-                sp_mean_stress = round(float(np.mean(st_arr[mask])), 3)
+                st_sub = st_arr[mask]
+                sp_max_stress = round(float(np.max(st_sub)), 3)
+                sp_mean_stress = round(float(np.mean(st_sub)), 3)
                 sp_max_flex = round(float(np.max(fl_arr[mask])), 3)
             else:
                 sp_max_stress = float(sp["stress_mpa"])
@@ -1500,25 +1528,24 @@ def _format_part_field_entry(
             )
 
     entry: dict[str, Any] = {
-        "source": f_data["source"],
+        "source": source_str,
         "asset_id": str(asset_id),
         "label": str(label),
         "node_ids": [str(node_ids[0]), str(node_ids[1])],
-        "points_mm": f_data["points_mm"],
+        "points_mm": points_mm,
         "flex_um": flex_list,
         "stress_mpa": stress_list,
-        "max_flex_um": float(f_data["max_flex_um"]),
-        "max_stress_mpa": float(f_data["max_stress_mpa"]),
+        "max_flex_um": max_flex_um,
+        "max_stress_mpa": max_stress_mpa,
         "subpart_idx": sp_idx_list,
         "subparts": subparts_out,
     }
     if normalized:
-        fl = np.asarray(flex_list, dtype=np.float64)
-        st = np.asarray(stress_list, dtype=np.float64)
-        fl_max = float(np.max(fl)) if len(fl) > 0 else 0.0
-        st_max = float(np.max(st)) if len(st) > 0 else 0.0
-        entry["flex_norm"] = np.round(fl / fl_max, 3).tolist() if fl_max > 1e-12 else [0.0] * len(fl)
-        entry["strain_norm"] = np.round(st / st_max, 3).tolist() if st_max > 1e-12 else [0.0] * len(st)
+        n_pts = len(fl_arr)
+        fl_max = float(np.max(fl_arr)) if n_pts > 0 else 0.0
+        st_max = float(np.max(st_arr)) if n_pts > 0 else 0.0
+        entry["flex_norm"] = np.round(fl_arr / fl_max, 3).tolist() if fl_max > 1e-12 else [0.0] * n_pts
+        entry["strain_norm"] = np.round(st_arr / st_max, 3).tolist() if st_max > 1e-12 else [0.0] * n_pts
     return entry
 
 

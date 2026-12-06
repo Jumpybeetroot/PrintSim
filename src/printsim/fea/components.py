@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -1572,6 +1572,17 @@ def belt_flexural_rigidity_nm2(
         w_m = max(float(belt.width_mm), 1.0) * 1e-3
         t_m = max(float(belt.band_thickness_mm or 0.051), 0.01) * 1e-3
         return float(e_pa * w_m * (t_m**3) / 12.0)
+    if belt.body_material in ("wire_rope", "fiber_braid"):
+        from printsim.fea.capstan import wire_rope_flexural_rigidity_nm2
+
+        d_m = max(float(belt.cable_diameter_mm or belt.width_mm), 0.1) * 1e-3
+        e_pa = float(belt.catalog_entry.get("youngs_modulus_pa", 193.0e9))
+        return wire_rope_flexural_rigidity_nm2(
+            outer_diam_m=d_m,
+            wire_modulus_pa=e_pa,
+            construction=belt.wire_construction or "7x19",
+            body_material=belt.body_material,
+        )
     profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
     ret = belt.tooth_modulus_retention(chamber_temp_c)
     return pitch_cell_flexural_rigidity_nm2(
@@ -1606,6 +1617,26 @@ def belt_damping_ratio(
             u_slack = max(0.0, min(1.0, (0.45 - float(slack_margin_ratio)) / 0.85))
             z_slack = 0.030 * u_slack
         return float(min(0.18, z_base + z_low_t + z_slack))
+    if belt.body_material == "wire_rope":
+        # Costello / Raoof inter-wire Coulomb micro-slip hysteresis in 7x19 / 7x49 stranded ropes
+        z_base = 0.022
+        z_low_t = 0.012 * math.exp(-t0 / 12.0)
+        z_slack = 0.0
+        if slack_margin_ratio < 0.45:
+            u_slack = max(0.0, min(1.0, (0.45 - float(slack_margin_ratio)) / 0.85))
+            z_slack = 0.035 * u_slack
+        return float(min(0.18, z_base + z_low_t + z_slack))
+    if belt.body_material == "fiber_braid":
+        # 12-strand UHMWPE / Vectran braided cord inter-fiber friction + thermal rise for UHMWPE
+        z_base = 0.028 if belt.core == "vectran" else 0.030
+        ret = belt.tooth_modulus_retention(chamber_temp_c)
+        z_temp = 0.030 * max(0.0, 1.0 - ret)
+        z_low_t = 0.016 * math.exp(-t0 / 14.0)
+        z_slack = 0.0
+        if slack_margin_ratio < 0.45:
+            u_slack = max(0.0, min(1.0, (0.45 - float(slack_margin_ratio)) / 0.85))
+            z_slack = 0.040 * u_slack
+        return float(min(0.18, z_base + z_temp + z_low_t + z_slack))
     # Calibrated to Ling et al. (2020) DMA (tan delta ~0.06-0.08) & CoreXY ADXL damping
     if belt.core == "aramid":
         z_base = 0.052
@@ -1646,6 +1677,10 @@ def belt_crimp_factor(
     """
     if belt.body_material == "steel_band":
         return 1.0
+    if belt.body_material in ("wire_rope", "fiber_braid"):
+        from printsim.fea.capstan import capstan_crimp_factor
+
+        return capstan_crimp_factor(belt.body_material, tension_n, secant=secant)
     profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
     ret = belt.tooth_modulus_retention(chamber_temp_c)
     e_seat = max(float(belt.elastomer_seating_factor), 0.1)
@@ -1660,9 +1695,16 @@ def belt_crimp_factor(
     )
 
 
-# Axial thermal expansion of the belt tension member (1/K): E-glass cord, para-aramid (negative
-# along the fibre), and carbon-steel cord.
-BELT_CORD_CTE_1_K: dict[str, float] = {"fiberglass": 5.0e-6, "aramid": -2.0e-6, "steel": 11.5e-6}
+# Axial thermal expansion of the belt/cable tension member (1/K): E-glass cord, para-aramid,
+# carbon-steel belt cord, tungsten wire rope, UHMWPE/Dyneema (negative), and Vectran LCP (negative).
+BELT_CORD_CTE_1_K: dict[str, float] = {
+    "fiberglass": 5.0e-6,
+    "aramid": -2.0e-6,
+    "steel": 11.5e-6,
+    "tungsten": 4.5e-6,
+    "uhmwpe": -12.0e-6,
+    "vectran": -4.8e-6,
+}
 
 
 def belt_thermal_tension_delta_n(spec: PrinterSpec, axis: str = "X") -> float:
@@ -1682,7 +1724,10 @@ def belt_thermal_tension_delta_n(spec: PrinterSpec, axis: str = "X") -> float:
     if abs(d_temp) < 1e-9:
         return 0.0
     alpha_frame = float(get_material(spec.frame.material).thermal_expansion_1_k)
-    alpha_cord = BELT_CORD_CTE_1_K.get(belt.core, 5.0e-6)
+    if belt.body_material in ("wire_rope", "steel_band") and belt.core == "steel":
+        alpha_cord = 16.5e-6  # AISI 301/304 austenitic stainless steel CTE
+    else:
+        alpha_cord = BELT_CORD_CTE_1_K.get(belt.core, 5.0e-6)
     t0 = float(belt.pretension_n)
     cold_factor = belt_crimp_factor(belt, t0, t_set, secant=True)
     # Work in strain multiplied by static EA. Since the secant factor is <= 1,
@@ -1730,7 +1775,24 @@ def belt_tangent_ea_fn(
     """
     if belt.body_material == "steel_band":
         ea_const = max(float(ea_override_n), 100.0)
-        return lambda _tension_n: ea_const
+
+        def _ea_steel(_tension_n: float) -> float:
+            return ea_const
+
+        _ea_steel._cache_key = ("steel_band", round(ea_const, 6))  # type: ignore[attr-defined]
+        return _ea_steel
+    if belt.body_material in ("wire_rope", "fiber_braid"):
+        from printsim.fea.capstan import capstan_crimp_factor
+
+        bm_cap = belt.body_material
+        ea_base = max(float(ea_override_n), 100.0)
+        ret_cap = belt.tooth_modulus_retention(float(chamber_temp_c))
+
+        def _ea_capstan(tension_n: float) -> float:
+            return max(ea_base * ret_cap * capstan_crimp_factor(bm_cap, tension_n), 100.0)
+
+        _ea_capstan._cache_key = (bm_cap, round(ea_base, 6), round(ret_cap, 6))  # type: ignore[attr-defined]
+        return _ea_capstan
     ret_t = belt.tooth_modulus_retention(float(chamber_temp_c))
     profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
     width_mm = float(belt.width_mm)
@@ -1749,6 +1811,14 @@ def belt_tangent_ea_fn(
         )
         return max(ea_override * c_t * e_seat, 100.0)
 
+    _ea._cache_key = (  # type: ignore[attr-defined]
+        profile_family,
+        round(width_mm, 4),
+        core,
+        round(ret_t, 8),
+        round(e_seat, 8),
+        round(ea_override, 6),
+    )
     return _ea
 
 
@@ -1799,6 +1869,8 @@ def belt_effective_ea_n(
     elastomer_seating = max(float(belt.elastomer_seating_factor), 0.1)
 
     ea_raw = float(ea_override_n) if ea_override_n is not None else belt.stiffness_ea_n
+    if belt.body_material == "fiber_braid":
+        ea_raw *= belt.tooth_modulus_retention(chamber_temp_c)
     ea_cord = max(ea_raw * crimp_factor * elastomer_seating, 1.0)
 
     # 2. Pulley-wrap bending transitions, each at its own pulley's cord-line radius
@@ -1830,6 +1902,7 @@ def gerbert_tooth_mesh_stiffness_n_m(
     ea_eff_n: float,
     chamber_temp_c: float = 25.0,
     tooth_shear_override: float | None = None,
+    capstan: Any | None = None,
 ) -> float:
     """Gerbert (1972) discrete spring-chain tooth-mesh stiffness backed by 3D Tet10 pitch-cell FEA.
 
@@ -1838,14 +1911,77 @@ def gerbert_tooth_mesh_stiffness_n_m(
     Ling et al. (2020) DMA filled-EPDM small-strain dynamic storage-modulus stiffening
     (``EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR = 1.45`` at 40-150 Hz vs quasi-static Shore 75A), and
     thermal elastomer modulus retention, while honoring explicit user ``tooth_shear_override``.
+    For capstan media (``wire_rope``, ``fiber_braid``, or friction-wrapped ``steel_band``),
+    returns the Werkmeister & Slocum (2007) wrap-arc capstan coupling stiffness ``1 / C_wrap``.
     """
     if belt.body_material == "steel_band":
-        # Direct pinned/clamped stainless steel capstan drive: zero elastomer tooth shear.
-        base_rigid = 1.0e9
+        termination = str(getattr(capstan, "termination", "clamped_pinned")) if capstan is not None else "clamped_pinned"
+        if termination == "clamped_pinned":
+            # Direct pinned/clamped stainless steel capstan drive: zero elastomer tooth shear.
+            base_rigid = 1.0e9
+            if tooth_shear_override is not None:
+                base_k = max(float(belt.tooth_shear_k_n_per_m_mm), 1.0)
+                return float(base_rigid * (max(float(tooth_shear_override), 1.0) / base_k))
+            return base_rigid
+        from printsim.fea.capstan import (
+            capstan_drum_friction_coeff,
+            werkmeister_slocum_capstan_stiffness_n_m,
+        )
+
+        t_m = float(belt.band_thickness_mm or 0.051) * 1e-3
+        d_root_m = (
+            float(capstan.drum_diameter_mm) * 1e-3
+            if capstan is not None and capstan.drum_diameter_mm is not None
+            else max(float(belt.pitch_diameter_mm) * 1e-3 - t_m, 0.004)
+        )
+        r_eff = 0.5 * (d_root_m + t_m)
+        mu_eff = capstan_drum_friction_coeff(
+            "steel_band",
+            str(belt.core),
+            str(getattr(capstan, "drum_material", "aluminum_7075")),
+            str(getattr(capstan, "groove_style", "smooth_crowned")),
+            friction_override=getattr(capstan, "drum_friction_coeff", None),
+            cable_type=str(belt.type),
+        )
+        wrap_turns = float(getattr(capstan, "wrap_turns", 2.5)) if capstan is not None else 2.5
+        return werkmeister_slocum_capstan_stiffness_n_m(
+            ea_n=max(float(ea_eff_n), 100.0),
+            effective_radius_m=r_eff,
+            mu_eff=mu_eff,
+            wrap_turns=wrap_turns,
+        )
+    if belt.body_material in ("wire_rope", "fiber_braid"):
+        from printsim.fea.capstan import (
+            capstan_drum_friction_coeff,
+            werkmeister_slocum_capstan_stiffness_n_m,
+        )
+
+        d_cable_m = float(belt.cable_diameter_mm or belt.width_mm) * 1e-3
+        d_root_m = (
+            float(capstan.drum_diameter_mm) * 1e-3
+            if capstan is not None and capstan.drum_diameter_mm is not None
+            else max(float(belt.pitch_diameter_mm) * 1e-3 - d_cable_m, 0.004)
+        )
+        r_eff = 0.5 * (d_root_m + d_cable_m)
+        mu_eff = capstan_drum_friction_coeff(
+            belt.body_material,
+            str(belt.core),
+            str(getattr(capstan, "drum_material", "aluminum_7075")) if capstan is not None else "aluminum_7075",
+            str(getattr(capstan, "groove_style", "helical_grooved")) if capstan is not None else "helical_grooved",
+            friction_override=getattr(capstan, "drum_friction_coeff", None) if capstan is not None else None,
+            cable_type=str(belt.type),
+        )
+        wrap_turns = float(getattr(capstan, "wrap_turns", 3.5)) if capstan is not None else 3.5
+        k_cap = werkmeister_slocum_capstan_stiffness_n_m(
+            ea_n=max(float(ea_eff_n), 100.0),
+            effective_radius_m=r_eff,
+            mu_eff=mu_eff,
+            wrap_turns=wrap_turns,
+        )
         if tooth_shear_override is not None:
             base_k = max(float(belt.tooth_shear_k_n_per_m_mm), 1.0)
-            return float(base_rigid * (max(float(tooth_shear_override), 1.0) / base_k))
-        return base_rigid
+            return float(k_cap * (max(float(tooth_shear_override), 1.0) / base_k))
+        return k_cap
     profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
     ret = belt.tooth_modulus_retention(chamber_temp_c)
     dyn_tooth_factor = EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR if belt.body_material != "tpu" else 1.0

@@ -1,0 +1,999 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "flow_cases_total": 29,
+    "flow_overall_mape_pct": 9.85,
+    "flow_calibration_n": 8,
+    "flow_calibration_mape_pct": 11.7,
+    "flow_holdout_n": 21,
+    "flow_holdout_mape_pct": 9.14,
+    "force_curves_mean_mape_pct": 12.81,
+    "cfd_mean_temp_mae_c": 2.35,
+    "power_duty_mae_pp": 2.25,
+    "sweeps_total": 9,
+    "sweeps_direction_ok": 9,
+    "sweeps_ratio_mape_pct": 11.08
+  },
+  "force_curves": [
+    {
+      "id": "kattinger_2023_ps486n_240c",
+      "name": "Kattinger et al. (2023) PS486N @ 240 C (11-pt Load Cell + CT Air Gap)",
+      "split": "holdout",
+      "n_points": 11,
+      "mape_pct": 7.07,
+      "points": [
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 0.5,
+          "measured_n": 2.1,
+          "predicted_n": 1.89,
+          "err_pct": -9.8
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 1.0,
+          "measured_n": 2.8,
+          "predicted_n": 2.81,
+          "err_pct": 0.4
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 1.5,
+          "measured_n": 3.5,
+          "predicted_n": 3.59,
+          "err_pct": 2.5
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 2.0,
+          "measured_n": 4.2,
+          "predicted_n": 4.32,
+          "err_pct": 2.8
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 2.5,
+          "measured_n": 4.9,
+          "predicted_n": 5.03,
+          "err_pct": 2.6
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 3.0,
+          "measured_n": 5.6,
+          "predicted_n": 5.72,
+          "err_pct": 2.1
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 4.0,
+          "measured_n": 7.2,
+          "predicted_n": 7.1,
+          "err_pct": -1.4
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 5.0,
+          "measured_n": 8.9,
+          "predicted_n": 8.59,
+          "err_pct": -3.5
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 6.0,
+          "measured_n": 12.1,
+          "predicted_n": 10.57,
+          "err_pct": -12.6
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 7.0,
+          "measured_n": 16.7,
+          "predicted_n": 13.85,
+          "err_pct": -17.1
+        },
+        {
+          "t_set_c": 240.0,
+          "u_fil_mm_s": 8.0,
+          "measured_n": 21.8,
+          "predicted_n": 16.8,
+          "err_pct": -23.0
+        }
+      ],
+      "ct_wetted": [
+        {
+          "u_fil_mm_s": 0.5,
+          "measured_wetted_pct": 95.0,
+          "predicted_wetted_pct": 94.1,
+          "err_pp": -0.9
+        },
+        {
+          "u_fil_mm_s": 2.0,
+          "measured_wetted_pct": 75.0,
+          "predicted_wetted_pct": 80.9,
+          "err_pp": 5.9
+        },
+        {
+          "u_fil_mm_s": 4.0,
+          "measured_wetted_pct": 55.0,
+          "predicted_wetted_pct": 63.4,
+          "err_pp": 8.4
+        }
+      ]
+    },
+    {
+      "id": "colon_quintana_2021_pla_v6_04",
+      "name": "Colon Quintana (2021) MatterHackers PLA V6 0.4mm (200/220/230 C)",
+      "split": "holdout",
+      "n_points": 14,
+      "mape_pct": 14.32,
+      "points": [
+        {
+          "t_set_c": 200.0,
+          "u_fil_mm_s": 1.0,
+          "measured_n": 10.0,
+          "predicted_n": 8.29,
+          "err_pct": -17.1
+        },
+        {
+          "t_set_c": 200.0,
+          "u_fil_mm_s": 2.0,
+          "measured_n": 15.0,
+          "predicted_n": 13.66,
+          "err_pct": -8.9
+        },
+        {
+          "t_set_c": 200.0,
+          "u_fil_mm_s": 3.0,
+          "measured_n": 19.5,
+          "predicted_n": 19.34,
+          "err_pct": -0.8
+        },
+        {
+          "t_set_c": 200.0,
+          "u_fil_mm_s": 3.7,
+          "measured_n": 27.0,
+          "predicted_n": 23.29,
+          "err_pct": -13.7
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 1.0,
+          "measured_n": 6.5,
+          "predicted_n": 5.09,
+          "err_pct": -21.8
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 2.0,
+          "measured_n": 10.5,
+          "predicted_n": 8.63,
+          "err_pct": -17.8
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 3.0,
+          "measured_n": 14.0,
+          "predicted_n": 12.71,
+          "err_pct": -9.2
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 4.0,
+          "measured_n": 17.5,
+          "predicted_n": 17.0,
+          "err_pct": -2.8
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 4.5,
+          "measured_n": 25.0,
+          "predicted_n": 19.25,
+          "err_pct": -23.0
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 1.0,
+          "measured_n": 5.0,
+          "predicted_n": 3.97,
+          "err_pct": -20.7
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 2.0,
+          "measured_n": 8.0,
+          "predicted_n": 6.9,
+          "err_pct": -13.8
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 3.0,
+          "measured_n": 11.5,
+          "predicted_n": 10.24,
+          "err_pct": -11.0
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 4.0,
+          "measured_n": 16.0,
+          "predicted_n": 13.99,
+          "err_pct": -12.6
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 4.7,
+          "measured_n": 23.0,
+          "predicted_n": 16.75,
+          "err_pct": -27.2
+        }
+      ],
+      "ct_wetted": []
+    },
+    {
+      "id": "colon_quintana_2021_abs_v6_04",
+      "name": "Colon Quintana (2021) ABS MG94 V6 0.4mm (200/220/230 C)",
+      "split": "holdout",
+      "n_points": 14,
+      "mape_pct": 17.04,
+      "points": [
+        {
+          "t_set_c": 200.0,
+          "u_fil_mm_s": 1.0,
+          "measured_n": 10.0,
+          "predicted_n": 10.41,
+          "err_pct": 4.1
+        },
+        {
+          "t_set_c": 200.0,
+          "u_fil_mm_s": 2.0,
+          "measured_n": 11.5,
+          "predicted_n": 15.44,
+          "err_pct": 34.3
+        },
+        {
+          "t_set_c": 200.0,
+          "u_fil_mm_s": 3.0,
+          "measured_n": 17.0,
+          "predicted_n": 20.57,
+          "err_pct": 21.0
+        },
+        {
+          "t_set_c": 200.0,
+          "u_fil_mm_s": 3.5,
+          "measured_n": 22.0,
+          "predicted_n": 23.65,
+          "err_pct": 7.5
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 1.0,
+          "measured_n": 4.5,
+          "predicted_n": 5.52,
+          "err_pct": 22.7
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 2.0,
+          "measured_n": 6.5,
+          "predicted_n": 8.62,
+          "err_pct": 32.6
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 3.0,
+          "measured_n": 9.5,
+          "predicted_n": 11.8,
+          "err_pct": 24.3
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 4.0,
+          "measured_n": 15.0,
+          "predicted_n": 15.63,
+          "err_pct": 4.2
+        },
+        {
+          "t_set_c": 220.0,
+          "u_fil_mm_s": 5.0,
+          "measured_n": 24.0,
+          "predicted_n": 21.83,
+          "err_pct": -9.0
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 1.0,
+          "measured_n": 3.0,
+          "predicted_n": 4.18,
+          "err_pct": 39.4
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 2.0,
+          "measured_n": 5.5,
+          "predicted_n": 6.63,
+          "err_pct": 20.5
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 3.0,
+          "measured_n": 9.0,
+          "predicted_n": 9.2,
+          "err_pct": 2.3
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 4.0,
+          "measured_n": 12.0,
+          "predicted_n": 12.2,
+          "err_pct": 1.6
+        },
+        {
+          "t_set_c": 230.0,
+          "u_fil_mm_s": 5.0,
+          "measured_n": 19.5,
+          "predicted_n": 16.54,
+          "err_pct": -15.2
+        }
+      ],
+      "ct_wetted": []
+    }
+  ],
+  "cfd_checks": [
+    {
+      "id": "monolith_cfd_straight_45mm",
+      "name": "CloakedWayne Monolith 3D CFD \u2014 45mm Straight 1.9mm Bore (ABS @ 50 mm^3/s)",
+      "split": "holdout",
+      "expected_mean_c": 247.0,
+      "predicted_mean_c": 249.1,
+      "mean_err_c": 2.1,
+      "expected_core_c": 171.0,
+      "predicted_core_c": 203.0,
+      "core_err_c": 32.0
+    },
+    {
+      "id": "monolith_cfd_hf3_45mm",
+      "name": "CloakedWayne Monolith 3D CFD \u2014 45mm HF3 Cloverleaf Bore (ABS @ 50 mm^3/s)",
+      "split": "calibration",
+      "expected_mean_c": 287.0,
+      "predicted_mean_c": 284.4,
+      "mean_err_c": -2.6,
+      "expected_core_c": 262.0,
+      "predicted_core_c": 271.3,
+      "core_err_c": 9.3
+    }
+  ],
+  "power_checks": [
+    {
+      "id": "cnck_revo_40w_sock_fanoff_180",
+      "name": "CNC Kitchen Revo 40W Idle: Sock ON, Fan OFF @ 180 C",
+      "split": "calibration",
+      "expected_duty_pct": 19.0,
+      "predicted_duty_pct": 20.3,
+      "err_pp": 1.3,
+      "idle_power_w": 8.11
+    },
+    {
+      "id": "cnck_revo_40w_sock_fanoff_290",
+      "name": "CNC Kitchen Revo 40W Idle: Sock ON, Fan OFF @ 290 C",
+      "split": "calibration",
+      "expected_duty_pct": 39.0,
+      "predicted_duty_pct": 41.1,
+      "err_pp": 2.1,
+      "idle_power_w": 16.43
+    },
+    {
+      "id": "cnck_revo_40w_sock_fanon_180",
+      "name": "CNC Kitchen Revo 40W Idle: Sock ON, Fan ON @ 180 C",
+      "split": "calibration",
+      "expected_duty_pct": 33.0,
+      "predicted_duty_pct": 33.2,
+      "err_pp": 0.2,
+      "idle_power_w": 13.27
+    },
+    {
+      "id": "cnck_revo_40w_sock_fanon_290",
+      "name": "CNC Kitchen Revo 40W Idle: Sock ON, Fan ON @ 290 C",
+      "split": "calibration",
+      "expected_duty_pct": 65.0,
+      "predicted_duty_pct": 62.2,
+      "err_pp": -2.8,
+      "idle_power_w": 24.87
+    },
+    {
+      "id": "cnck_revo_40w_nosock_fanon_180",
+      "name": "CNC Kitchen Revo 40W Idle: Sock OFF, Fan ON @ 180 C",
+      "split": "holdout",
+      "expected_duty_pct": 41.0,
+      "predicted_duty_pct": 45.9,
+      "err_pp": 4.9,
+      "idle_power_w": 18.34
+    },
+    {
+      "id": "cnck_revo_40w_nosock_fanon_290",
+      "name": "CNC Kitchen Revo 40W Idle: Sock OFF, Fan ON @ 290 C",
+      "split": "holdout",
+      "expected_duty_pct": 82.0,
+      "predicted_duty_pct": 84.2,
+      "err_pp": 2.2,
+      "idle_power_w": 33.66
+    }
+  ],
+  "flow_cases": [
+    {
+      "id": "cnck_v6_04_pla_215",
+      "name": "E3D V6 Brass 0.4mm @ 215 C PLA (Prusa MK3S)",
+      "split": "calibration",
+      "measured_mm3_s": 13.5,
+      "predicted_mm3_s": 15.2,
+      "err_pct": 12.6,
+      "abs_err_pct": 12.56,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 15.2,
+      "q_melt_mm3_s": 16.6,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 207.4,
+      "melt_exit_temp_c": 148.9,
+      "melt_exit_core_temp_c": 102.9,
+      "heater_duty_pct": 50.8
+    },
+    {
+      "id": "cnck_v6_06_pla_220",
+      "name": "E3D V6 Brass 0.6mm @ 220 C PLA (Hemera)",
+      "split": "calibration",
+      "measured_mm3_s": 15.0,
+      "predicted_mm3_s": 17.02,
+      "err_pct": 13.5,
+      "abs_err_pct": 13.49,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 19.2,
+      "q_melt_mm3_s": 17.0,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 212.0,
+      "melt_exit_temp_c": 145.8,
+      "melt_exit_core_temp_c": 95.1,
+      "heater_duty_pct": 52.6
+    },
+    {
+      "id": "cnck_volcano_06_pla_220",
+      "name": "E3D Volcano Brass 0.6mm @ 220 C PLA (Hemera)",
+      "split": "calibration",
+      "measured_mm3_s": 30.0,
+      "predicted_mm3_s": 28.06,
+      "err_pct": -6.5,
+      "abs_err_pct": 6.48,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 30.5,
+      "q_melt_mm3_s": 28.1,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 210.6,
+      "melt_exit_temp_c": 145.0,
+      "melt_exit_core_temp_c": 95.8,
+      "heater_duty_pct": 64.0
+    },
+    {
+      "id": "cnck_v6_cht_06_pla_220",
+      "name": "E3D V6 + Bondtech CHT 0.6mm @ 220 C PLA (Hemera)",
+      "split": "calibration",
+      "measured_mm3_s": 38.0,
+      "predicted_mm3_s": 34.79,
+      "err_pct": -8.4,
+      "abs_err_pct": 8.43,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 35.5,
+      "q_melt_mm3_s": 34.8,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 211.0,
+      "melt_exit_temp_c": 145.0,
+      "melt_exit_core_temp_c": 96.8,
+      "heater_duty_pct": 59.3
+    },
+    {
+      "id": "cnck_revo_std_04_pla_220",
+      "name": "E3D Revo Std 0.4mm @ 220 C PLA (Voron CW2)",
+      "split": "calibration",
+      "measured_mm3_s": 15.0,
+      "predicted_mm3_s": 18.38,
+      "err_pct": 22.6,
+      "abs_err_pct": 22.55,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 18.4,
+      "q_melt_mm3_s": 19.2,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 214.0,
+      "melt_exit_temp_c": 146.7,
+      "melt_exit_core_temp_c": 100.0,
+      "heater_duty_pct": 49.0
+    },
+    {
+      "id": "cnck_revo_hf_04_pla_220",
+      "name": "E3D Revo HF 0.4mm @ 220 C PLA (Voron CW2)",
+      "split": "calibration",
+      "measured_mm3_s": 23.5,
+      "predicted_mm3_s": 28.64,
+      "err_pct": 21.9,
+      "abs_err_pct": 21.88,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 28.6,
+      "q_melt_mm3_s": 33.4,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 213.3,
+      "melt_exit_temp_c": 148.9,
+      "melt_exit_core_temp_c": 103.3,
+      "heater_duty_pct": 53.3
+    },
+    {
+      "id": "bondtech_ch_std_10_225",
+      "name": "Bondtech Copperhead 1.0mm Std @ 225 C X-PLA (Cool Center)",
+      "split": "calibration",
+      "measured_mm3_s": 24.5,
+      "predicted_mm3_s": 23.17,
+      "err_pct": -5.4,
+      "abs_err_pct": 5.41,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 48.8,
+      "q_melt_mm3_s": 23.2,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 218.0,
+      "melt_exit_temp_c": 151.7,
+      "melt_exit_core_temp_c": 94.9,
+      "heater_duty_pct": 50.1
+    },
+    {
+      "id": "bondtech_ch_cht_10_225",
+      "name": "Bondtech Copperhead 1.0mm CHT @ 225 C X-PLA",
+      "split": "calibration",
+      "measured_mm3_s": 38.5,
+      "predicted_mm3_s": 37.43,
+      "err_pct": -2.8,
+      "abs_err_pct": 2.77,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 61.8,
+      "q_melt_mm3_s": 37.4,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 217.5,
+      "melt_exit_temp_c": 149.4,
+      "melt_exit_core_temp_c": 95.0,
+      "heater_duty_pct": 56.0
+    },
+    {
+      "id": "cnck_v6_steel_04_pla_215",
+      "name": "E3D V6 Hardened Steel 0.4mm @ 215 C PLA (Prusa MK3S)",
+      "split": "holdout",
+      "measured_mm3_s": 12.5,
+      "predicted_mm3_s": 14.73,
+      "err_pct": 17.8,
+      "abs_err_pct": 17.81,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 14.7,
+      "q_melt_mm3_s": 14.9,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 191.0,
+      "melt_exit_temp_c": 145.5,
+      "melt_exit_core_temp_c": 103.9,
+      "heater_duty_pct": 49.3
+    },
+    {
+      "id": "cnck_bambu_std_04_pla_220",
+      "name": "Bambu Lab X1/P1 Stock 0.4mm Hardened Steel @ 220 C PLA",
+      "split": "holdout",
+      "measured_mm3_s": 22.0,
+      "predicted_mm3_s": 24.25,
+      "err_pct": 10.2,
+      "abs_err_pct": 10.22,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 24.7,
+      "q_melt_mm3_s": 24.2,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 202.4,
+      "melt_exit_temp_c": 145.1,
+      "melt_exit_core_temp_c": 101.3,
+      "heater_duty_pct": 43.0
+    },
+    {
+      "id": "cnck_bambu_cht_04_pla_220",
+      "name": "Bambu Lab X1/P1 CHT Insert 0.4mm @ 220 C PLA",
+      "split": "holdout",
+      "measured_mm3_s": 33.0,
+      "predicted_mm3_s": 33.62,
+      "err_pct": 1.9,
+      "abs_err_pct": 1.89,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 33.6,
+      "q_melt_mm3_s": 35.4,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 214.9,
+      "melt_exit_temp_c": 147.6,
+      "melt_exit_core_temp_c": 103.9,
+      "heater_duty_pct": 47.5
+    },
+    {
+      "id": "dragon_hf_04_pla_220",
+      "name": "Phaetus Dragon HF 0.4mm Brass @ 220 C PLA",
+      "split": "holdout",
+      "measured_mm3_s": 24.0,
+      "predicted_mm3_s": 24.93,
+      "err_pct": 3.9,
+      "abs_err_pct": 3.88,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 25.0,
+      "q_melt_mm3_s": 24.9,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 213.3,
+      "melt_exit_temp_c": 145.0,
+      "melt_exit_core_temp_c": 100.2,
+      "heater_duty_pct": 46.6
+    },
+    {
+      "id": "rapido_2_hf_04_pla_220",
+      "name": "Phaetus Rapido 2 HF 0.4mm Cu @ 220 C PLA",
+      "split": "holdout",
+      "measured_mm3_s": 27.5,
+      "predicted_mm3_s": 30.79,
+      "err_pct": 12.0,
+      "abs_err_pct": 11.97,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 30.8,
+      "q_melt_mm3_s": 31.5,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 215.8,
+      "melt_exit_temp_c": 146.0,
+      "melt_exit_core_temp_c": 101.2,
+      "heater_duty_pct": 29.8
+    },
+    {
+      "id": "rapido_2_uhf_04_pla_220",
+      "name": "Phaetus Rapido 2 UHF 0.4mm Cu @ 220 C PLA",
+      "split": "holdout",
+      "measured_mm3_s": 43.0,
+      "predicted_mm3_s": 46.49,
+      "err_pct": 8.1,
+      "abs_err_pct": 8.13,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 46.5,
+      "q_melt_mm3_s": 47.9,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 214.1,
+      "melt_exit_temp_c": 146.3,
+      "melt_exit_core_temp_c": 103.1,
+      "heater_duty_pct": 36.8
+    },
+    {
+      "id": "chube_compact_04_pla_220",
+      "name": "Luke's Lab Chube Compact 0.4mm Cu @ 220 C PLA",
+      "split": "holdout",
+      "measured_mm3_s": 43.0,
+      "predicted_mm3_s": 45.26,
+      "err_pct": 5.3,
+      "abs_err_pct": 5.26,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 45.3,
+      "q_melt_mm3_s": 46.7,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 214.6,
+      "melt_exit_temp_c": 146.3,
+      "melt_exit_core_temp_c": 103.0,
+      "heater_duty_pct": 33.1
+    },
+    {
+      "id": "lancer_long_04_pla_220",
+      "name": "Peopoly Lancer Long 0.4mm Hardened Steel @ 220 C PLA",
+      "split": "holdout",
+      "measured_mm3_s": 57.0,
+      "predicted_mm3_s": 59.5,
+      "err_pct": 4.4,
+      "abs_err_pct": 4.39,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 59.5,
+      "q_melt_mm3_s": 60.4,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 196.3,
+      "melt_exit_temp_c": 145.3,
+      "melt_exit_core_temp_c": 104.6,
+      "heater_duty_pct": 29.4
+    },
+    {
+      "id": "goliath_air_04_pla_220",
+      "name": "Mellow Goliath Air 0.4mm Cu @ 220 C PLA",
+      "split": "holdout",
+      "measured_mm3_s": 64.0,
+      "predicted_mm3_s": 65.83,
+      "err_pct": 2.9,
+      "abs_err_pct": 2.86,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 65.8,
+      "q_melt_mm3_s": 70.6,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 213.3,
+      "melt_exit_temp_c": 147.7,
+      "melt_exit_core_temp_c": 105.0,
+      "heater_duty_pct": 36.9
+    },
+    {
+      "id": "chube_conduction_04_abs_260",
+      "name": "Luke's Lab Chube Conduction 0.4mm Cu @ 260 C ABS",
+      "split": "holdout",
+      "measured_mm3_s": 80.0,
+      "predicted_mm3_s": 75.32,
+      "err_pct": -5.8,
+      "abs_err_pct": 5.85,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 85.5,
+      "q_melt_mm3_s": 75.3,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 255.9,
+      "melt_exit_temp_c": 187.5,
+      "melt_exit_core_temp_c": 132.0,
+      "heater_duty_pct": 34.8
+    },
+    {
+      "id": "monolith_hf3_05_abs_300_035a",
+      "name": "Monolith HF3 0.5mm @ 300 C ABS (80W, 40% CPAP, 0.35A 17mm LDO)",
+      "split": "holdout",
+      "measured_mm3_s": 60.0,
+      "predicted_mm3_s": 43.68,
+      "err_pct": -27.2,
+      "abs_err_pct": 27.2,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 43.7,
+      "q_melt_mm3_s": 283.7,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 288.0,
+      "melt_exit_temp_c": 281.7,
+      "melt_exit_core_temp_c": 269.9,
+      "heater_duty_pct": 51.0
+    },
+    {
+      "id": "monolith_hf3_05_abs_300",
+      "name": "Monolith HF3 0.5mm @ 300 C ABS (80W, 40% CPAP, 0.50A 17mm LDO)",
+      "split": "holdout",
+      "measured_mm3_s": 83.0,
+      "predicted_mm3_s": 75.32,
+      "err_pct": -9.3,
+      "abs_err_pct": 9.25,
+      "limiting_factor": "extruder_pressure",
+      "q_force_mm3_s": 75.3,
+      "q_melt_mm3_s": 283.7,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 288.3,
+      "melt_exit_temp_c": 260.2,
+      "melt_exit_core_temp_c": 226.6,
+      "heater_duty_pct": 60.8
+    },
+    {
+      "id": "bondtech_ch_std_06_205",
+      "name": "Bondtech Copperhead 0.6mm Std @ 205 C X-PLA",
+      "split": "holdout",
+      "measured_mm3_s": 19.5,
+      "predicted_mm3_s": 20.54,
+      "err_pct": 5.3,
+      "abs_err_pct": 5.32,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 27.0,
+      "q_melt_mm3_s": 20.5,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 198.9,
+      "melt_exit_temp_c": 145.0,
+      "melt_exit_core_temp_c": 99.8,
+      "heater_duty_pct": 43.7
+    },
+    {
+      "id": "bondtech_ch_std_08_225",
+      "name": "Bondtech Copperhead 0.8mm Std @ 225 C X-PLA",
+      "split": "holdout",
+      "measured_mm3_s": 26.0,
+      "predicted_mm3_s": 23.96,
+      "err_pct": -7.9,
+      "abs_err_pct": 7.87,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 37.8,
+      "q_melt_mm3_s": 24.0,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 218.0,
+      "melt_exit_temp_c": 150.5,
+      "melt_exit_core_temp_c": 95.1,
+      "heater_duty_pct": 50.3
+    },
+    {
+      "id": "bondtech_ch_std_18_205",
+      "name": "Bondtech Copperhead 1.8mm Std @ 205 C X-PLA (Cool Center)",
+      "split": "holdout",
+      "measured_mm3_s": 21.0,
+      "predicted_mm3_s": 19.55,
+      "err_pct": -6.9,
+      "abs_err_pct": 6.88,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 540.0,
+      "q_melt_mm3_s": 19.6,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 198.5,
+      "melt_exit_temp_c": 145.0,
+      "melt_exit_core_temp_c": 95.3,
+      "heater_duty_pct": 43.5
+    },
+    {
+      "id": "bondtech_ch_std_18_225",
+      "name": "Bondtech Copperhead 1.8mm Std @ 225 C X-PLA (Cool Center)",
+      "split": "holdout",
+      "measured_mm3_s": 23.0,
+      "predicted_mm3_s": 22.0,
+      "err_pct": -4.3,
+      "abs_err_pct": 4.34,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 540.0,
+      "q_melt_mm3_s": 22.0,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 217.8,
+      "melt_exit_temp_c": 153.3,
+      "melt_exit_core_temp_c": 94.8,
+      "heater_duty_pct": 49.9
+    },
+    {
+      "id": "bondtech_ch_std_18_245",
+      "name": "Bondtech Copperhead 1.8mm Std @ 245 C X-PLA (Cool Center)",
+      "split": "holdout",
+      "measured_mm3_s": 23.5,
+      "predicted_mm3_s": 23.96,
+      "err_pct": 1.9,
+      "abs_err_pct": 1.94,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 540.0,
+      "q_melt_mm3_s": 24.0,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 237.0,
+      "melt_exit_temp_c": 161.9,
+      "melt_exit_core_temp_c": 95.0,
+      "heater_duty_pct": 56.4
+    },
+    {
+      "id": "bondtech_ch_cht_06_205",
+      "name": "Bondtech Copperhead 0.6mm CHT @ 205 C X-PLA",
+      "split": "holdout",
+      "measured_mm3_s": 30.5,
+      "predicted_mm3_s": 32.45,
+      "err_pct": 6.4,
+      "abs_err_pct": 6.4,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 38.3,
+      "q_melt_mm3_s": 32.5,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 197.9,
+      "melt_exit_temp_c": 145.0,
+      "melt_exit_core_temp_c": 102.0,
+      "heater_duty_pct": 48.3
+    },
+    {
+      "id": "bondtech_ch_cht_18_205",
+      "name": "Bondtech Copperhead 1.8mm CHT @ 205 C X-PLA",
+      "split": "holdout",
+      "measured_mm3_s": 40.5,
+      "predicted_mm3_s": 31.08,
+      "err_pct": -23.2,
+      "abs_err_pct": 23.25,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 119.0,
+      "q_melt_mm3_s": 31.1,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 198.1,
+      "melt_exit_temp_c": 145.0,
+      "melt_exit_core_temp_c": 97.4,
+      "heater_duty_pct": 48.3
+    },
+    {
+      "id": "bondtech_ch_cht_18_225",
+      "name": "Bondtech Copperhead 1.8mm CHT @ 225 C X-PLA",
+      "split": "holdout",
+      "measured_mm3_s": 41.5,
+      "predicted_mm3_s": 34.89,
+      "err_pct": -15.9,
+      "abs_err_pct": 15.92,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 213.4,
+      "q_melt_mm3_s": 34.9,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 217.2,
+      "melt_exit_temp_c": 151.5,
+      "melt_exit_core_temp_c": 95.1,
+      "heater_duty_pct": 55.5
+    },
+    {
+      "id": "bondtech_ch_cht_18_245",
+      "name": "Bondtech Copperhead 1.8mm CHT @ 245 C X-PLA",
+      "split": "holdout",
+      "measured_mm3_s": 44.0,
+      "predicted_mm3_s": 38.99,
+      "err_pct": -11.4,
+      "abs_err_pct": 11.38,
+      "limiting_factor": "melt_zone_conduction",
+      "q_force_mm3_s": 363.9,
+      "q_melt_mm3_s": 39.0,
+      "q_power_mm3_s": 540.0,
+      "nozzle_tip_temp_c": 236.2,
+      "melt_exit_temp_c": 159.1,
+      "melt_exit_core_temp_c": 95.0,
+      "heater_duty_pct": 63.5
+    }
+  ],
+  "sweeps": [
+    {
+      "id": "sweep_v6_to_volcano_06",
+      "name": "V6 -> Volcano (0.6mm PLA @ 220 C, Hemera)",
+      "measured_ratio": 2.0,
+      "predicted_ratio": 1.649,
+      "ratio_err_pct": -17.6,
+      "expected_direction": "up",
+      "direction_ok": true
+    },
+    {
+      "id": "sweep_v6_to_cht_06",
+      "name": "V6 Std -> V6 CHT (0.6mm PLA @ 220 C, Hemera)",
+      "measured_ratio": 2.53,
+      "predicted_ratio": 2.044,
+      "ratio_err_pct": -19.2,
+      "expected_direction": "up",
+      "direction_ok": true
+    },
+    {
+      "id": "sweep_revo_std_to_hf_04",
+      "name": "Revo Std -> Revo HF (0.4mm PLA @ 220 C, Voron CW2)",
+      "measured_ratio": 1.57,
+      "predicted_ratio": 1.558,
+      "ratio_err_pct": -0.8,
+      "expected_direction": "up",
+      "direction_ok": true
+    },
+    {
+      "id": "sweep_bambu_std_to_cht_04",
+      "name": "Bambu X1 Stock -> Bambu CHT (0.4mm PLA @ 220 C)",
+      "measured_ratio": 1.5,
+      "predicted_ratio": 1.386,
+      "ratio_err_pct": -7.6,
+      "expected_direction": "up",
+      "direction_ok": true
+    },
+    {
+      "id": "sweep_bondtech_cool_center_cure_18",
+      "name": "Bondtech 1.8mm Std -> CHT @ 225 C (Cool Center Cure)",
+      "measured_ratio": 1.8,
+      "predicted_ratio": 1.586,
+      "ratio_err_pct": -11.9,
+      "expected_direction": "up",
+      "direction_ok": true
+    },
+    {
+      "id": "sweep_bondtech_cool_center_plateau",
+      "name": "Bondtech Std 0.8mm -> 1.8mm @ 225 C (Cool Center Plateau/Drop)",
+      "measured_ratio": 0.885,
+      "predicted_ratio": 0.918,
+      "ratio_err_pct": 3.8,
+      "expected_direction": "down_or_flat",
+      "direction_ok": true
+    },
+    {
+      "id": "sweep_v6_brass_to_steel_215",
+      "name": "E3D V6 Brass -> Hardened Steel @ 215 C (Small Penalty)",
+      "measured_ratio": 0.926,
+      "predicted_ratio": 0.969,
+      "ratio_err_pct": 4.7,
+      "expected_direction": "down_or_flat",
+      "direction_ok": true
+    },
+    {
+      "id": "sweep_bondtech_temp_205_to_245_18_std",
+      "name": "Bondtech 1.8mm Std Temp 205 C -> 245 C",
+      "measured_ratio": 1.12,
+      "predicted_ratio": 1.226,
+      "ratio_err_pct": 9.4,
+      "expected_direction": "up",
+      "direction_ok": true
+    },
+    {
+      "id": "sweep_monolith_035a_to_05a",
+      "name": "Monolith HF3 Extruder Current 0.35A -> 0.50A (ABS @ 300 C)",
+      "measured_ratio": 1.383,
+      "predicted_ratio": 1.724,
+      "ratio_err_pct": 24.7,
+      "expected_direction": "up",
+      "direction_ok": true
+    }
+  ]
+}

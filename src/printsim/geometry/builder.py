@@ -720,7 +720,7 @@ class AssemblyModel:
             try:
                 from printsim.geometry.belt_path import belt_paths_to_dict, corexy_belt_layout
 
-                belt_paths = belt_paths_to_dict(corexy_belt_layout(self))
+                belt_paths = belt_paths_to_dict(corexy_belt_layout(self), spec=self.spec)
             except (ValueError, KeyError):
                 belt_paths = None
 

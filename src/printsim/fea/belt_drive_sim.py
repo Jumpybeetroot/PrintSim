@@ -424,7 +424,9 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
     zeta_belt = float(belt_damping_breakdown(belt, details, chamber_temp_c=t_ch, tension_n=t0).damping_ratio)
     zeta_flap = max(0.025, 0.75 * zeta_belt)
 
-    r_p = float(belt.pitch_radius_m)
+    from printsim.fea.capstan import effective_drive_radius_m, effective_motor_inertia_kg_m2
+
+    r_p = float(effective_drive_radius_m(spec, "X"))
     is_awd = spec.gantry.drive_mode == "awd"
     motor_factor = 4.0 if is_awd else 2.0
     k_theta = (
@@ -446,7 +448,7 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
         torque_util, _ = DRIVE_UTILIZATION.get(kin.drive_type, DRIVE_UTILIZATION["foc_servo"])
         servo_peak_torque_nm = kin.xy_stepper.effective_holding_torque_nm * torque_util
     b_theta, _, _ = stepper_em_damping_at_rpm(kin.xy_stepper, rpm_op, k_theta)
-    j_rotor = max(float(kin.xy_stepper.rotor_inertia_kg_m2), 1e-9)
+    j_rotor = max(float(effective_motor_inertia_kg_m2(spec, kin.xy_stepper, "X")), 1e-9)
     idler_w = (float(belt.hardware_width_mm) + 1.5) * 1e-3
 
     # --- geometry at the reference position -----------------------------------------------

@@ -32,21 +32,47 @@ class InstalledBelt:
     creep: bool
 
 
-def _installed_belt(axis: str, belt: BeltSpec, chamber_c: float, reverse_bend: bool) -> InstalledBelt:
-    small_pulley = belt.pulley_teeth < belt.min_pulley_teeth
-    small_idler = reverse_bend and belt.effective_back_idler_diameter_mm + 0.25 < belt.min_back_idler_diameter_mm
-    small_band_drum = (
-        belt.body_material == "steel_band"
-        and belt.pitch_diameter_mm + 0.25 < belt.min_back_idler_diameter_mm
+def _installed_belt(
+    axis: str,
+    belt: BeltSpec,
+    chamber_c: float,
+    reverse_bend: bool,
+    capstan: object | None = None,
+) -> InstalledBelt:
+    cap_drum_mm = getattr(capstan, "drum_diameter_mm", None) if capstan is not None else None
+    is_cap = belt.is_capstan_media
+    if is_cap:
+        d_cable_mm = float(belt.cable_diameter_mm or belt.band_thickness_mm or 0.051)
+        eff_drum_mm = (
+            float(cap_drum_mm)
+            if cap_drum_mm is not None
+            else max(belt.pitch_diameter_mm - (d_cable_mm if belt.body_material != "steel_band" else 0.0), 4.0)
+        )
+        small_pulley = eff_drum_mm + 0.25 < belt.min_back_idler_diameter_mm
+        small_idler = (
+            belt.back_idler_diameter_mm is not None
+            and float(belt.back_idler_diameter_mm) + 0.25 < belt.min_back_idler_diameter_mm
+        )
+        small_band_drum = small_pulley
+    else:
+        small_pulley = belt.pulley_teeth < belt.min_pulley_teeth
+        small_idler = reverse_bend and belt.effective_back_idler_diameter_mm + 0.25 < belt.min_back_idler_diameter_mm
+        small_band_drum = False
+
+    steel_fatigue = (
+        (belt.core == "steel" or belt.body_material in ("steel_band", "wire_rope"))
+        and (
+            (belt.type.startswith("gt2_") and belt.pulley_teeth <= 24)
+            or small_pulley
+            or small_idler
+            or small_band_drum
+        )
     )
-    steel_fatigue = belt.core == "steel" and (
-        (belt.type.startswith("gt2_") and belt.pulley_teeth <= 24)
-        or small_pulley
-        or small_idler
-        or small_band_drum
-    )
-    creep = (belt.core == "aramid" and belt.pretension_n > 25.0) or (
-        belt.body_material == "tpu" and chamber_c > 55.0 and belt.pretension_n > 30.0
+    creep = (
+        (belt.core == "aramid" and belt.pretension_n > 25.0)
+        or (belt.body_material == "tpu" and chamber_c > 55.0 and belt.pretension_n > 30.0)
+        or (belt.type == "capstan_dyneema_sk99_1_0mm" and (belt.pretension_n > 35.0 or chamber_c > 45.0))
+        or (belt.type == "capstan_dyneema_dm20_1_2mm" and chamber_c > 55.0)
     )
     return InstalledBelt(axis, belt, steel_fatigue, small_pulley or small_idler or steel_fatigue, creep)
 
@@ -147,6 +173,7 @@ class KinematicsReport:
     belt_tooth_jump_risk: bool = False
     foc_uncompensated_vel_lag_um: float | None = None
     foc_vel_ff_accel_lag_um: float | None = None
+    capstan: dict | None = None
 
     def to_dict(self) -> dict:
         result = {
@@ -234,6 +261,8 @@ class KinematicsReport:
             result["foc_uncompensated_vel_lag_um"] = round(self.foc_uncompensated_vel_lag_um, 1)
         if self.foc_vel_ff_accel_lag_um is not None:
             result["foc_vel_ff_accel_lag_um"] = round(self.foc_vel_ff_accel_lag_um, 2)
+        if self.capstan is not None:
+            result["capstan"] = self.capstan
         if self.motor_winding_axis is not None:
             result.update({
                 "motor_run_current_a": round(self.motor_run_current_a, 2),
@@ -1017,10 +1046,23 @@ def _compute_drive_stiffness_details_n_per_m(
 
     # The Gerbert chain loads the cord over one tooth pitch. Remote sag and wrap are
     # already represented in the free-span compliance and cannot soften this local spring.
+    from printsim.fea.capstan import (
+        effective_drive_radius_m,
+        effective_motor_inertia_kg_m2,
+        evaluate_capstan_drive_for_spec,
+    )
+
     ea_at_mesh = belt_tangent_ea_fn(belt, belt_ea_n, t_ch)(max(belt.pretension_n, 0.25))
     mesh_per_drive = gerbert_tooth_mesh_stiffness_n_m(
-        belt, ea_at_mesh, t_ch, tooth_shear_override=belt_tooth_k
+        belt, ea_at_mesh, t_ch, tooth_shear_override=belt_tooth_k, capstan=spec.gantry.capstan
     )
+    cap_drive = evaluate_capstan_drive_for_spec(spec, axis)
+    if cap_drive is not None and cap_drive.series_reducer_stiffness_n_m is not None:
+        # Two-stage capstan reducer stage-1 compliance acts in series at each rotary motor drive.
+        mesh_per_drive = 1.0 / (
+            1.0 / max(mesh_per_drive, 1e-9)
+            + 1.0 / max(float(cap_drive.series_reducer_stiffness_n_m), 1e-9)
+        )
     belt_graph_3d = None
     branch_k_by_id: dict[str, float] = {}
     idler_arch_summary = "live_shaft" if spec.gantry.belt_routing == "monolith_short" else (
@@ -1263,7 +1305,7 @@ def _compute_drive_stiffness_details_n_per_m(
         k_b_loop = k_belt_subsystem
         branch_stiffnesses = (k_belt_subsystem,)
 
-    r_p = belt.pitch_radius_m
+    r_p = effective_drive_radius_m(spec, axis)
     if spec.architecture == "corexy":
         vel_scale = 1.4142
     elif spec.architecture == "delta":
@@ -1295,7 +1337,8 @@ def _compute_drive_stiffness_details_n_per_m(
         # cascade acting through the current loop, matching fea/mechatronics.py::_stepper_em_params.
         # The elastic term is the position gain. Velocity feedback exerts a quadrature
         # force and the state-space solver carries the current-loop dynamics explicitly.
-        m_ref_1 = max(float(stepper_axis.rotor_inertia_kg_m2), 0.0) / (r_p**2)
+        j_mot_eff = effective_motor_inertia_kg_m2(spec, stepper_axis, axis)
+        m_ref_1 = max(float(j_mot_eff), 0.0) / (r_p**2)
         m_axis = max(
             float(assembly.x_moving_mass_kg if axis.upper() == "X" else assembly.y_moving_mass_kg),
             0.05,
@@ -1585,6 +1628,13 @@ def _cartesian_axis_drive(
             thrust_n=thrust_per_mover,
         )
 
+    from printsim.fea.capstan import (
+        effective_drive_efficiency,
+        effective_drive_radius_m,
+        effective_motor_inertia_kg_m2,
+        evaluate_capstan_drive_for_spec,
+    )
+
     belt = operating_belt(spec, axis=axis)
     stepper = kin.effective_x_stepper if x_axis else kin.effective_y_stepper
     awd = box and gantry.drive_mode == "awd"
@@ -1594,9 +1644,11 @@ def _cartesian_axis_drive(
     else:
         drag_scale = 1.0 if x_axis else 1.4
     drag_n = rail_drag_n + 0.60 * (3.6 if awd else 2.5) * max(belt.rolling_drag_mult, 0.5) * drag_scale
-    radius = belt.pitch_radius_m
-    effective_mass = mass + motors * stepper.rotor_inertia_kg_m2 / radius**2
-    torque_nm = (effective_mass * accel + drag_n) * radius / motors
+    radius = effective_drive_radius_m(spec, axis)
+    j_eff = effective_motor_inertia_kg_m2(spec, stepper, axis)
+    eta_drive = effective_drive_efficiency(spec, axis)
+    effective_mass = mass + motors * j_eff / radius**2
+    torque_nm = ((mass * accel + drag_n) / eta_drive + (motors * j_eff / radius**2) * accel) * radius / motors
     max_rpm = kin.max_velocity_mm_s * 1e-3 * 60.0 / (2.0 * math.pi * radius)
     winding_temp_c = _operating_winding_temp_c(stepper, spec.frame.chamber_temp_c, kin.drive_type, torque_nm)
     available_nm = stepper_available_torque_nm(
@@ -1604,7 +1656,7 @@ def _cartesian_axis_drive(
     )
     velocity = _compute_motor_max_velocity_mm_s(
         stepper, radius, kin.drive_type, rotary_sf, 1.0,
-        (effective_mass * cruise_reserve + drag_n) * radius / motors,
+        ((mass * cruise_reserve + drag_n) / eta_drive + (motors * j_eff / radius**2) * cruise_reserve) * radius / motors,
         winding_temp_c=winding_temp_c,
     )
 
@@ -1617,25 +1669,50 @@ def _cartesian_axis_drive(
     f_loop = (mass * accel + drag_n) / loops
     tension_swing = worst_share * f_loop
     t_slack_min = belt.pretension_n - tension_swing
+    cap_ax = evaluate_capstan_drive_for_spec(
+        spec, axis, peak_loop_force_n=f_loop, peak_belt_tension_n=belt.pretension_n + tension_swing
+    )
     z_mesh = float(belt.pulley_teeth) * (float(belt.wrap_angle_deg) / 360.0)
-    min_seating_n = max(float(idler["min_slack_tension_n"]), BELT_TOOTH_JUMP_SLACK_FRAC * f_loop)
-    f_avail_idler = max((belt.pretension_n - idler["min_slack_tension_n"]) / max(worst_share, 0.5), 0.0)
-    f_avail_seating = max(belt.pretension_n / max(worst_share + BELT_TOOTH_JUMP_SLACK_FRAC, 0.7), 0.0)
+    if belt.is_capstan_media:
+        min_seating_n = float(idler["min_slack_tension_n"])
+        f_avail_idler = max((belt.pretension_n - idler["min_slack_tension_n"]) / max(worst_share, 0.5), 0.0)
+        f_avail_seating = (
+            cap_ax.drum.traction_slip_force_n
+            if cap_ax is not None and cap_ax.drum is not None and cap_ax.drum.termination == "friction_wrap"
+            else max(belt.pretension_n / max(worst_share, 0.5), 0.0)
+        )
+        tooth_jump = False
+        slack_margin_n = t_slack_min - min_seating_n
+        if cap_ax is not None and (cap_ax.traction_slip_risk or cap_ax.stage1_slip_risk):
+            slack_margin_n = min(slack_margin_n, -1.0)
+    else:
+        min_seating_n = max(float(idler["min_slack_tension_n"]), BELT_TOOTH_JUMP_SLACK_FRAC * f_loop)
+        f_avail_idler = max((belt.pretension_n - idler["min_slack_tension_n"]) / max(worst_share, 0.5), 0.0)
+        f_avail_seating = max(belt.pretension_n / max(worst_share + BELT_TOOTH_JUMP_SLACK_FRAC, 0.7), 0.0)
+        tooth_jump = (t_slack_min < min_seating_n) or (z_mesh < BELT_MIN_TEETH_IN_MESH)
+        slack_margin_n = t_slack_min - min_seating_n
+        if cap_ax is not None and cap_ax.stage1_slip_risk:
+            slack_margin_n = min(slack_margin_n, -1.0)
     f_avail_tight = max((rated_n - belt.pretension_n) / max(worst_share, 0.5), 0.0)
-    belt_force_limit = loops * min(f_avail_idler, f_avail_seating, f_avail_tight)
+    f_avail_stage1 = math.inf
+    if cap_ax is not None and cap_ax.reducer is not None:
+        r2_eff = 0.5 * (cap_ax.reducer.output_drum_diam_m + cap_ax.reducer.stage1_cable_diam_m)
+        r_drv = 0.5 * cap_ax.drive_drum_effective_diam_m
+        f_avail_stage1 = cap_ax.reducer.stage1_slip_force_n * (r2_eff / max(r_drv, 1e-4))
+    belt_force_limit = loops * min(f_avail_idler, f_avail_seating, f_avail_tight, f_avail_stage1)
     shaft_limit_n = 80.0 if stepper.shaft_diameter_mm >= 6.0 else 45.0
     load = _BeltLoad(
         belt=belt,
         loops=loops,
         peak_n=belt.pretension_n + tension_swing,
         rated_n=rated_n,
-        slack_margin_n=t_slack_min - min_seating_n,
+        slack_margin_n=slack_margin_n,
         min_slack_tension_n=t_slack_min,
         center_slack_share=center_share,
         worst_slack_share=worst_share,
         teeth_in_mesh=z_mesh,
         span_unloading_risk=t_slack_min <= 0.0,
-        tooth_jump_risk=(t_slack_min < min_seating_n) or (z_mesh < BELT_MIN_TEETH_IN_MESH),
+        tooth_jump_risk=tooth_jump,
         max_accel_m_s2=max(belt_force_limit - drag_n, 0.0) / mass,
         idler_deflection_um=idler["idler_shaft_deflection_um"],
         shaft_bending_risk=(
@@ -1643,11 +1720,12 @@ def _cartesian_axis_drive(
             or (not gantry.double_shear_pulleys and belt.pretension_n > shaft_limit_n)
         ),
     )
+    eff_mass_budget = mass / eta_drive + motors * j_eff / radius**2
     return _CartesianDrive(
         name=axis,
         actuators=motors,
         max_rpm=max_rpm,
-        max_accel_m_s2=max(motors * available_nm / (rotary_sf * radius) - drag_n, 0.0) / effective_mass,
+        max_accel_m_s2=max(motors * available_nm / (rotary_sf * radius) - drag_n / eta_drive, 0.0) / eff_mass_budget,
         max_velocity_mm_s=velocity,
         margin=available_nm / max(torque_nm, 1e-12),
         torque_nm=torque_nm,
@@ -1670,8 +1748,16 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
     frame_l = (fw * fd * fh) * 1e-6
     pkg_eff = 100.0 * build_l / max(frame_l, 1e-6)
 
-    # Pulley kinematics
-    r_p = belt.pitch_radius_m
+    # Pulley / capstan drum kinematics (effective motor pitch radius = R_drive / N_red)
+    from printsim.fea.capstan import (
+        effective_drive_efficiency,
+        effective_drive_radius_m,
+        effective_motor_inertia_kg_m2,
+        evaluate_capstan_drive_for_spec,
+    )
+
+    r_p = effective_drive_radius_m(spec, "X")
+    eta_drive = effective_drive_efficiency(spec, "X")
     v_max_m_s = kin.max_velocity_mm_s * 1e-3
     a_max_m_s2 = kin.max_accel_mm_s2 * 1e-3
 
@@ -1692,7 +1778,7 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
     f_belt_drag = 0.60 * f_fric_base * drag_mult
     rail_fric_x_n = float(axis_guideway_friction_n(assembly, "X")[0])
     rail_fric_y_n = float(axis_guideway_friction_n(assembly, "Y")[0])
-    j_rot = kin.xy_stepper.rotor_inertia_kg_m2
+    j_rot = effective_motor_inertia_kg_m2(spec, kin.xy_stepper, "X")
     m_x = assembly.x_moving_mass_kg
     m_y = assembly.y_moving_mass_kg
 
@@ -1738,13 +1824,15 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         k_belts_xy = 2.0
         fx_fric = f_belt_drag + rail_fric_x_n
         fy_fric = f_belt_drag + rail_fric_y_n
-        m_x_mot = m_x + k_mot * j_rot / (r_p**2)
-        m_y_mot = m_y + k_mot * j_rot / (r_p**2)
+        m_x_mot = m_x / eta_drive + k_mot * j_rot / (r_p**2)
+        m_y_mot = m_y / eta_drive + k_mot * j_rot / (r_p**2)
+        fx_fric_eff = fx_fric / eta_drive
+        fy_fric_eff = fy_fric / eta_drive
         # Pure X & pure Y motor torque demands (single-axis move) + exact worst-direction torque
-        t_req_x = ((m_x_mot * a_max_m_s2 + fx_fric) / k_mot) * r_p
-        t_req_y = ((m_y_mot * a_max_m_s2 + fy_fric) / k_mot) * r_p
+        t_req_x = ((m_x_mot * a_max_m_s2 + fx_fric_eff) / k_mot) * r_p
+        t_req_y = ((m_y_mot * a_max_m_s2 + fy_fric_eff) / k_mot) * r_p
         t_req_max = max(
-            (math.hypot(m_x_mot * a_max_m_s2 + fx_fric, m_y_mot * a_max_m_s2 + fy_fric) / k_mot) * r_p,
+            (math.hypot(m_x_mot * a_max_m_s2 + fx_fric_eff, m_y_mot * a_max_m_s2 + fy_fric_eff) / k_mot) * r_p,
             1e-6,
         )
         peak_belt_force = math.hypot(m_x * a_max_m_s2 + fx_fric, m_y * a_max_m_s2 + fy_fric) / k_belts_xy
@@ -1757,14 +1845,14 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
             kin.xy_stepper, op_rpm, drive_type=drive_type, winding_temp_c=xy_winding_temp_c
         )
         f_mot_budget = (t_avail / sf) / max(r_p, 1e-6) * k_mot
-        a_x_m_s2 = max(f_mot_budget - fx_fric, 0.0) / max(m_x_mot, 1e-9)
-        a_y_m_s2 = max(f_mot_budget - fy_fric, 0.0) / max(m_y_mot, 1e-9)
-        a_worst_m_s2 = _solve_worst_dir_corexy_accel(m_x_mot, m_y_mot, fx_fric, fy_fric, f_mot_budget)
+        a_x_m_s2 = max(f_mot_budget - fx_fric_eff, 0.0) / max(m_x_mot, 1e-9)
+        a_y_m_s2 = max(f_mot_budget - fy_fric_eff, 0.0) / max(m_y_mot, 1e-9)
+        a_worst_m_s2 = _solve_worst_dir_corexy_accel(m_x_mot, m_y_mot, fx_fric_eff, fy_fric_eff, f_mot_budget)
         motor_max_accel_x_mm_s2 = (a_x_m_s2 / shaper_l1_factor) * 1000.0
         motor_max_accel_y_mm_s2 = (a_y_m_s2 / shaper_l1_factor) * 1000.0
         motor_max_accel_mm_s2 = (a_worst_m_s2 / shaper_l1_factor) * 1000.0
         t_req_reserve = (
-            math.hypot(m_x_mot * a_reserve_m_s2 + fx_fric, m_y_mot * a_reserve_m_s2 + fy_fric) / k_mot
+            math.hypot(m_x_mot * a_reserve_m_s2 + fx_fric_eff, m_y_mot * a_reserve_m_s2 + fy_fric_eff) / k_mot
         ) * r_p
     elif spec.architecture == "delta" and delta_env is not None:
         max_torque_fn = delta_env["max_torque_nm"]  # type: ignore[assignment]
@@ -1856,6 +1944,14 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
             belt = critical.belt
         else:
             peak_tension = belt_max_t = 0.0
+        cap_summary = evaluate_capstan_drive_for_spec(
+            spec,
+            "X",
+            peak_loop_force_n=max((peak_tension - belt.pretension_n) / max(belt_worst_share, 0.5), 0.0)
+            if loads
+            else 0.0,
+            peak_belt_tension_n=peak_tension if loads else None,
+        )
     else:
         # CoreXY and delta actuators share a belt type and couple XY motion.
         belt_max_t = float(resolve_belt(spec)["max_working_tension_n"])
@@ -1864,21 +1960,55 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         peak_tension = belt.pretension_n + belt_worst_share * peak_belt_force
         belt_min_slack_t = belt.pretension_n - belt_worst_share * peak_belt_force
         belt_z_mesh = float(belt.pulley_teeth) * (float(belt.wrap_angle_deg) / 360.0)
-        min_seating_n = max(
-            float(idler_info["min_slack_tension_n"]), BELT_TOOTH_JUMP_SLACK_FRAC * peak_belt_force
+        cap_summary = evaluate_capstan_drive_for_spec(
+            spec,
+            "X",
+            peak_loop_force_n=peak_belt_force,
+            peak_belt_tension_n=peak_tension,
         )
         belt_span_unloading = belt_min_slack_t <= 0.0
-        belt_tooth_jump = (belt_min_slack_t < min_seating_n) or (belt_z_mesh < BELT_MIN_TEETH_IN_MESH)
-        belt_slip = belt_min_slack_t < min_seating_n
-        f_avail_idler = max(
-            (belt.pretension_n - idler_info["min_slack_tension_n"]) / max(belt_worst_share, 0.5),
-            0.0,
-        )
-        f_avail_seating = max(
-            belt.pretension_n / max(belt_worst_share + BELT_TOOTH_JUMP_SLACK_FRAC, 0.7),
-            0.0,
-        )
-        f_belt_avail = min(f_avail_idler, f_avail_seating)
+        if belt.is_capstan_media:
+            min_seating_n = float(idler_info["min_slack_tension_n"])
+            belt_tooth_jump = False
+            belt_slip = (
+                belt_span_unloading
+                or (belt_min_slack_t < min_seating_n)
+                or (cap_summary is not None and (cap_summary.traction_slip_risk or cap_summary.stage1_slip_risk))
+            )
+            f_avail_idler = max(
+                (belt.pretension_n - idler_info["min_slack_tension_n"]) / max(belt_worst_share, 0.5),
+                0.0,
+            )
+            f_avail_seating = (
+                cap_summary.drum.traction_slip_force_n
+                if cap_summary is not None
+                and cap_summary.drum is not None
+                and cap_summary.drum.termination == "friction_wrap"
+                else max(belt.pretension_n / max(belt_worst_share, 0.5), 0.0)
+            )
+        else:
+            min_seating_n = max(
+                float(idler_info["min_slack_tension_n"]), BELT_TOOTH_JUMP_SLACK_FRAC * peak_belt_force
+            )
+            belt_tooth_jump = (belt_min_slack_t < min_seating_n) or (belt_z_mesh < BELT_MIN_TEETH_IN_MESH)
+            belt_slip = (belt_min_slack_t < min_seating_n) or (
+                cap_summary is not None and cap_summary.stage1_slip_risk
+            )
+            f_avail_idler = max(
+                (belt.pretension_n - idler_info["min_slack_tension_n"]) / max(belt_worst_share, 0.5),
+                0.0,
+            )
+            f_avail_seating = max(
+                belt.pretension_n / max(belt_worst_share + BELT_TOOTH_JUMP_SLACK_FRAC, 0.7),
+                0.0,
+            )
+        f_avail_stage1 = math.inf
+        if cap_summary is not None and cap_summary.reducer is not None:
+            r2_eff = 0.5 * (cap_summary.reducer.output_drum_diam_m + cap_summary.reducer.stage1_cable_diam_m)
+            r_drv = 0.5 * cap_summary.drive_drum_effective_diam_m
+            motors_per_loop = 2.0 if (spec.architecture == "corexy" and is_awd) else 1.0
+            f_avail_stage1 = motors_per_loop * cap_summary.reducer.stage1_slip_force_n * (r2_eff / max(r_drv, 1e-4))
+        f_belt_avail = min(f_avail_idler, f_avail_seating, f_avail_stage1)
         if spec.architecture == "corexy":
             a_belt_worst = _solve_worst_dir_corexy_accel(m_x, m_y, fx_fric, fy_fric, 2.0 * f_belt_avail)
             frame_preload = (8.0 if is_awd else 4.0) * belt.pretension_n
@@ -1948,25 +2078,38 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
     belt_thermal_ret_pct = belt.tooth_modulus_retention(spec.frame.chamber_temp_c) * 100.0
     if independent_axes:
         installed_belts = [
-            _installed_belt(d.name, d.belt_load.belt, spec.frame.chamber_temp_c, False)
+            _installed_belt(d.name, d.belt_load.belt, spec.frame.chamber_temp_c, False, spec.gantry.capstan)
             for d in drives if d.belt_load is not None
         ]
     else:
-        installed_belts = [_installed_belt("XY", belt, spec.frame.chamber_temp_c, spec.architecture == "corexy")]
+        installed_belts = [
+            _installed_belt("XY", belt, spec.frame.chamber_temp_c, spec.architecture == "corexy", spec.gantry.capstan)
+        ]
     if not installed_belts:
         belt_pluck_150 = 0.0
-    pulley_circ_mm = float(belt.pulley_teeth) * float(belt.pitch_mm)
-    m_x_eff = max(assembly.x_moving_mass_kg, 0.05)
-    m_y_eff = max(assembly.y_moving_mass_kg, 0.05)
-    k_drive_y_n_m = float(details_y["k_drive_n_m"])
-    f_drive_x = math.sqrt(max(k_drive_n_m, 1.0) / m_x_eff) / (2.0 * math.pi)
-    f_drive_y = math.sqrt(max(k_drive_y_n_m, 1.0) / m_y_eff) / (2.0 * math.pi)
-    f_drive_ref = min(f_drive_x, f_drive_y)
-    v_vfa_center = min(max(float(belt.pitch_mm) * f_drive_ref, 35.0), 304.0)
-    vfa_range = [
-        round(max(30.0, 0.85 * v_vfa_center), 1),
-        round(min(350.0, 1.15 * v_vfa_center), 1),
-    ]
+    if cap_summary is not None and cap_summary.is_capstan_media:
+        pulley_circ_mm = math.pi * cap_summary.drive_drum_effective_diam_m * 1e3
+        vfa_range: list[float] = []  # Smooth capstan cables/bands have zero chordal tooth-passing VFA
+    else:
+        pulley_circ_mm = float(belt.pulley_teeth) * float(belt.pitch_mm)
+        m_x_eff = max(assembly.x_moving_mass_kg, 0.05)
+        m_y_eff = max(assembly.y_moving_mass_kg, 0.05)
+        k_drive_y_n_m = float(details_y["k_drive_n_m"])
+        f_drive_x = math.sqrt(max(k_drive_n_m, 1.0) / m_x_eff) / (2.0 * math.pi)
+        f_drive_y = math.sqrt(max(k_drive_y_n_m, 1.0) / m_y_eff) / (2.0 * math.pi)
+        f_drive_ref = min(f_drive_x, f_drive_y)
+        v_vfa_center = min(max(float(belt.pitch_mm) * f_drive_ref, 35.0), 304.0)
+        vfa_range = [
+            round(max(30.0, 0.85 * v_vfa_center), 1),
+            round(min(350.0, 1.15 * v_vfa_center), 1),
+        ]
+    cap_bend_fatigue = bool(
+        cap_summary is not None
+        and (
+            (cap_summary.drum is not None and cap_summary.drum.bend_fatigue_risk)
+            or (cap_summary.reducer is not None and cap_summary.reducer.stage1_pinion_fatigue_risk)
+        )
+    )
 
     foc_vel_lag_um: float | None = None
     foc_accel_lag_um: float | None = None
@@ -2006,7 +2149,7 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         belt_overtension_risk=belt_overtension,
         installed_belts=installed_belts,
         steel_core_fatigue_risk=any(b.steel_fatigue for b in installed_belts),
-        belt_bend_fatigue_risk=any(b.bend_fatigue for b in installed_belts),
+        belt_bend_fatigue_risk=any(b.bend_fatigue for b in installed_belts) or cap_bend_fatigue,
         belt_creep_risk=any(b.creep for b in installed_belts),
         belt_min_pulley_teeth=min_pulley_t,
         belt_min_back_idler_mm=min_back_idler,
@@ -2069,6 +2212,7 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         belt_tooth_jump_risk=belt_tooth_jump,
         foc_uncompensated_vel_lag_um=foc_vel_lag_um,
         foc_vel_ff_accel_lag_um=foc_accel_lag_um,
+        capstan=cap_summary.to_dict() if cap_summary is not None else None,
         shaper_l1_accel_factor=shaper_l1_factor,
         rail_friction_x_n=rail_fric_x_n,
         rail_friction_y_n=rail_fric_y_n,
@@ -2149,6 +2293,14 @@ class PathDriveModel:
     y_belt_min_slack_n: float = 1.8
     y_belt_teeth_in_mesh: float = 10.0
     y_belt_worst_share: float = 0.5
+    # Capstan drum / two-stage reducer effective inertia, efficiency, and media flags
+    xy_j_rot_eff_kg_m2: float | None = None
+    x_j_rot_eff_kg_m2: float | None = None
+    y_j_rot_eff_kg_m2: float | None = None
+    drive_efficiency: float = 1.0
+    is_capstan_media: bool = False
+    x_is_capstan_media: bool = False
+    y_is_capstan_media: bool = False
 
     def _corexy_loop_slack_shares(self, pos_xy_mm: tuple[float, float] | None) -> tuple[float, float]:
         """Fast O(1) position-aware CoreXY (share_A, share_B) via bilinear corner branch interpolation."""
@@ -2214,7 +2366,8 @@ class PathDriveModel:
         if self.architecture == "corexy":
             k_loop = 2.0 if self.is_awd else 1.0
             r_p = max(self.r_p_m, 1e-6)
-            j_rot = self.xy_stepper.rotor_inertia_kg_m2
+            j_rot = self.xy_j_rot_eff_kg_m2 if self.xy_j_rot_eff_kg_m2 is not None else self.xy_stepper.rotor_inertia_kg_m2
+            eta = max(self.drive_efficiency, 0.5)
 
             s_a_dir = dx + dy
             s_b_dir = dx - dy
@@ -2240,22 +2393,22 @@ class PathDriveModel:
             fa = 0.5 * (fx + fy) + 0.5 * sa * self.f_belt_drag_n
             fb = 0.5 * (fx - fy) + 0.5 * sb * self.f_belt_drag_n
 
-            t_req_a = abs((fa / k_loop) * r_p + j_rot * (a_eff * s_a_dir / r_p))
-            t_req_b = abs((fb / k_loop) * r_p + j_rot * (a_eff * s_b_dir / r_p))
+            t_req_a = abs((fa / (k_loop * eta)) * r_p + j_rot * (a_eff * s_a_dir / r_p))
+            t_req_b = abs((fb / (k_loop * eta)) * r_p + j_rot * (a_eff * s_b_dir / r_p))
 
             margin_a = t_avail_a / t_req_a if t_req_a > 1e-12 else math.inf
             margin_b = t_avail_b / t_req_b if t_req_b > 1e-12 else math.inf
 
             # Directional safe max accel at this exact speed (positive accel direction)
-            c_a = (0.5 * (self.m_x_kg * dx + self.m_y_kg * dy) / k_loop) * r_p + j_rot * (s_a_dir / r_p)
-            c_b = (0.5 * (self.m_x_kg * dx - self.m_y_kg * dy) / k_loop) * r_p + j_rot * (s_b_dir / r_p)
+            c_a = (0.5 * (self.m_x_kg * dx + self.m_y_kg * dy) / (k_loop * eta)) * r_p + j_rot * (s_a_dir / r_p)
+            c_b = (0.5 * (self.m_x_kg * dx - self.m_y_kg * dy) / (k_loop * eta)) * r_p + j_rot * (s_b_dir / r_p)
             tf_a = (
                 (0.5 * (sx * self.rail_fric_x_n + sy * self.rail_fric_y_n) + 0.5 * sa * self.f_belt_drag_n)
-                / k_loop
+                / (k_loop * eta)
             ) * r_p
             tf_b = (
                 (0.5 * (sx * self.rail_fric_x_n - sy * self.rail_fric_y_n) + 0.5 * sb * self.f_belt_drag_n)
-                / k_loop
+                / (k_loop * eta)
             ) * r_p
             a_max_a = (
                 max((t_avail_a / sf) - abs(tf_a), 0.0) / abs(c_a)
@@ -2289,7 +2442,11 @@ class PathDriveModel:
                     belt_slack_n, belt_share, f_crit = t_slack_b, share_b, abs(fb)
                 min_seat = max(self.belt_min_slack_n, BELT_TOOTH_JUMP_SLACK_FRAC * f_crit)
                 belt_unload = belt_slack_n <= 0.0
-                belt_jump = (belt_slack_n < min_seat) or (self.belt_teeth_in_mesh < BELT_MIN_TEETH_IN_MESH)
+                belt_jump = (
+                    False
+                    if self.is_capstan_media
+                    else ((belt_slack_n < min_seat) or (self.belt_teeth_in_mesh < BELT_MIN_TEETH_IN_MESH))
+                )
 
             return PathMotorMarginResult(
                 available_torque_nm=t_avail,
@@ -2389,11 +2546,16 @@ class PathDriveModel:
                     t_avail_ax = stepper_available_torque_nm(
                         stepper, rpm_ax, drive_type=self.drive_type, winding_temp_c=w_temp
                     )
-                    m_eff_ax = mass + motors * stepper.rotor_inertia_kg_m2 / (r_p_use**2)
-                    t_req_ax = abs(m_eff_ax * a_ax_eff + s_c * drag_n) * r_p_use / max(motors, 1)
+                    j_ax = (
+                        (self.x_j_rot_eff_kg_m2 if axis == "X" else self.y_j_rot_eff_kg_m2)
+                        or stepper.rotor_inertia_kg_m2
+                    )
+                    eta_ax = max(self.drive_efficiency, 0.5)
+                    m_eff_ax = mass / eta_ax + motors * j_ax / (r_p_use**2)
+                    t_req_ax = abs(m_eff_ax * a_ax_eff + s_c * drag_n / eta_ax) * r_p_use / max(motors, 1)
                     margin_ax = t_avail_ax / t_req_ax if t_req_ax > 1e-12 else math.inf
                     a_max_ax = (
-                        max(motors * (t_avail_ax / sf) / r_p_use - drag_n, 0.0)
+                        max(motors * (t_avail_ax / sf) / r_p_use - drag_n / eta_ax, 0.0)
                         / max(m_eff_ax * abs(d_comp), 1e-12)
                     )
                     candidates.append(
@@ -2424,12 +2586,15 @@ class PathDriveModel:
                             share_ax = max(float(b_w_share), 0.5)
                         t_slack_ax = float(b_t0) - share_ax * f_loop_ax
                         min_seat_ax = max(b_min_s, BELT_TOOTH_JUMP_SLACK_FRAC * f_loop_ax)
+                        is_cap_ax = self.x_is_capstan_media if axis == "X" else self.y_is_capstan_media
                         belt_checks.append(
                             (
                                 t_slack_ax,
                                 share_ax,
                                 t_slack_ax <= 0.0,
-                                (t_slack_ax < min_seat_ax) or (b_z_mesh < BELT_MIN_TEETH_IN_MESH),
+                                False
+                                if is_cap_ax
+                                else ((t_slack_ax < min_seat_ax) or (b_z_mesh < BELT_MIN_TEETH_IN_MESH)),
                             )
                         )
 
@@ -2483,8 +2648,7 @@ class PathDriveModel:
         g_vec = np.array([0.0, 0.0, 9.80665], dtype=float)
         j_u = j_mat @ u_vec
         r_p = max(self.r_p_m, 1e-6)
-        j_rot = self.xy_stepper.rotor_inertia_kg_m2
-
+        j_rot = self.xy_j_rot_eff_kg_m2 if self.xy_j_rot_eff_kg_m2 is not None else self.xy_stepper.rotor_inertia_kg_m2
         f_g = jt_inv @ (self.m_x_kg * g_vec) + self.delta_carriage_mass_kg * 9.80665
         s_belt = jt_inv @ (self.m_x_kg * u_vec) + self.delta_carriage_mass_kg * j_u
         s_tau = r_p * s_belt + (j_rot / r_p) * j_u
@@ -2534,7 +2698,11 @@ class PathDriveModel:
             d_slack_n = float(self.belt_pretension_n) - d_share * worst_f_belt_delta
             min_seat_d = max(self.belt_min_slack_n, BELT_TOOTH_JUMP_SLACK_FRAC * worst_f_belt_delta)
             d_unload = d_slack_n <= 0.0
-            d_jump = (d_slack_n < min_seat_d) or (self.belt_teeth_in_mesh < BELT_MIN_TEETH_IN_MESH)
+            d_jump = (
+                False
+                if self.is_capstan_media
+                else ((d_slack_n < min_seat_d) or (self.belt_teeth_in_mesh < BELT_MIN_TEETH_IN_MESH))
+            )
 
         return PathMotorMarginResult(
             available_torque_nm=worst_avail,
@@ -2701,17 +2869,28 @@ def build_path_drive_model(assembly: AssemblyModel) -> PathDriveModel:
             * max(float(belt_y.rolling_drag_mult), 0.5)
             * (1.15 if box else 1.4)
         )
+        from printsim.fea.capstan import (
+            effective_drive_efficiency,
+            effective_drive_radius_m,
+            effective_motor_inertia_kg_m2,
+        )
+
         x_st = kin.effective_x_stepper
         y_st = kin.effective_y_stepper
+        r_px = effective_drive_radius_m(spec, "X")
+        r_py = effective_drive_radius_m(spec, "Y")
+        j_px = effective_motor_inertia_kg_m2(spec, x_st, "X")
+        j_py = effective_motor_inertia_kg_m2(spec, y_st, "Y")
+        eta_bc = effective_drive_efficiency(spec, "X")
         a_max_m_s2 = kin.max_accel_mm_s2 * 1e-3 * shaper_l1
         x_tq = (
-            ((m_x + x_motors * x_st.rotor_inertia_kg_m2 / max(belt_x.pitch_radius_m, 1e-6) ** 2) * a_max_m_s2 + x_drag)
-            * belt_x.pitch_radius_m
+            ((m_x / eta_bc + x_motors * j_px / max(r_px, 1e-6) ** 2) * a_max_m_s2 + x_drag / eta_bc)
+            * r_px
             / max(x_motors, 1)
         )
         y_tq = (
-            ((m_y + y_motors * y_st.rotor_inertia_kg_m2 / max(belt_y.pitch_radius_m, 1e-6) ** 2) * a_max_m_s2 + y_drag)
-            * belt_y.pitch_radius_m
+            ((m_y / eta_bc + y_motors * j_py / max(r_py, 1e-6) ** 2) * a_max_m_s2 + y_drag / eta_bc)
+            * r_py
             / max(y_motors, 1)
         )
         x_wtemp = None if x_is_lin else _operating_winding_temp_c(x_st, t_ch, drive_type, x_tq)
@@ -2733,13 +2912,13 @@ def build_path_drive_model(assembly: AssemblyModel) -> PathDriveModel:
             rail_fric_y_n=rail_fric_y_n,
             f_belt_drag_n=f_belt_drag,
             xy_stepper=kin.xy_stepper,
-            r_p_m=belt.pitch_radius_m,
+            r_p_m=r_px,
             x_is_linear=x_is_lin,
             y_is_linear=y_is_lin,
             x_stepper=x_st,
             y_stepper=y_st,
-            r_px_m=belt_x.pitch_radius_m,
-            r_py_m=belt_y.pitch_radius_m,
+            r_px_m=r_px,
+            r_py_m=r_py,
             x_motors=x_motors,
             y_motors=y_motors,
             x_loops=x_loops,
@@ -2757,16 +2936,31 @@ def build_path_drive_model(assembly: AssemblyModel) -> PathDriveModel:
             y_belt_min_slack_n=float(y_idler["min_slack_tension_n"]),
             y_belt_teeth_in_mesh=float(belt_y.pulley_teeth) * (float(belt_y.wrap_angle_deg) / 360.0),
             y_belt_worst_share=y_worst_s,
+            x_j_rot_eff_kg_m2=j_px,
+            y_j_rot_eff_kg_m2=j_py,
+            drive_efficiency=eta_bc,
+            x_is_capstan_media=belt_x.is_capstan_media,
+            y_is_capstan_media=belt_y.is_capstan_media,
         )
 
-    r_p = belt.pitch_radius_m
+    from printsim.fea.capstan import (
+        effective_drive_efficiency,
+        effective_drive_radius_m,
+        effective_motor_inertia_kg_m2,
+    )
+
+    r_p = effective_drive_radius_m(spec, "X")
+    eta_xy = effective_drive_efficiency(spec, "X")
     k_mot = 4.0 if is_awd else (3.0 if spec.architecture == "delta" else 2.0)
     a_max_m_s2 = kin.max_accel_mm_s2 * 1e-3 * shaper_l1
-    j_rot = kin.xy_stepper.rotor_inertia_kg_m2
-    m_x_mot = m_x + k_mot * j_rot / max(r_p, 1e-6) ** 2
-    m_y_mot = m_y + k_mot * j_rot / max(r_p, 1e-6) ** 2
+    j_rot = effective_motor_inertia_kg_m2(spec, kin.xy_stepper, "X")
+    m_x_mot = m_x / eta_xy + k_mot * j_rot / max(r_p, 1e-6) ** 2
+    m_y_mot = m_y / eta_xy + k_mot * j_rot / max(r_p, 1e-6) ** 2
     t_req_est = (
-        math.hypot(m_x_mot * a_max_m_s2 + f_belt_drag + rail_fric_x_n, m_y_mot * a_max_m_s2 + f_belt_drag + rail_fric_y_n)
+        math.hypot(
+            m_x_mot * a_max_m_s2 + (f_belt_drag + rail_fric_x_n) / eta_xy,
+            m_y_mot * a_max_m_s2 + (f_belt_drag + rail_fric_y_n) / eta_xy,
+        )
         / k_mot
     ) * r_p
     xy_wtemp = _operating_winding_temp_c(kin.xy_stepper, t_ch, drive_type, t_req_est)
@@ -2817,4 +3011,7 @@ def build_path_drive_model(assembly: AssemblyModel) -> PathDriveModel:
         belt_teeth_in_mesh=float(belt.pulley_teeth) * (float(belt.wrap_angle_deg) / 360.0),
         belt_worst_slack_share=worst_share_xy,
         corexy_corner_branch_m=corners_m,
+        xy_j_rot_eff_kg_m2=j_rot,
+        drive_efficiency=eta_xy,
+        is_capstan_media=belt.is_capstan_media,
     )

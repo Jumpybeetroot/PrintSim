@@ -22,6 +22,7 @@ from printsim.geometry.builder import (
 )
 from printsim.schema import (
     BED_MOUNT_CATALOG,
+    BELT_CATALOG,
     CHAMBER_HEATER_CATALOG,
     CPAP_BLOWER_CATALOG,
     EXTRUSION_FILLINGS,
@@ -1599,7 +1600,9 @@ def generate_bom(
         if z_rail_prof_id != "none":
             _add_rail_and_carriage("TWR", "Delta Tower", z_rail_prof_id, 3, tower_rail_len, 3)
 
-    # Each independent axis uses its installed belt profile, pulley and motor bore.
+    # Each independent axis uses its installed belt or capstan media, pulley/drum, and motor bore.
+    from printsim.fea.capstan import evaluate_capstan_drive_for_spec
+
     for drive in belt_drives:
         belt = drive.belt
         belt_cost_m = _BELT_COST_USD_PER_M.get(
@@ -1610,43 +1613,133 @@ def generate_bom(
         sku_suffix = "" if drive.axis == "XY" else f"-{drive.axis}"
         profile = str(belt.catalog_entry["profile_family"]).upper()
         layout = "AWD, " if arch in ("corexy", "box_cartesian") and spec.gantry.drive_mode == "awd" else ""
-        _add_bom_item(
-            items,
-            sku=f"MOT-BELT-{drive.axis}",
-            category="motion",
-            name=f"{drive.axis} Drive Belt ({belt.type.upper()}, {belt.core} core)",
-            specification=f"{layout}pitch {belt.pitch_mm:g} mm, pretension {belt.pretension_n:g} N",
-            quantity=round(drive.length_mm / 1000.0, 2),
-            unit="m",
-            unit_cost_usd=belt_cost_m,
-            unit_mass_g=belt_mass_g_m,
-            price_key=(
-                f"belt/{belt.type}/{belt.core}"
-                if belt.pitch_mm == belt.catalog_entry["pitch_mm"] else ""
-            ),
-        )
-        _add_bom_item(
-            items,
-            sku=f"MOT-PULLEY-DRV{sku_suffix}",
-            category="motion",
-            name=f"{drive.axis} {profile} {belt.pulley_teeth}T Drive Pulley",
-            specification=f"{drive.stepper.shaft_diameter_mm:g} mm bore, aluminum, matches {belt.type}",
-            quantity=drive.motors,
-            unit="pcs",
-            unit_cost_usd=4.50 * width_scale,
-            unit_mass_g=12.0 * width_scale,
-        )
-        if drive.idlers:
+        cap_eval = evaluate_capstan_drive_for_spec(spec, "Y" if drive.axis == "Y" else "X")
+        if belt.is_capstan_media:
+            drum_mm = (
+                cap_eval.drum.drum_root_diam_m * 1e3
+                if cap_eval is not None and cap_eval.drum is not None
+                else belt.pitch_diameter_mm
+            )
+            drum_mass_g = (
+                cap_eval.drum.drum_mass_kg * 1e3
+                if cap_eval is not None and cap_eval.drum is not None
+                else 28.0
+            )
+            extra_wrap_m = (
+                drive.motors * float(spec.gantry.capstan.wrap_turns) * math.pi * (drum_mm * 1e-3)
+            )
+            media_label = "Steel Band" if belt.body_material == "steel_band" else "Capstan Cable"
             _add_bom_item(
                 items,
-                sku=f"MOT-IDLER{sku_suffix}",
+                sku=f"MOT-CAPSTAN-{drive.axis}",
                 category="motion",
-                name=f"{drive.axis} {profile} {belt.pulley_teeth}T Flange Idler Pulley",
-                specification=f"{belt.idler_shaft_diameter_mm:g} mm shaft, dual-bearing idler for {belt.type}",
-                quantity=drive.idlers,
+                name=f"{drive.axis} {media_label} ({belt.catalog_entry['label']})",
+                specification=f"{layout}{spec.gantry.capstan.termination}, pretension {belt.pretension_n:g} N",
+                quantity=round(drive.length_mm / 1000.0 + extra_wrap_m, 2),
+                unit="m",
+                unit_cost_usd=belt_cost_m,
+                unit_mass_g=belt_mass_g_m,
+            )
+            drum_mat = str(spec.gantry.capstan.drum_material)
+            drum_cost = 6.50 if drum_mat == "pet_cf_printed" else (24.00 if drum_mat == "steel_4140" else 18.00)
+            _add_bom_item(
+                items,
+                sku=f"MOT-DRUM-DRV{sku_suffix}",
+                category="motion",
+                name=f"{drive.axis} CNC Capstan Drive Drum (Ø{drum_mm:.1f} mm)",
+                specification=(
+                    f"{drive.stepper.shaft_diameter_mm:g} mm bore, {drum_mat}, "
+                    f"{spec.gantry.capstan.groove_style}, {spec.gantry.capstan.wrap_turns:g} turns"
+                ),
+                quantity=drive.motors,
                 unit="pcs",
-                unit_cost_usd=3.50 * width_scale,
-                unit_mass_g=10.0 * width_scale,
+                unit_cost_usd=drum_cost,
+                unit_mass_g=round(drum_mass_g, 1),
+            )
+            if drive.idlers:
+                sheave_label = "Crowned Band Idler" if belt.body_material == "steel_band" else "Grooved Cable Sheave Idler"
+                _add_bom_item(
+                    items,
+                    sku=f"MOT-SHEAVE{sku_suffix}",
+                    category="motion",
+                    name=f"{drive.axis} {sheave_label} (Ø{drum_mm:.1f} mm)",
+                    specification=f"{belt.idler_shaft_diameter_mm:g} mm shaft, dual-bearing sheave for {belt.type}",
+                    quantity=drive.idlers,
+                    unit="pcs",
+                    unit_cost_usd=9.50,
+                    unit_mass_g=round(max(12.0, 0.55 * drum_mass_g), 1),
+                )
+        else:
+            _add_bom_item(
+                items,
+                sku=f"MOT-BELT-{drive.axis}",
+                category="motion",
+                name=f"{drive.axis} Drive Belt ({belt.type.upper()}, {belt.core} core)",
+                specification=f"{layout}pitch {belt.pitch_mm:g} mm, pretension {belt.pretension_n:g} N",
+                quantity=round(drive.length_mm / 1000.0, 2),
+                unit="m",
+                unit_cost_usd=belt_cost_m,
+                unit_mass_g=belt_mass_g_m,
+                price_key=(
+                    f"belt/{belt.type}/{belt.core}"
+                    if belt.pitch_mm == belt.catalog_entry["pitch_mm"] else ""
+                ),
+            )
+            _add_bom_item(
+                items,
+                sku=f"MOT-PULLEY-DRV{sku_suffix}",
+                category="motion",
+                name=f"{drive.axis} {profile} {belt.pulley_teeth}T Drive Pulley",
+                specification=f"{drive.stepper.shaft_diameter_mm:g} mm bore, aluminum, matches {belt.type}",
+                quantity=drive.motors,
+                unit="pcs",
+                unit_cost_usd=4.50 * width_scale,
+                unit_mass_g=12.0 * width_scale,
+            )
+            if drive.idlers:
+                _add_bom_item(
+                    items,
+                    sku=f"MOT-IDLER{sku_suffix}",
+                    category="motion",
+                    name=f"{drive.axis} {profile} {belt.pulley_teeth}T Flange Idler Pulley",
+                    specification=f"{belt.idler_shaft_diameter_mm:g} mm shaft, dual-bearing idler for {belt.type}",
+                    quantity=drive.idlers,
+                    unit="pcs",
+                    unit_cost_usd=3.50 * width_scale,
+                    unit_mass_g=10.0 * width_scale,
+                )
+        if cap_eval is not None and cap_eval.reducer is not None:
+            red = cap_eval.reducer
+            s1_entry = BELT_CATALOG.get(red.stage1_cable_type, BELT_CATALOG["capstan_tungsten_0_6mm"])
+            s1_cost_m = float(s1_entry.get("cost_usd_per_m", 18.0))
+            s1_mass_g_m = float(s1_entry.get("linear_mass_kg_m", 0.00328)) * 1000.0
+            _add_bom_item(
+                items,
+                sku=f"MOT-CAP-RED{sku_suffix}",
+                category="motion",
+                name=f"{drive.axis} Two-Stage Capstan Speed Reducer ({red.reduction_ratio:.2f}:1)",
+                specification=(
+                    f"Ø{red.input_pinion_diam_m * 1e3:.1f}→Ø{red.output_drum_diam_m * 1e3:.1f} mm "
+                    f"{spec.gantry.capstan.drum_material} pinion + drum + bearings"
+                ),
+                quantity=drive.motors,
+                unit="sets",
+                unit_cost_usd=36.00 if spec.gantry.capstan.drum_material != "pet_cf_printed" else 14.00,
+                unit_mass_g=round(red.assembly_mass_kg * 1e3, 1),
+            )
+            _add_bom_item(
+                items,
+                sku=f"MOT-CAP-S1CABLE{sku_suffix}",
+                category="motion",
+                name=f"{drive.axis} Stage-1 Reducer Cable ({s1_entry['label']})",
+                specification=(
+                    f"{'Dual figure-8' if red.stage1_dual_cable else 'Single loop'}, "
+                    f"{red.stage1_pretension_n:.0f} N preload"
+                ),
+                quantity=round(drive.motors * red.stage1_cable_length_m, 2),
+                unit="m",
+                unit_cost_usd=s1_cost_m,
+                unit_mass_g=s1_mass_g_m,
             )
 
     ds_qty = rotary_motor_qty if spec.gantry.double_shear_pulleys else 0
@@ -2035,6 +2128,12 @@ def generate_bom(
         hotend_cost += 16.0
     if hotend.nozzle_material == "hardened_steel":
         hotend_cost += 12.0
+    elif hotend.nozzle_material == "tungsten_carbide":
+        hotend_cost += 38.0
+    elif hotend.nozzle_material == "obxidian_copper_steel":
+        hotend_cost += 32.0
+    if getattr(hotend, "nozzle_type", "standard") in ("cht", "revo_hf", "hf_core"):
+        hotend_cost += 18.0
     if hotend.melt_zone_length_mm >= 18.0:
         hotend_cost += 10.0
 

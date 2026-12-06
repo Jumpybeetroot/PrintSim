@@ -42,6 +42,8 @@ data/touchstones/*
 !data/touchstones/shaper_benchmarks.yaml
 !data/touchstones/shaper_baseline.json
 !data/touchstones/shaper_baseline_corexy.json
+!data/touchstones/hotend_flow_benchmarks.yaml
+!data/touchstones/hotend_flow_baseline.json
 !data/touchstones/belt_pitch_cell_fea.json
 review_queue/
 .agents/skills/discord-research/

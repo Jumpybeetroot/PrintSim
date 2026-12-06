@@ -30,6 +30,7 @@ from printsim.fea.klipper_shaper import (
     DEFAULT_SHAPER_DAMPING_RATIO,
     SHAPER_NAMES,
     SHAPER_VIBRATION_REDUCTION,
+    TEST_DAMPING_RATIOS,
     ShaperCandidate,
     _candidate_from_row,
     _challenge_strength,
@@ -153,6 +154,7 @@ def _legacy_fit(
     scv: float,
     damping_ratio: float,
     ei_defs: str = "closed_form",
+    test_damping_ratios: tuple[float, ...] = TEST_DAMPING_RATIOS,
 ) -> ShaperCandidate:
     thr = float(np.max(psd)) / SHAPER_VIBRATION_REDUCTION
     all_v = max(float(np.sum(np.maximum(psd - thr, 0.0))), 1e-12)
@@ -165,14 +167,22 @@ def _legacy_fit(
         all_v,
         scv,
         damping_ratio,
+        test_damping_ratios=test_damping_ratios,
         shaper_firmware="klipper_legacy",
         shaper_ei_defs=ei_defs,
     )
 
 
-def _zv_vs_mzv_strength(freqs, psd, center_hz, scv, damping_ratio) -> tuple[float, ShaperCandidate, ShaperCandidate]:
-    zv = _legacy_fit("ZV", freqs, psd, center_hz, scv, damping_ratio)
-    mzv = _legacy_fit("MZV", freqs, psd, center_hz, scv, damping_ratio)
+def _zv_vs_mzv_strength(
+    freqs,
+    psd,
+    center_hz,
+    scv,
+    damping_ratio,
+    test_damping_ratios: tuple[float, ...] = TEST_DAMPING_RATIOS,
+) -> tuple[float, ShaperCandidate, ShaperCandidate]:
+    zv = _legacy_fit("ZV", freqs, psd, center_hz, scv, damping_ratio, test_damping_ratios=test_damping_ratios)
+    mzv = _legacy_fit("MZV", freqs, psd, center_hz, scv, damping_ratio, test_damping_ratios=test_damping_ratios)
     return _challenge_strength(zv, mzv), zv, mzv
 
 
@@ -215,6 +225,7 @@ def zv_readiness(
     klipper_fits: list[ShaperCandidate] | None = None,
     ei_defs: str = "closed_form",
     stand_in_freq_hz: float | None = None,
+    test_damping_ratios: tuple[float, ...] | None = None,
 ) -> dict:
     """How close this graph is to a ZV recommendation, what costs ZV, and what to try first.
 
@@ -250,10 +261,11 @@ def zv_readiness(
         for n in SHAPER_NAMES
         if ei_defs == "closed_form" or damping_ratio <= SHAPER_MAX_DAMPING_RATIO.get(n, 1.0)
     ]
+    eff_test_drs = TEST_DAMPING_RATIOS if test_damping_ratios is None else tuple(test_damping_ratios)
     fits = [
         _candidate_from_row(n, _pick_row_within_shaper(reusable[n].fit_rows, "klipper_legacy"), scv, "klipper_legacy", reusable[n].fit_rows)
         if n in reusable
-        else _legacy_fit(n, freqs, p, main_hz, scv, damping_ratio, ei_defs)
+        else _legacy_fit(n, freqs, p, main_hz, scv, damping_ratio, ei_defs, test_damping_ratios=eff_test_drs)
         for n in active_shapers
     ]
     by_name = {c.name: c for c in fits}
@@ -321,7 +333,9 @@ def zv_readiness(
             if entry["zv_leftover_share_pct"] < MIN_SHARE_FOR_WHAT_IF_PCT:
                 continue
             lo, hi = entry["_window"]
-            s_wo, _, _ = _zv_vs_mzv_strength(freqs, flatten_peak(p, lo, hi), main_hz, scv, damping_ratio)
+            s_wo, _, _ = _zv_vs_mzv_strength(
+                freqs, flatten_peak(p, lo, hi), main_hz, scv, damping_ratio, test_damping_ratios=eff_test_drs
+            )
             s_without[id(entry)] = s_wo
             entry["zv_wins_without"] = bool(s_wo <= 1.0)
             entry["mzv_margin_without_pct"] = round(100.0 * (s_wo - 1.0), 1)
@@ -331,7 +345,9 @@ def zv_readiness(
             flat = p
             for entry in others:
                 flat = flatten_peak(flat, *entry["_window"])
-            s_main, _, _ = _zv_vs_mzv_strength(freqs, flat, main_hz, scv, damping_ratio)
+            s_main, _, _ = _zv_vs_mzv_strength(
+                freqs, flat, main_hz, scv, damping_ratio, test_damping_ratios=eff_test_drs
+            )
         only_main = {"zv_wins": bool(s_main <= 1.0), "mzv_margin_pct": round(100.0 * (s_main - 1.0), 1)}
     for entry in others:
         entry.pop("_window")

@@ -1,0 +1,749 @@
+# Curated first-principles hotend volumetric flow, push-force, CFD, and calorimetry benchmarks.
+# Every entry carries primary literature, manufacturer datasheet, or controlled measurement provenance
+# and an explicit calibration vs holdout split to prevent overfitting.
+
+schema_version: 1
+updated: "2026-12-05"
+
+force_curves:
+  - id: kattinger_2023_ps486n_240c
+    name: "Kattinger et al. (2023) PS486N @ 240 C (11-pt Load Cell + CT Air Gap)"
+    split: holdout
+    source: "Kattinger et al. (2023), arXiv:2308.13376, Table 1, Fig. 11 & Fig. 12"
+    polymer:
+      rheology_model: carreau_yasuda
+      rho_solid_kg_m3: 1050.0
+      rho_melt_kg_m3: 960.0
+      cp_solid_j_kgk: 1400.0
+      cp_melt_j_kgk: 2150.0
+      k_polymer_w_mk: 0.16
+      latent_heat_j_kg: 0.0
+      t_g_c: 101.0
+      t_m_c: 101.0
+      t_m_width_k: 10.0
+      t_wet_c: 125.0
+      t_core_min_c: 130.0
+      t_mean_min_c: 165.0
+      trouton_ratio: 3.0
+      eta0_ref_pa_s: 2300.0
+      t_ref_c: 240.0
+      lam_ref_s: 0.054
+      cy_a: 0.63
+      cy_n: 0.24
+      wlf_c1_log10: 8.068
+      wlf_c2_k: 171.514
+    geometry:
+      # Table 1b radiography nozzle: L_h=20.50 mm barrel + 1.386 mm cone + 0.60 mm land = 22.49 mm total
+      melt_zone_length_mm: 22.486
+      bore_diameter_mm: 2.0
+      nozzle_diameter_mm: 0.4
+      land_length_mm: 0.6
+      cone_half_angle_deg: 30.0
+      filament_diameter_mm: 1.75
+      fixed_wall_c: 240.0
+      has_metal_heatbreak: false
+      bore_eccentricity: 0.0
+    t_set_c: 240.0
+    t_in_c: 25.0
+    points:
+      - {u_fil_mm_s: 0.5, force_n: 2.1}
+      - {u_fil_mm_s: 1.0, force_n: 2.8}
+      - {u_fil_mm_s: 1.5, force_n: 3.5}
+      - {u_fil_mm_s: 2.0, force_n: 4.2}
+      - {u_fil_mm_s: 2.5, force_n: 4.9}
+      - {u_fil_mm_s: 3.0, force_n: 5.6}
+      - {u_fil_mm_s: 4.0, force_n: 7.2}
+      - {u_fil_mm_s: 5.0, force_n: 8.9}
+      - {u_fil_mm_s: 6.0, force_n: 12.1}
+      - {u_fil_mm_s: 7.0, force_n: 16.7}
+      - {u_fil_mm_s: 8.0, force_n: 21.8}
+    ct_wetted_checks:
+      # Table 1a CT nozzle: L_h = 10.51 mm barrel (+ 1.386 mm cone + 0.60 mm land = 12.496 mm total)
+      melt_zone_length_mm: 12.496
+      barrel_length_mm: 10.51
+      points:
+        - {u_fil_mm_s: 0.5, wetted_pct: 95.0}
+        - {u_fil_mm_s: 2.0, wetted_pct: 75.0}
+        - {u_fil_mm_s: 4.0, wetted_pct: 55.0}
+
+  - id: colon_quintana_2021_pla_v6_04
+    name: "Colon Quintana (2021) MatterHackers PLA V6 0.4mm (200/220/230 C)"
+    split: holdout
+    source: "Colon Quintana (2021), UW-Madison Thesis, Table 6.1, 6.3, Fig. 6.10 & Appendix C"
+    polymer:
+      rheology_model: carreau_yasuda
+      rho_solid_kg_m3: 1250.0
+      rho_melt_kg_m3: 1050.0
+      cp_solid_j_kgk: 1600.0
+      cp_melt_j_kgk: 2050.0
+      k_polymer_w_mk: 0.163
+      latent_heat_j_kg: 35000.0
+      t_g_c: 58.9
+      t_m_c: 150.9
+      t_m_width_k: 12.0
+      t_wet_c: 120.0
+      t_core_min_c: 95.0
+      t_mean_min_c: 145.0
+      trouton_ratio: 3.0
+      eta0_ref_pa_s: 3546.0
+      t_ref_c: 200.0
+      lam_ref_s: 0.03333
+      cy_a: 0.8295
+      cy_n: 0.4287
+      ea_j_mol: 80574.4
+    geometry:
+      # ZEISS CT V6 0.42 mm orifice, 0.75 mm land, 35.24 deg cone, ~15.4 mm total heated melt zone
+      melt_zone_length_mm: 15.4
+      bore_diameter_mm: 2.01
+      nozzle_diameter_mm: 0.42
+      land_length_mm: 0.75
+      cone_half_angle_deg: 35.24
+      filament_diameter_mm: 1.75
+      block_material: aluminum_6061_t6
+      nozzle_material: brass_c360
+      heater_power_w: 40.0
+      part_cooling_cfm: 0.0
+      has_metal_heatbreak: true
+      bore_eccentricity: 0.50
+    t_in_c: 21.1
+    points:
+      - {t_set_c: 200.0, u_fil_mm_s: 1.0, force_n: 10.0}
+      - {t_set_c: 200.0, u_fil_mm_s: 2.0, force_n: 15.0}
+      - {t_set_c: 200.0, u_fil_mm_s: 3.0, force_n: 19.5}
+      - {t_set_c: 200.0, u_fil_mm_s: 3.7, force_n: 27.0}
+      - {t_set_c: 220.0, u_fil_mm_s: 1.0, force_n: 6.5}
+      - {t_set_c: 220.0, u_fil_mm_s: 2.0, force_n: 10.5}
+      - {t_set_c: 220.0, u_fil_mm_s: 3.0, force_n: 14.0}
+      - {t_set_c: 220.0, u_fil_mm_s: 4.0, force_n: 17.5}
+      - {t_set_c: 220.0, u_fil_mm_s: 4.5, force_n: 25.0}
+      - {t_set_c: 230.0, u_fil_mm_s: 1.0, force_n: 5.0}
+      - {t_set_c: 230.0, u_fil_mm_s: 2.0, force_n: 8.0}
+      - {t_set_c: 230.0, u_fil_mm_s: 3.0, force_n: 11.5}
+      - {t_set_c: 230.0, u_fil_mm_s: 4.0, force_n: 16.0}
+      - {t_set_c: 230.0, u_fil_mm_s: 4.7, force_n: 23.0}
+
+  - id: colon_quintana_2021_abs_v6_04
+    name: "Colon Quintana (2021) ABS MG94 V6 0.4mm (200/220/230 C)"
+    split: holdout
+    source: "Colon Quintana (2021), UW-Madison Thesis, Table 6.1, 6.2, Fig. 6.9 & Appendix C"
+    polymer:
+      rheology_model: carreau_yasuda
+      rho_solid_kg_m3: 1060.0
+      rho_melt_kg_m3: 954.0
+      cp_solid_j_kgk: 1600.0
+      cp_melt_j_kgk: 2050.0
+      k_polymer_w_mk: 0.17
+      latent_heat_j_kg: 0.0
+      t_g_c: 104.5
+      t_m_c: 104.5
+      t_m_width_k: 10.0
+      t_wet_c: 130.0
+      t_core_min_c: 135.0
+      t_mean_min_c: 175.0
+      trouton_ratio: 3.0
+      eta0_ref_pa_s: 13250.0
+      t_ref_c: 200.0
+      lam_ref_s: 0.08675
+      cy_a: 0.4695
+      cy_n: 0.2847
+      wlf_c1_log10: 3.93791
+      wlf_c2_k: 128.563
+    geometry:
+      melt_zone_length_mm: 15.4
+      bore_diameter_mm: 2.01
+      nozzle_diameter_mm: 0.42
+      land_length_mm: 0.75
+      cone_half_angle_deg: 35.24
+      filament_diameter_mm: 1.75
+      block_material: aluminum_6061_t6
+      nozzle_material: brass_c360
+      heater_power_w: 40.0
+      part_cooling_cfm: 0.0
+      has_metal_heatbreak: true
+      bore_eccentricity: 0.50
+    t_in_c: 21.1
+    points:
+      - {t_set_c: 200.0, u_fil_mm_s: 1.0, force_n: 10.0}
+      - {t_set_c: 200.0, u_fil_mm_s: 2.0, force_n: 11.5}
+      - {t_set_c: 200.0, u_fil_mm_s: 3.0, force_n: 17.0}
+      - {t_set_c: 200.0, u_fil_mm_s: 3.5, force_n: 22.0}
+      - {t_set_c: 220.0, u_fil_mm_s: 1.0, force_n: 4.5}
+      - {t_set_c: 220.0, u_fil_mm_s: 2.0, force_n: 6.5}
+      - {t_set_c: 220.0, u_fil_mm_s: 3.0, force_n: 9.5}
+      - {t_set_c: 220.0, u_fil_mm_s: 4.0, force_n: 15.0}
+      - {t_set_c: 220.0, u_fil_mm_s: 5.0, force_n: 24.0}
+      - {t_set_c: 230.0, u_fil_mm_s: 1.0, force_n: 3.0}
+      - {t_set_c: 230.0, u_fil_mm_s: 2.0, force_n: 5.5}
+      - {t_set_c: 230.0, u_fil_mm_s: 3.0, force_n: 9.0}
+      - {t_set_c: 230.0, u_fil_mm_s: 4.0, force_n: 12.0}
+      - {t_set_c: 230.0, u_fil_mm_s: 5.0, force_n: 19.5}
+
+cfd_checks:
+  - id: monolith_cfd_straight_45mm
+    name: "CloakedWayne Monolith 3D CFD — 45mm Straight 1.9mm Bore (ABS @ 50 mm^3/s)"
+    split: holdout
+    source: "Monolith/#updates msg 1575123083004481541 (Sep 20, 2026)"
+    filament_id: abs
+    melt_zone_length_mm: 45.0
+    bore_diameter_mm: 1.9
+    melt_channel_geometry: straight_bore
+    q_mm3_s: 50.0
+    t_wall_c: 300.0
+    t_in_c: 80.0
+    expected_mean_c: 247.0
+    expected_core_c: 171.0
+
+  - id: monolith_cfd_hf3_45mm
+    name: "CloakedWayne Monolith 3D CFD — 45mm HF3 Cloverleaf Bore (ABS @ 50 mm^3/s)"
+    split: calibration
+    source: "Monolith/#updates msg 1575123083004481541 (Sep 20, 2026)"
+    filament_id: abs
+    melt_zone_length_mm: 45.0
+    bore_diameter_mm: 1.9
+    melt_channel_geometry: hf3_cloverleaf
+    q_mm3_s: 50.0
+    t_wall_c: 300.0
+    t_in_c: 80.0
+    expected_mean_c: 287.0
+    expected_core_c: 262.0
+
+power_checks:
+  - id: cnck_revo_40w_sock_fanoff_180
+    name: "CNC Kitchen Revo 40W Idle: Sock ON, Fan OFF @ 180 C"
+    split: calibration
+    source: "CNC Kitchen E3D Revo High Flow Review (2023-05-27)"
+    hotend_preset: e3d_revo_voron
+    silicone_sock: silicone_sock
+    part_cooling_cfm: 0.0
+    t_set_c: 180.0
+    t_ambient_c: 23.0
+    expected_duty_pct: 19.0
+
+  - id: cnck_revo_40w_sock_fanoff_290
+    name: "CNC Kitchen Revo 40W Idle: Sock ON, Fan OFF @ 290 C"
+    split: calibration
+    source: "CNC Kitchen E3D Revo High Flow Review (2023-05-27)"
+    hotend_preset: e3d_revo_voron
+    silicone_sock: silicone_sock
+    part_cooling_cfm: 0.0
+    t_set_c: 290.0
+    t_ambient_c: 23.0
+    expected_duty_pct: 39.0
+
+  - id: cnck_revo_40w_sock_fanon_180
+    name: "CNC Kitchen Revo 40W Idle: Sock ON, Fan ON @ 180 C"
+    split: calibration
+    source: "CNC Kitchen E3D Revo High Flow Review (2023-05-27)"
+    hotend_preset: e3d_revo_voron
+    silicone_sock: silicone_sock
+    part_cooling_cfm: 10.0
+    t_set_c: 180.0
+    t_ambient_c: 23.0
+    expected_duty_pct: 33.0
+
+  - id: cnck_revo_40w_sock_fanon_290
+    name: "CNC Kitchen Revo 40W Idle: Sock ON, Fan ON @ 290 C"
+    split: calibration
+    source: "CNC Kitchen E3D Revo High Flow Review (2023-05-27)"
+    hotend_preset: e3d_revo_voron
+    silicone_sock: silicone_sock
+    part_cooling_cfm: 10.0
+    t_set_c: 290.0
+    t_ambient_c: 23.0
+    expected_duty_pct: 65.0
+
+  - id: cnck_revo_40w_nosock_fanon_180
+    name: "CNC Kitchen Revo 40W Idle: Sock OFF, Fan ON @ 180 C"
+    split: holdout
+    source: "CNC Kitchen E3D Revo High Flow Review (2023-05-27)"
+    hotend_preset: e3d_revo_voron
+    silicone_sock: none
+    part_cooling_cfm: 10.0
+    t_set_c: 180.0
+    t_ambient_c: 23.0
+    expected_duty_pct: 41.0
+
+  - id: cnck_revo_40w_nosock_fanon_290
+    name: "CNC Kitchen Revo 40W Idle: Sock OFF, Fan ON @ 290 C"
+    split: holdout
+    source: "CNC Kitchen E3D Revo High Flow Review (2023-05-27)"
+    hotend_preset: e3d_revo_voron
+    silicone_sock: none
+    part_cooling_cfm: 10.0
+    t_set_c: 290.0
+    t_ambient_c: 23.0
+    expected_duty_pct: 82.0
+
+flow_cases:
+  # --- CALIBRATION SPLIT (core short/mid/split/cool-center anchors) ---
+  - id: cnck_v6_04_pla_215
+    name: "E3D V6 Brass 0.4mm @ 215 C PLA (Prusa MK3S)"
+    split: calibration
+    source: "CNC Kitchen (2020-03-07) Flow Rate Benchmarking (10-15 mm^3/s, skips @ 15)"
+    hotend_preset: e3d_v6_groove
+    filament_id: pla
+    target_temp_c: 215.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 28.0
+    measured_mm3_s: 13.5
+
+  - id: cnck_v6_06_pla_220
+    name: "E3D V6 Brass 0.6mm @ 220 C PLA (Hemera)"
+    split: calibration
+    source: "CNC Kitchen (2021-10-23) Bondtech CHT Review (5% under @ 15 mm^3/s)"
+    hotend_preset: e3d_v6_groove
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.6
+    nozzle_type: standard
+    extruder_force_n: 36.0
+    measured_mm3_s: 15.0
+
+  - id: cnck_volcano_06_pla_220
+    name: "E3D Volcano Brass 0.6mm @ 220 C PLA (Hemera)"
+    split: calibration
+    source: "CNC Kitchen (2021-10-23) Bondtech CHT Review (5% under @ 30 mm^3/s)"
+    hotend_preset: e3d_volcano
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.6
+    nozzle_type: standard
+    extruder_force_n: 36.0
+    measured_mm3_s: 30.0
+
+  - id: cnck_v6_cht_06_pla_220
+    name: "E3D V6 + Bondtech CHT 0.6mm @ 220 C PLA (Hemera)"
+    split: calibration
+    source: "CNC Kitchen (2021-10-23) Bondtech CHT Review (2% under @ 30, 5% @ 40 mm^3/s)"
+    hotend_preset: e3d_v6_groove
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.6
+    nozzle_type: cht
+    extruder_force_n: 36.0
+    measured_mm3_s: 38.0
+
+  - id: cnck_revo_std_04_pla_220
+    name: "E3D Revo Std 0.4mm @ 220 C PLA (Voron CW2)"
+    split: calibration
+    source: "CNC Kitchen (2023-05-27) Revo HF Review (14 meander / 16 blob)"
+    hotend_preset: e3d_revo_voron
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 38.0
+    measured_mm3_s: 15.0
+
+  - id: cnck_revo_hf_04_pla_220
+    name: "E3D Revo HF 0.4mm @ 220 C PLA (Voron CW2)"
+    split: calibration
+    source: "CNC Kitchen (2023-05-27) Revo HF Review (23.5 meander / 24 blob)"
+    hotend_preset: e3d_revo_voron
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: revo_hf
+    extruder_force_n: 38.0
+    measured_mm3_s: 23.5
+
+  - id: bondtech_ch_std_10_225
+    name: "Bondtech Copperhead 1.0mm Std @ 225 C X-PLA (Cool Center)"
+    split: calibration
+    source: "Bondtech CHT White Paper (2021-09-24), Copperhead 50W + LGX"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 225.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 1.0
+    nozzle_type: standard
+    extruder_force_n: 45.0
+    measured_mm3_s: 24.5
+
+  - id: bondtech_ch_cht_10_225
+    name: "Bondtech Copperhead 1.0mm CHT @ 225 C X-PLA"
+    split: calibration
+    source: "Bondtech CHT White Paper (2021-09-24), Copperhead 50W + LGX"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 225.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 1.0
+    nozzle_type: cht
+    extruder_force_n: 45.0
+    measured_mm3_s: 38.5
+
+  # --- HOLDOUT SPLIT (strictly out-of-sample generalization across nozzle size, temp, material & HF fleet) ---
+  - id: cnck_v6_steel_04_pla_215
+    name: "E3D V6 Hardened Steel 0.4mm @ 215 C PLA (Prusa MK3S)"
+    split: holdout
+    source: "CNC Kitchen (2020-03-07) Hardened Steel vs Brass (<10% delta at 215 C)"
+    hotend_preset: e3d_v6_groove
+    nozzle_material: hardened_steel
+    filament_id: pla
+    target_temp_c: 215.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 28.0
+    measured_mm3_s: 12.5
+
+  - id: cnck_bambu_std_04_pla_220
+    name: "Bambu Lab X1/P1 Stock 0.4mm Hardened Steel @ 220 C PLA"
+    split: holdout
+    source: "Bambu Lab Spec & CNC Kitchen (2023-04-01) Bambu X1/P1 CHT Review"
+    hotend_preset: bambu_x1_hotend
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 42.0
+    measured_mm3_s: 22.0
+
+  - id: cnck_bambu_cht_04_pla_220
+    name: "Bambu Lab X1/P1 CHT Insert 0.4mm @ 220 C PLA"
+    split: holdout
+    source: "CNC Kitchen (2023-04-01) Bambu X1/P1 CHT Review"
+    hotend_preset: bambu_x1_hotend
+    nozzle_material: brass_c360
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: cht
+    extruder_force_n: 42.0
+    measured_mm3_s: 33.0
+
+  - id: dragon_hf_04_pla_220
+    name: "Phaetus Dragon HF 0.4mm Brass @ 220 C PLA"
+    split: holdout
+    source: "Phaetus / Voron Community Bench Consensus (22-26 mm^3/s)"
+    hotend_preset: phaetus_dragon_hf
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 45.0
+    measured_mm3_s: 24.0
+
+  - id: rapido_2_hf_04_pla_220
+    name: "Phaetus Rapido 2 HF 0.4mm Cu @ 220 C PLA"
+    split: holdout
+    source: "Phaetus / CNC Kitchen / Voron Benchmarks (25-30 mm^3/s)"
+    hotend_preset: phaetus_rapido_2_hf
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 45.0
+    measured_mm3_s: 27.5
+
+  - id: rapido_2_uhf_04_pla_220
+    name: "Phaetus Rapido 2 UHF 0.4mm Cu @ 220 C PLA"
+    split: holdout
+    source: "Phaetus / Voron Community Benchmarks (40-46 mm^3/s)"
+    hotend_preset: phaetus_rapido_2_uhf
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 50.0
+    measured_mm3_s: 43.0
+
+  - id: chube_compact_04_pla_220
+    name: "Luke's Lab Chube Compact 0.4mm Cu @ 220 C PLA"
+    split: holdout
+    source: "Luke's Laboratory Chube Compact Datasheet (40-48 mm^3/s PLA)"
+    hotend_preset: chube_compact
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 50.0
+    measured_mm3_s: 43.0
+
+  - id: lancer_long_04_pla_220
+    name: "Peopoly Lancer Long 0.4mm Hardened Steel @ 220 C PLA"
+    split: holdout
+    source: "Peopoly Magneto X Lancer Long Benchmarks (52-62 mm^3/s PLA)"
+    hotend_preset: peopoly_lancer_long
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 55.0
+    measured_mm3_s: 57.0
+
+  - id: goliath_air_04_pla_220
+    name: "Mellow Goliath Air 0.4mm Cu @ 220 C PLA"
+    split: holdout
+    source: "VzBot / Mellow Goliath Air Benchmarks (60-70 mm^3/s PLA)"
+    hotend_preset: mellow_goliath_air
+    filament_id: pla
+    target_temp_c: 220.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 55.0
+    measured_mm3_s: 64.0
+
+  - id: chube_conduction_04_abs_260
+    name: "Luke's Lab Chube Conduction 0.4mm Cu @ 260 C ABS"
+    split: holdout
+    source: "Luke's Laboratory Chube Conduction Benchmarks (75-90 mm^3/s ABS)"
+    hotend_preset: chube_conduction
+    filament_id: abs
+    target_temp_c: 260.0
+    nozzle_diameter_mm: 0.4
+    nozzle_type: standard
+    extruder_force_n: 60.0
+    measured_mm3_s: 80.0
+
+  - id: monolith_hf3_05_abs_300_035a
+    name: "Monolith HF3 0.5mm @ 300 C ABS (80W, 40% CPAP, 0.35A 17mm LDO)"
+    split: holdout
+    source: "CloakedWayne Monolith/#updates msg 1414697809273290805 (60 mm^3/s @ 0.35A 17mm LDO -> 0.35/1.0*55 N = 19.25 N)"
+    hotend_preset: monolith_50mm_hf
+    block_material: hardened_steel
+    melt_zone_length_mm: 42.0
+    heater_power_w: 80.0
+    silicone_sock: ti_shield
+    part_cooling_cfm: 24.0
+    filament_id: abs
+    target_temp_c: 300.0
+    ambient_temp_c: 85.0
+    nozzle_diameter_mm: 0.5
+    nozzle_type: standard
+    extruder_force_n: 19.25
+    measured_mm3_s: 60.0
+
+  - id: monolith_hf3_05_abs_300
+    name: "Monolith HF3 0.5mm @ 300 C ABS (80W, 40% CPAP, 0.50A 17mm LDO)"
+    split: holdout
+    source: "CloakedWayne Monolith/#updates msg 1414697809273290805 (83 mm^3/s @ 0.50A 17mm LDO -> 0.50/1.0*55 N = 27.5 N)"
+    hotend_preset: monolith_50mm_hf
+    block_material: hardened_steel
+    melt_zone_length_mm: 42.0
+    heater_power_w: 80.0
+    silicone_sock: ti_shield
+    part_cooling_cfm: 24.0
+    filament_id: abs
+    target_temp_c: 300.0
+    ambient_temp_c: 85.0
+    nozzle_diameter_mm: 0.5
+    nozzle_type: standard
+    extruder_force_n: 27.5
+    measured_mm3_s: 83.0
+
+  # Held-out Bondtech White Paper temperature & diameter corners (0.6..1.8 mm x 205..245 C)
+  - id: bondtech_ch_std_06_205
+    name: "Bondtech Copperhead 0.6mm Std @ 205 C X-PLA"
+    split: holdout
+    source: "Bondtech CHT White Paper (2021-09-24)"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 205.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 0.6
+    nozzle_type: standard
+    extruder_force_n: 45.0
+    measured_mm3_s: 19.5
+
+  - id: bondtech_ch_std_08_225
+    name: "Bondtech Copperhead 0.8mm Std @ 225 C X-PLA"
+    split: holdout
+    source: "Bondtech CHT White Paper (2021-09-24)"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 225.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 0.8
+    nozzle_type: standard
+    extruder_force_n: 45.0
+    measured_mm3_s: 26.0
+
+  - id: bondtech_ch_std_18_205
+    name: "Bondtech Copperhead 1.8mm Std @ 205 C X-PLA (Cool Center)"
+    split: holdout
+    source: "Bondtech CHT White Paper (2021-09-24)"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 205.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 1.8
+    nozzle_type: standard
+    extruder_force_n: 45.0
+    measured_mm3_s: 21.0
+
+  - id: bondtech_ch_std_18_225
+    name: "Bondtech Copperhead 1.8mm Std @ 225 C X-PLA (Cool Center)"
+    split: holdout
+    source: "Bondtech CHT White Paper (2021-09-24)"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 225.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 1.8
+    nozzle_type: standard
+    extruder_force_n: 45.0
+    measured_mm3_s: 23.0
+
+  - id: bondtech_ch_std_18_245
+    name: "Bondtech Copperhead 1.8mm Std @ 245 C X-PLA (Cool Center)"
+    split: holdout
+    source: "Bondtech CHT White Paper (2021-09-24)"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 245.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 1.8
+    nozzle_type: standard
+    extruder_force_n: 45.0
+    measured_mm3_s: 23.5
+
+  - id: bondtech_ch_cht_06_205
+    name: "Bondtech Copperhead 0.6mm CHT @ 205 C X-PLA"
+    split: holdout
+    source: "Bondtech CHT White Paper (2021-09-24)"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 205.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 0.6
+    nozzle_type: cht
+    extruder_force_n: 45.0
+    measured_mm3_s: 30.5
+
+  - id: bondtech_ch_cht_18_205
+    name: "Bondtech Copperhead 1.8mm CHT @ 205 C X-PLA"
+    split: holdout
+    source: "Bondtech CHT White Paper (2021-09-24)"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 205.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 1.8
+    nozzle_type: cht
+    extruder_force_n: 45.0
+    measured_mm3_s: 40.5
+
+  - id: bondtech_ch_cht_18_225
+    name: "Bondtech Copperhead 1.8mm CHT @ 225 C X-PLA"
+    split: holdout
+    source: "Bondtech CHT White Paper (2021-09-24)"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 225.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 1.8
+    nozzle_type: cht
+    extruder_force_n: 45.0
+    measured_mm3_s: 41.5
+
+  - id: bondtech_ch_cht_18_245
+    name: "Bondtech Copperhead 1.8mm CHT @ 245 C X-PLA"
+    split: holdout
+    source: "Bondtech CHT White Paper (2021-09-24)"
+    hotend_preset: phaetus_dragon_hf
+    melt_zone_length_mm: 17.5
+    heatbreak_id_mm: 1.95
+    heater_power_w: 50.0
+    filament_id: pla
+    target_temp_c: 245.0
+    ambient_temp_c: 23.0
+    nozzle_diameter_mm: 1.8
+    nozzle_type: cht
+    extruder_force_n: 45.0
+    measured_mm3_s: 44.0
+
+sweeps:
+  - id: sweep_v6_to_volcano_06
+    name: "V6 -> Volcano (0.6mm PLA @ 220 C, Hemera)"
+    base_case: cnck_v6_06_pla_220
+    variant_case: cnck_volcano_06_pla_220
+    measured_ratio: 2.00
+    expected_direction: up
+
+  - id: sweep_v6_to_cht_06
+    name: "V6 Std -> V6 CHT (0.6mm PLA @ 220 C, Hemera)"
+    base_case: cnck_v6_06_pla_220
+    variant_case: cnck_v6_cht_06_pla_220
+    measured_ratio: 2.53
+    expected_direction: up
+
+  - id: sweep_revo_std_to_hf_04
+    name: "Revo Std -> Revo HF (0.4mm PLA @ 220 C, Voron CW2)"
+    base_case: cnck_revo_std_04_pla_220
+    variant_case: cnck_revo_hf_04_pla_220
+    measured_ratio: 1.57
+    expected_direction: up
+
+  - id: sweep_bambu_std_to_cht_04
+    name: "Bambu X1 Stock -> Bambu CHT (0.4mm PLA @ 220 C)"
+    base_case: cnck_bambu_std_04_pla_220
+    variant_case: cnck_bambu_cht_04_pla_220
+    measured_ratio: 1.50
+    expected_direction: up
+
+  - id: sweep_bondtech_cool_center_cure_18
+    name: "Bondtech 1.8mm Std -> CHT @ 225 C (Cool Center Cure)"
+    base_case: bondtech_ch_std_18_225
+    variant_case: bondtech_ch_cht_18_225
+    measured_ratio: 1.80
+    expected_direction: up
+
+  - id: sweep_bondtech_cool_center_plateau
+    name: "Bondtech Std 0.8mm -> 1.8mm @ 225 C (Cool Center Plateau/Drop)"
+    base_case: bondtech_ch_std_08_225
+    variant_case: bondtech_ch_std_18_225
+    measured_ratio: 0.885
+    expected_direction: down_or_flat
+
+  - id: sweep_v6_brass_to_steel_215
+    name: "E3D V6 Brass -> Hardened Steel @ 215 C (Small Penalty)"
+    base_case: cnck_v6_04_pla_215
+    variant_case: cnck_v6_steel_04_pla_215
+    measured_ratio: 0.926
+    expected_direction: down_or_flat
+
+  - id: sweep_bondtech_temp_205_to_245_18_std
+    name: "Bondtech 1.8mm Std Temp 205 C -> 245 C"
+    base_case: bondtech_ch_std_18_205
+    variant_case: bondtech_ch_std_18_245
+    measured_ratio: 1.12
+    expected_direction: up
+
+  - id: sweep_monolith_035a_to_05a
+    name: "Monolith HF3 Extruder Current 0.35A -> 0.50A (ABS @ 300 C)"
+    base_case: monolith_hf3_05_abs_300_035a
+    variant_case: monolith_hf3_05_abs_300
+    measured_ratio: 1.383
+    expected_direction: up

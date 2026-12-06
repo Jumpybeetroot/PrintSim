@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 from pathlib import Path
@@ -53,25 +53,59 @@ class SubpartRecoveryData:
     field_disp_op: np.ndarray | None = None  # (K, 3, 12)
     field_stress_op: np.ndarray | None = None  # (K, 6, 12)
     field_subpart_idx: np.ndarray | None = None  # (K,)
+    _list_cache: dict[str, Any] = field(default_factory=dict, repr=False, compare=False, hash=False)
+
+    def _cached_points_mm_list(self) -> list[list[float]]:
+        cached = self._list_cache.get("points_mm")
+        if cached is None:
+            if self.field_points_m is None or len(self.field_points_m) == 0:
+                cached = []
+            else:
+                cached = np.round(self.field_points_m.astype(np.float64) * 1e3, 2).tolist()
+            self._list_cache["points_mm"] = cached
+        return cached
+
+    def _cached_subpart_idx_list(self) -> list[int]:
+        cached = self._list_cache.get("subpart_idx")
+        if cached is None:
+            cached = (
+                self.field_subpart_idx.astype(int).tolist()
+                if self.field_subpart_idx is not None
+                else []
+            )
+            self._list_cache["subpart_idx"] = cached
+        return cached
+
+    def _cached_com_mm_lists(self) -> list[list[float]]:
+        cached = self._list_cache.get("com_mm")
+        if cached is None:
+            cached = np.round(self.com_m * 1e3, 2).tolist()
+            self._list_cache["com_mm"] = cached
+        return cached
 
     def scaled(self, scale_k: float, scale_m: float) -> "SubpartRecoveryData":
+        sk = float(scale_k)
+        sm = float(scale_m)
+        if sk == 1.0 and sm == 1.0:
+            return self
         return SubpartRecoveryData(
             names=self.names,
             materials=self.materials,
-            mass_kg=self.mass_kg * float(scale_m),
-            com_m=self.com_m.copy(),
-            K_bb=self.K_bb * float(scale_k),
-            M_bb=self.M_bb * float(scale_m),
-            disp_op=self.disp_op.copy(),
-            stress_op=self.stress_op * float(scale_k),
-            field_points_m=self.field_points_m.copy() if self.field_points_m is not None else None,
-            field_disp_op=self.field_disp_op.copy() if self.field_disp_op is not None else None,
+            mass_kg=self.mass_kg * sm,
+            com_m=self.com_m,
+            K_bb=self.K_bb * sk,
+            M_bb=self.M_bb * sm,
+            disp_op=self.disp_op,
+            stress_op=self.stress_op * sk,
+            field_points_m=self.field_points_m,
+            field_disp_op=self.field_disp_op,
             field_stress_op=(
-                self.field_stress_op * float(scale_k) if self.field_stress_op is not None else None
+                self.field_stress_op * np.float32(sk)
+                if (self.field_stress_op is not None and self.field_stress_op.dtype == np.float32)
+                else (self.field_stress_op * sk if self.field_stress_op is not None else None)
             ),
-            field_subpart_idx=(
-                self.field_subpart_idx.copy() if self.field_subpart_idx is not None else None
-            ),
+            field_subpart_idx=self.field_subpart_idx,
+            _list_cache=self._list_cache,
         )
 
     def scaled_per_subpart(
@@ -92,21 +126,22 @@ class SubpartRecoveryData:
             names=self.names,
             materials=self.materials,
             mass_kg=self.mass_kg * sm,
-            com_m=self.com_m.copy(),
+            com_m=self.com_m,
             K_bb=self.K_bb * sk[:, None, None],
             M_bb=self.M_bb * sm[:, None, None],
-            disp_op=self.disp_op.copy(),
+            disp_op=self.disp_op,
             stress_op=self.stress_op * sk[:, None, None],
-            field_points_m=self.field_points_m.copy() if self.field_points_m is not None else None,
-            field_disp_op=self.field_disp_op.copy() if self.field_disp_op is not None else None,
+            field_points_m=self.field_points_m,
+            field_disp_op=self.field_disp_op,
             field_stress_op=field_stress_scaled,
-            field_subpart_idx=(
-                self.field_subpart_idx.copy() if self.field_subpart_idx is not None else None
-            ),
+            field_subpart_idx=self.field_subpart_idx,
+            _list_cache=self._list_cache,
         )
 
-    def recover_field(self, q_b: np.ndarray) -> dict[str, Any] | None:
-        """Evaluate exact 3D Tet4 internal flex (µm) and von Mises stress (MPa) at sampled points."""
+    def _recover_field_arrays(
+        self, q_b: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, float, float] | None:
+        """Compute rounded flex (µm) and von Mises stress (MPa) NumPy arrays plus raw maxima."""
         if (
             self.field_points_m is None
             or self.field_disp_op is None
@@ -115,30 +150,35 @@ class SubpartRecoveryData:
         ):
             return None
         q = np.asarray(q_b, dtype=np.float64).reshape(12)
-        du = np.einsum("kij,j->ki", self.field_disp_op.astype(np.float64, copy=False), q)  # (K, 3)
-        flex_um = np.linalg.norm(du, axis=1) * 1e6
-        sig = np.einsum("kij,j->ki", self.field_stress_op.astype(np.float64, copy=False), q)  # (K, 6)
+        # Flatten (K, 3, 12) -> (K*3, 12) for fast BLAS matvec (avoids einsum overhead).
+        k_pts = self.field_disp_op.shape[0]
+        du = (self.field_disp_op.reshape(k_pts * 3, 12) @ q).reshape(k_pts, 3)
+        flex_um = np.sqrt(np.sum(du * du, axis=1)) * 1e6
+        sig = (self.field_stress_op.reshape(k_pts * 6, 12) @ q).reshape(k_pts, 6)
         sxx, syy, szz = sig[:, 0], sig[:, 1], sig[:, 2]
         txy, tyz, txz = sig[:, 3], sig[:, 4], sig[:, 5]
         vm2 = 0.5 * ((sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2) + 3.0 * (
-            txy**2 + tyz**2 + txz**2
+            txy * txy + tyz * tyz + txz * txz
         )
         vm_mpa = np.sqrt(np.maximum(vm2, 0.0)) * 1e-6
-        pts_mm = np.round(self.field_points_m.astype(np.float64) * 1e3, 2)
-        max_flex = float(np.max(flex_um)) if len(flex_um) > 0 else 0.0
-        max_vm = float(np.max(vm_mpa)) if len(vm_mpa) > 0 else 0.0
+        max_flex = float(np.max(flex_um)) if k_pts > 0 else 0.0
+        max_vm = float(np.max(vm_mpa)) if k_pts > 0 else 0.0
+        return np.round(flex_um, 3), np.round(vm_mpa, 3), max_flex, max_vm
+
+    def recover_field(self, q_b: np.ndarray) -> dict[str, Any] | None:
+        """Evaluate exact 3D Tet4 internal flex (µm) and von Mises stress (MPa) at sampled points."""
+        raw = self._recover_field_arrays(q_b)
+        if raw is None:
+            return None
+        flex_r, vm_r, max_flex, max_vm = raw
         return {
             "source": "cad_3d_tet4",
-            "points_mm": pts_mm.tolist(),
-            "flex_um": np.round(flex_um, 3).tolist(),
-            "stress_mpa": np.round(vm_mpa, 3).tolist(),
+            "points_mm": self._cached_points_mm_list(),
+            "flex_um": flex_r.tolist(),
+            "stress_mpa": vm_r.tolist(),
             "max_flex_um": round(max_flex, 3),
             "max_stress_mpa": round(max_vm, 3),
-            "subpart_idx": (
-                self.field_subpart_idx.astype(int).tolist()
-                if self.field_subpart_idx is not None
-                else []
-            ),
+            "subpart_idx": self._cached_subpart_idx_list(),
         }
 
     def recover(self, q_b: np.ndarray) -> list[dict[str, Any]]:
@@ -147,42 +187,39 @@ class SubpartRecoveryData:
         n_parts = len(self.names)
         if n_parts == 0:
             return []
-        u_arr = np.empty(n_parts, dtype=np.float64)
-        t_arr = np.empty(n_parts, dtype=np.float64)
-        flex_um = np.empty(n_parts, dtype=np.float64)
-        vm_mpa = np.empty(n_parts, dtype=np.float64)
-        for i in range(n_parts):
-            u_arr[i] = max(0.0, 0.5 * float(q @ self.K_bb[i] @ q))
-            t_arr[i] = max(0.0, 0.5 * float(q @ self.M_bb[i] @ q))
-            du = self.disp_op[i] @ q
-            flex_um[i] = float(np.linalg.norm(du)) * 1e6
-            sv = self.stress_op[i] @ q
-            sxx, syy, szz, txy, tyz, txz = (
-                float(sv[0]),
-                float(sv[1]),
-                float(sv[2]),
-                float(sv[3]),
-                float(sv[4]),
-                float(sv[5]),
-            )
-            vm2 = 0.5 * ((sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2) + 3.0 * (
-                txy**2 + tyz**2 + txz**2
-            )
-            vm_mpa[i] = math.sqrt(max(vm2, 0.0)) * 1e-6
+        kq = self.K_bb @ q  # (P, 12)
+        mq = self.M_bb @ q  # (P, 12)
+        u_arr = np.maximum(0.0, 0.5 * (kq @ q))
+        t_arr = np.maximum(0.0, 0.5 * (mq @ q))
+        du = self.disp_op @ q  # (P, 3)
+        flex_um = np.sqrt(np.sum(du * du, axis=1)) * 1e6
+        sv = self.stress_op @ q  # (P, 6)
+        sxx, syy, szz = sv[:, 0], sv[:, 1], sv[:, 2]
+        txy, tyz, txz = sv[:, 3], sv[:, 4], sv[:, 5]
+        vm2 = 0.5 * ((sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2) + 3.0 * (
+            txy * txy + tyz * tyz + txz * txz
+        )
+        vm_mpa = np.sqrt(np.maximum(vm2, 0.0)) * 1e-6
         u_tot = float(np.sum(u_arr))
         t_tot = float(np.sum(t_arr))
+        u_scale = (100.0 / u_tot) if u_tot > 1e-18 else 0.0
+        t_scale = (100.0 / t_tot) if t_tot > 1e-18 else 0.0
+        com_lists = self._cached_com_mm_lists()
+        mass_g = self.mass_kg * 1e3
         out: list[dict[str, Any]] = []
         for i in range(n_parts):
+            ui = float(u_arr[i])
+            ti = float(t_arr[i])
             out.append(
                 {
                     "name": self.names[i],
                     "material_id": self.materials[i],
-                    "mass_g": round(float(self.mass_kg[i]) * 1e3, 2),
-                    "com_mm": [round(float(v) * 1e3, 2) for v in self.com_m[i]],
-                    "strain_energy_j": float(u_arr[i]),
-                    "strain_energy_pct": round((u_arr[i] / u_tot * 100.0) if u_tot > 1e-18 else 0.0, 2),
-                    "kinetic_energy": float(t_arr[i]),
-                    "kinetic_energy_pct": round((t_arr[i] / t_tot * 100.0) if t_tot > 1e-18 else 0.0, 2),
+                    "mass_g": round(float(mass_g[i]), 2),
+                    "com_mm": com_lists[i],
+                    "strain_energy_j": ui,
+                    "strain_energy_pct": round(ui * u_scale, 2),
+                    "kinetic_energy": ti,
+                    "kinetic_energy_pct": round(ti * t_scale, 2),
                     "local_flex_um": round(float(flex_um[i]), 3),
                     "stress_mpa": round(float(vm_mpa[i]), 3),
                 }
@@ -507,6 +544,7 @@ def clear_asset_cache() -> None:
     _VISUAL_MANIFEST_CACHE.clear()
     _MANIFEST_CACHE.clear()
     _POLYMER_CREEP_CACHE.clear()
+    _HARDWARE_CATALOG_CACHE.clear()
 
 
 def _asset_dir(category: str, asset_id: str | None) -> Path | None:
@@ -803,8 +841,26 @@ def get_visual_glb_path(category: str, asset_id: str | None) -> Path | None:
     return default_glb if default_glb.is_file() else None
 
 
-def list_hardware_assets() -> dict[str, dict[str, dict[str, Any]]]:
-    """Discover all baked CAD hardware assets (superelements and visual-only bundles) grouped by category."""
+_HARDWARE_CATALOG_CACHE: dict[tuple[Path, bool], dict[str, dict[str, dict[str, Any]]]] = {}
+_EXPLICIT_JOINT_REPORT_KEYS: tuple[str, ...] = (
+    "explicit_joint_report",
+    "braced_explicit_joint_report",
+)
+
+
+def list_hardware_assets(
+    *, include_explicit_joint_report: bool = True
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Discover all baked CAD hardware assets (superelements and visual-only bundles) grouped by category.
+
+    Set ``include_explicit_joint_report=False`` for lightweight HTTP/UI payloads (strips multi-MB
+    per-bracket internal FEA bake diagnostics unused by the browser viewport).
+    """
+    cache_key = (ASSETS_ROOT, bool(include_explicit_joint_report))
+    cached = _HARDWARE_CATALOG_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
     catalog: dict[str, dict[str, dict[str, Any]]] = {cat: {} for cat in _DEFAULT_CATEGORIES}
     if not ASSETS_ROOT.is_dir():
         return catalog
@@ -816,7 +872,11 @@ def list_hardware_assets() -> dict[str, dict[str, dict[str, Any]]]:
             aid = asset_dir.name
             entry = get_hardware_asset_manifest(cat_name, aid)
             if entry is not None:
+                if not include_explicit_joint_report:
+                    for drop_k in _EXPLICIT_JOINT_REPORT_KEYS:
+                        entry.pop(drop_k, None)
                 bucket[aid] = entry
+    _HARDWARE_CATALOG_CACHE[cache_key] = catalog
     return catalog
 
 

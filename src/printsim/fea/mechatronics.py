@@ -594,10 +594,11 @@ def _stepper_em_params(
     axis: str = "X",
 ) -> tuple[float, float, bool]:
     """Compute `(k_em_per_motor_n_m, b_em_per_motor_ns_m, midband_instability_risk)`."""
+    from printsim.fea.capstan import effective_drive_radius_m, effective_motor_inertia_kg_m2
+
     spec = assembly.spec
     stepper = spec.kinematics.effective_y_stepper if axis == "Y" else spec.kinematics.xy_stepper
-    belt = spec.gantry.effective_y_belt if axis == "Y" else spec.gantry.belt
-    r_p = belt.pitch_radius_m
+    r_p = effective_drive_radius_m(spec, axis)
 
     # Nominal mid-band operating speed (~35% peak speed, matches kinematics/solvers.py)
     motor_lin_v = (spec.kinematics.max_velocity_mm_s * 1e-3) * (
@@ -638,7 +639,7 @@ def _stepper_em_params(
         return k_em, b_em, False
 
     # Open-loop stepper: Acarnley (2002) & Leenhouts (1991) speed-dependent electrical damping
-    j_m = stepper.rotor_inertia_kg_m2
+    j_m = effective_motor_inertia_kg_m2(spec, stepper, axis)
     b_rot_raw, zeta_raw, _ = stepper_em_damping_at_rpm(stepper, rpm=rpm_op, k_theta=k_theta)
     midband_risk = bool(zeta_raw < 0.015)
 
@@ -1091,13 +1092,14 @@ def build_coupled_state_space(
     omega_y_override_hz: float | None = None,
 ) -> CoupledMechatronicsModel:
     """Build coupled `(2(N_mot + m_struct))`-state electro-mechanical LPV state-space model."""
+    from printsim.fea.capstan import effective_drive_radius_m, effective_motor_inertia_kg_m2
+
     cfg = drive_cfg or DriveControlConfig()
     spec = assembly.spec
     stepper = spec.kinematics.xy_stepper
-    belt = spec.gantry.belt
-    r_p = belt.pitch_radius_m
+    r_p = effective_drive_radius_m(spec, "X")
 
-    m_ref_1 = stepper.rotor_inertia_kg_m2 / (r_p**2)
+    m_ref_1 = effective_motor_inertia_kg_m2(spec, stepper, "X") / (r_p**2)
     f_sx, f_sy, zeta_sx, zeta_sy, m_fx, m_fy, m_cx, m_cy = _estimate_structural_modal_params(
         assembly,
         modal_result,
@@ -1156,7 +1158,8 @@ def build_coupled_state_space(
                 damper = 0.0  # No measured mover velocity gain in the linear motor spec.
             else:
                 motor = spec.kinematics.effective_x_stepper if i == 0 else spec.kinematics.effective_y_stepper
-                mass = motor.rotor_inertia_kg_m2 / spec.belt_for_axis(axis).pitch_radius_m**2
+                r_ax = effective_drive_radius_m(spec, axis)
+                mass = effective_motor_inertia_kg_m2(spec, motor, axis) / (r_ax**2)
                 spring, damper, risk = _stepper_em_params(assembly, mass, carriage_mass / counts[i], cfg, axis)
                 midband_risk |= risk
             masses.append(mass)
@@ -1890,10 +1893,11 @@ def analyze_midband_resonance_sweep(
     """Sweep print speed to locate Acarnley (2002) open-loop stepper mid-band instability bands."""
     cfg = drive_cfg or DriveControlConfig()
     spec = assembly.spec
+    from printsim.fea.capstan import effective_drive_radius_m
     from printsim.kinematics.motor_heat import installed_xy_steppers
 
     rotary_drives = [
-        (motor, spec.gantry.effective_y_belt.pitch_radius_m if name == "Y" else spec.gantry.belt.pitch_radius_m)
+        (motor, effective_drive_radius_m(spec, "Y" if name == "Y" else "X"))
         for name, motor in installed_xy_steppers(spec)
         if axis is None or name == "XY" or name == axis.upper()
     ]
@@ -2135,15 +2139,21 @@ def compute_vfa_speed_sweep(
     z_teeth = max(float(belt.pulley_teeth), 12.0)
     t0_n = max(float(belt.pretension_n), 5.0)
     # Polygonal chordal action + belt tooth-on-smooth-idler seating ripple
-    a_belt_src_um = 1.6 * ((pitch_mm / 2.0) ** 1.5) * ((20.0 / z_teeth) ** 1.4) * (
-        0.75 + 0.25 * min(t0_n / 50.0, 2.5)
-    )
-    if spec.architecture == "corexy" and spec.gantry.drive_mode == "awd":
-        # Opposed AWD phasing averages out part of single-loop belt mesh ripple
-        a_belt_src_um *= 0.85
+    from printsim.fea.capstan import effective_drive_radius_m
+
+    if belt.is_capstan_media:
+        # Non-toothed capstan cables & steel bands eliminate chordal belt-tooth-passing VFA
+        a_belt_src_um = 0.0
+    else:
+        a_belt_src_um = 1.6 * ((pitch_mm / 2.0) ** 1.5) * ((20.0 / z_teeth) ** 1.4) * (
+            0.75 + 0.25 * min(t0_n / 50.0, 2.5)
+        )
+        if spec.architecture == "corexy" and spec.gantry.drive_mode == "awd":
+            # Opposed AWD phasing averages out part of single-loop belt mesh ripple
+            a_belt_src_um *= 0.85
 
     # Stepper electrical (H1 = 1x, H2 = 2x f_elec) & detent/cogging (H4 = 4x f_elec) source amplitudes (µm)
-    r_p_um = belt.pitch_radius_m * 1e6
+    r_p_um = effective_drive_radius_m(spec, "X") * 1e6
     enc_quant_um = (2.0 * math.pi * r_p_um) / max(float(cfg.encoder_ppr), 200.0)
     if cfg.drive_type == "foc_servo":
         a_elec_src_um = 0.15

@@ -348,9 +348,21 @@ BeltType = Literal[
     "at5_16mm",
     "steel_band_10mm",
     "steel_band_12mm",
+    "capstan_ss_7x19_0_8mm",
+    "capstan_ss_7x19_1_2mm",
+    "capstan_tungsten_0_6mm",
+    "capstan_tungsten_0_9mm",
+    "capstan_tungsten_1_2mm",
+    "capstan_dyneema_sk99_1_0mm",
+    "capstan_dyneema_dm20_1_2mm",
+    "capstan_vectran_1_0mm",
 ]
-BeltBodyMaterialType = Literal["epdm", "tpu", "steel_band"]
+BeltCoreType = Literal["fiberglass", "steel", "aramid", "tungsten", "uhmwpe", "vectran"]
+BeltBodyMaterialType = Literal["epdm", "tpu", "steel_band", "wire_rope", "fiber_braid"]
 BeltValidationTierType = Literal["proven", "experimental", "theoretical"]
+CapstanTerminationType = Literal["clamped_pinned", "friction_wrap"]
+CapstanDrumMaterialType = Literal["aluminum_7075", "aluminum_6061", "steel_4140", "pet_cf_printed"]
+CapstanGrooveStyleType = Literal["helical_grooved", "smooth_crowned", "v_groove"]
 
 # Commercial open-ended & linear synchronous timing belt catalog
 # Sources:
@@ -865,6 +877,254 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
             "Very low intrinsic metal damping (~0.012) requires closed-loop servo damping or input smoothing.",
         ],
     },
+    "capstan_ss_7x19_0_8mm": {
+        "id": "capstan_ss_7x19_0_8mm",
+        "label": "304 SS Wire Rope 0.8mm (7×19)",
+        "profile_family": "wire_rope",
+        "wire_construction": "7x19",
+        "pitch_mm": 2.0,
+        "width_mm": 0.8,
+        "cable_diameter_mm": 0.8,
+        "hardware_width_mm": 6.0,
+        "youngs_modulus_pa": 193.0e9,
+        "default_core": "steel",
+        "body_material": "wire_rope",
+        "ea_static_n": 25000.0,
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 25000.0,
+        "linear_mass_kg_m": 0.00232,
+        "max_working_tension_n": 75.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,
+        "rolling_drag_mult": 0.78,
+        "min_pulley_teeth": 32,  # >= 20.0 mm root diameter (Sava D/d >= 25 for 7x19)
+        "min_back_idler_mm": 20.0,
+        "max_temp_c": 300.0,
+        "cost_usd_per_m": 2.20,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (Sava 7×19 AISI 304 SS 0.80 mm wire rope: EA = 25.0 kN, 2.32 g/m, Werkmeister-Slocum wrap coupling, zero elastomer tooth shear, CTE 16.5 ppm/K).",
+        "practical_issues": [
+            "Requires ≥20 mm grooved sheaves and capstan drums (D/d ≥ 25) to avoid rapid outer-wire bending fatigue.",
+            "Helical drum winding introduces a fleet angle — keep ≤2.0° (grooved) or use a translating drum.",
+            "Lower intrinsic damping (~0.022 vs ~0.044 for EPDM) benefits from closed-loop FOC damping or input smoothing.",
+        ],
+    },
+    "capstan_ss_7x19_1_2mm": {
+        "id": "capstan_ss_7x19_1_2mm",
+        "label": "304 SS Wire Rope 1.2mm (7×19)",
+        "profile_family": "wire_rope",
+        "wire_construction": "7x19",
+        "pitch_mm": 2.0,
+        "width_mm": 1.2,
+        "cable_diameter_mm": 1.2,
+        "hardware_width_mm": 6.0,
+        "youngs_modulus_pa": 193.0e9,
+        "default_core": "steel",
+        "body_material": "wire_rope",
+        "ea_static_n": 56000.0,
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 56000.0,
+        "linear_mass_kg_m": 0.00520,
+        "max_working_tension_n": 180.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,
+        "rolling_drag_mult": 0.80,
+        "min_pulley_teeth": 48,  # >= 30.0 mm root diameter (Sava D/d >= 25 for 7x19)
+        "min_back_idler_mm": 30.0,
+        "max_temp_c": 300.0,
+        "cost_usd_per_m": 2.80,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (Sava/Loos 7×19 AISI 304 SS 1.20 mm / 3/64\" wire rope: EA = 56.0 kN, 5.20 g/m, zero elastomer tooth shear, CTE 16.5 ppm/K).",
+        "practical_issues": [
+            "Requires ≥30 mm grooved sheaves and drums (D/d ≥ 25); pair with a 2-stage capstan reducer or high-torque servos.",
+            "Helical drum winding requires fleet angle ≤2.0° and rigid tensioner clamps.",
+            "Lower intrinsic damping (~0.022) demands tuned input smoothing or FOC servo velocity damping.",
+        ],
+    },
+    "capstan_tungsten_0_6mm": {
+        "id": "capstan_tungsten_0_6mm",
+        "label": "Tungsten Cable 0.61mm (7×19)",
+        "profile_family": "wire_rope",
+        "wire_construction": "7x19",
+        "pitch_mm": 2.0,
+        "width_mm": 0.61,
+        "cable_diameter_mm": 0.61,
+        "hardware_width_mm": 6.0,
+        "youngs_modulus_pa": 405.0e9,
+        "default_core": "tungsten",
+        "body_material": "wire_rope",
+        "ea_static_n": 30700.0,
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 30700.0,
+        "linear_mass_kg_m": 0.00328,
+        "max_working_tension_n": 90.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,
+        "rolling_drag_mult": 0.76,
+        "min_pulley_teeth": 25,  # >= 15.2 mm root diameter (D/d >= 25)
+        "min_back_idler_mm": 15.2,
+        "max_temp_c": 350.0,
+        "cost_usd_per_m": 18.00,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (Sava 7×19 miniature tungsten cable 0.61 mm / 0.024\": E_w = 405 GPa -> EA = 30.7 kN, 3.28 g/m, compact ≥15.2 mm sheaves, zero tooth shear).",
+        "practical_issues": [
+            "Expensive specialty surgical/robotics cable; must be swaged or clamped carefully to prevent birdcaging.",
+            "Low tungsten CTE (4.5 ppm/K) increases preload tension in heated aluminum chambers.",
+            "Requires ≥15.2 mm grooved sheaves (D/d ≥ 25) and fleet angle ≤2.0°.",
+        ],
+    },
+    "capstan_tungsten_0_9mm": {
+        "id": "capstan_tungsten_0_9mm",
+        "label": "Tungsten Cable 0.91mm (7×19)",
+        "profile_family": "wire_rope",
+        "wire_construction": "7x19",
+        "pitch_mm": 2.0,
+        "width_mm": 0.91,
+        "cable_diameter_mm": 0.91,
+        "hardware_width_mm": 6.0,
+        "youngs_modulus_pa": 405.0e9,
+        "default_core": "tungsten",
+        "body_material": "wire_rope",
+        "ea_static_n": 68200.0,
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 68200.0,
+        "linear_mass_kg_m": 0.00730,
+        "max_working_tension_n": 200.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,
+        "rolling_drag_mult": 0.76,
+        "min_pulley_teeth": 36,  # >= 22.8 mm root diameter (D/d >= 25)
+        "min_back_idler_mm": 22.8,
+        "max_temp_c": 350.0,
+        "cost_usd_per_m": 28.00,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (Sava 7×19 miniature tungsten cable 0.91 mm / 0.036\": EA = 68.2 kN at 7.30 g/m, zero tooth shear, zero chordal VFA, zero thermal softening).",
+        "practical_issues": [
+            "Requires ≥22.8 mm grooved sheaves and drums (D/d ≥ 25) plus swaged or double-clamped terminations.",
+            "Low tungsten CTE (4.5 ppm/K) causes preload rise inside heated aluminum enclosures.",
+            "Low metal damping (~0.020) benefits from closed-loop FOC damping or tuned input smoothing.",
+        ],
+    },
+    "capstan_tungsten_1_2mm": {
+        "id": "capstan_tungsten_1_2mm",
+        "label": "Tungsten Cable 1.2mm (7×49)",
+        "profile_family": "wire_rope",
+        "wire_construction": "7x49",
+        "pitch_mm": 2.0,
+        "width_mm": 1.2,
+        "cable_diameter_mm": 1.2,
+        "hardware_width_mm": 6.0,
+        "youngs_modulus_pa": 405.0e9,
+        "default_core": "tungsten",
+        "body_material": "wire_rope",
+        "ea_static_n": 100600.0,
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 100600.0,
+        "linear_mass_kg_m": 0.01175,
+        "max_working_tension_n": 260.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,
+        "rolling_drag_mult": 0.78,
+        "min_pulley_teeth": 35,  # >= 21.6 mm root diameter (Sava 7x49 D/d >= 18)
+        "min_back_idler_mm": 21.6,
+        "max_temp_c": 350.0,
+        "cost_usd_per_m": 42.00,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (Sava 7×49 ultra-flex 343-wire tungsten cable 1.20 mm: EA = 100.6 kN matching 10 mm steel band on tighter ≥21.6 mm sheaves, D/d ≥ 18).",
+        "practical_issues": [
+            "Specialty custom-stranded robotic cable; high cost (~$42/m) and sensitive to sharp groove edges.",
+            "Requires precision-machined ≥21.6 mm helical drums, hard-anodized grooves, and ≤2.0° fleet angle.",
+            "Low intrinsic damping (~0.022) demands closed-loop servo damping or smooth input shaping.",
+        ],
+    },
+    "capstan_dyneema_sk99_1_0mm": {
+        "id": "capstan_dyneema_sk99_1_0mm",
+        "label": "Dyneema SK99 Braid 1.0mm",
+        "profile_family": "fiber_braid",
+        "wire_construction": "12_strand_braid",
+        "pitch_mm": 2.0,
+        "width_mm": 1.0,
+        "cable_diameter_mm": 1.0,
+        "hardware_width_mm": 6.0,
+        "youngs_modulus_pa": 155.0e9,
+        "default_core": "uhmwpe",
+        "body_material": "fiber_braid",
+        "ea_static_n": 42000.0,
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 42000.0,
+        "linear_mass_kg_m": 0.00090,
+        "max_working_tension_n": 180.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,
+        "rolling_drag_mult": 0.70,
+        "min_pulley_teeth": 16,  # >= 10.0 mm drum/sheave (D/d >= 10)
+        "min_back_idler_mm": 10.0,
+        "max_temp_c": 65.0,
+        "cost_usd_per_m": 1.80,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (Marlow/Liros 12-strand pre-stretched Dyneema SK99 1.0 mm: EA = 42.0 kN, 0.90 g/m, tight ≥10 mm sheaves, zero chordal VFA).",
+        "practical_issues": [
+            "UHMWPE creeps under sustained static preload (especially >45 °C) and softens above 60 °C — not suited for hot ABS/ASA chambers.",
+            "Very slick surface (mu ~ 0.10 on aluminum) requires mechanical clamping or ≥4–5 friction wraps to prevent capstan slip.",
+            "Negative axial CTE (-12 ppm/K) increases tension strongly as chamber temperature rises.",
+        ],
+    },
+    "capstan_dyneema_dm20_1_2mm": {
+        "id": "capstan_dyneema_dm20_1_2mm",
+        "label": "Dyneema DM20 Zero-Creep 1.2mm",
+        "profile_family": "fiber_braid",
+        "wire_construction": "12_strand_braid",
+        "pitch_mm": 2.0,
+        "width_mm": 1.2,
+        "cable_diameter_mm": 1.2,
+        "hardware_width_mm": 6.0,
+        "youngs_modulus_pa": 120.0e9,
+        "default_core": "uhmwpe",
+        "body_material": "fiber_braid",
+        "ea_static_n": 48000.0,
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 48000.0,
+        "linear_mass_kg_m": 0.00125,
+        "max_working_tension_n": 200.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,
+        "rolling_drag_mult": 0.72,
+        "min_pulley_teeth": 20,  # >= 12.0 mm drum/sheave (D/d >= 10)
+        "min_back_idler_mm": 12.0,
+        "max_temp_c": 70.0,
+        "cost_usd_per_m": 2.40,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (DSM Dyneema DM20 1.2 mm creep-engineered HMPE braid: EA = 48.0 kN, 1.25 g/m, negligible room-temp creep, ≥12 mm compact capstan drums).",
+        "practical_issues": [
+            "Still limited to moderate chamber temperatures (<=55–65 °C); melts ~145 °C.",
+            "Low surface friction (mu ~ 0.11) requires pinned/clamped drums or >=4 wraps / V-groove.",
+            "Negative axial CTE (-12 ppm/K) increases line tension in warm enclosures.",
+        ],
+    },
+    "capstan_vectran_1_0mm": {
+        "id": "capstan_vectran_1_0mm",
+        "label": "Vectran LCP Braid 1.0mm",
+        "profile_family": "fiber_braid",
+        "wire_construction": "12_strand_braid",
+        "pitch_mm": 2.0,
+        "width_mm": 1.0,
+        "cable_diameter_mm": 1.0,
+        "hardware_width_mm": 6.0,
+        "youngs_modulus_pa": 80.0e9,
+        "default_core": "vectran",
+        "body_material": "fiber_braid",
+        "ea_static_n": 38000.0,
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 38000.0,
+        "linear_mass_kg_m": 0.00115,
+        "max_working_tension_n": 180.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,
+        "rolling_drag_mult": 0.74,
+        "min_pulley_teeth": 16,  # >= 10.0 mm drum/sheave (D/d >= 10)
+        "min_back_idler_mm": 10.0,
+        "max_temp_c": 150.0,
+        "cost_usd_per_m": 2.60,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (Kuraray Vectran LCP 1.0 mm 12-strand braid: EA = 38.0 kN, 1.15 g/m, zero creep, 150 °C chamber rating, good aluminum grip mu ~ 0.18).",
+        "practical_issues": [
+            "Sensitive to UV exposure (enclose or use coated braid) and sharp machined burrs on sheaves.",
+            "Needs pre-tensioned bedding-in cycle to seat 12-strand braid constructional stretch.",
+            "Helical drum winding requires fleet angle ≤2.0° unless using a translating drum.",
+        ],
+    },
 }
 from printsim.schema.printdb_bridge import (
     hydrate_bed_mount_catalog as _hydrate_bed_mount_catalog,
@@ -883,6 +1143,18 @@ _hydrate_belt_catalog(BELT_CATALOG)
 HotendMountStyleType = Literal[
     "groove_mount", "rigid_4bolt_m3", "dragon_4bolt_m25", "chube_6bolt_m3_18pcd"
 ]
+NozzleInternalType = Literal["standard", "cht", "revo_hf", "hf_core"]
+NozzleStyleType = Literal["v6", "volcano", "revo", "bambu", "fin"]
+MeltChannelGeometryType = Literal["straight_bore", "hf3_cloverleaf", "flat_slot"]
+HeaterType = Literal[
+    "cartridge_20mm",
+    "cartridge_supervolcano",
+    "triple_cartridge",
+    "ceramic_ring",
+    "revo_heatercore",
+]
+SiliconeSockType = Literal["silicone_sock", "ti_shield", "none"]
+ThermalCompoundType = Literal["boron_nitride", "dry"]
 HOTEND_MOUNT_CLAMP_BASE_N_PER_MM: dict[str, float] = {
     "groove_mount": 800.0,
     "rigid_4bolt_m3": 2200.0,
@@ -1000,6 +1272,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "aluminum_6061_t6",
         "block_mass_g": 12.0,
         "nozzle_material": "brass_c360",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "cartridge_20mm",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "stainless_304",
         "heatbreak_wall_mm": 0.30,
         "heatbreak_length_mm": 11.0,
@@ -1008,6 +1285,34 @@ HOTEND_CATALOG: dict[str, dict] = {
         "max_temp_c": 285.0,
         "cost_usd": 55.0,
         "notes": "Classic J-head groove-mount collar with 0.30 mm SS304 heatbreak and Al block; compliant collar permits substantial nozzle whip",
+    },
+    "e3d_volcano": {
+        "id": "e3d_volcano",
+        "preset_id": "e3d_volcano",
+        "name": "E3D Volcano Groove-Mount (40W Al Block, 21mm Melt)",
+        "short_name": "E3D Volcano",
+        "mount_style": "groove_mount",
+        "structural_stiffness_n_per_mm": 36.0,
+        "mass_g": 49.0,
+        "overall_length_mm": 70.8,
+        "melt_zone_length_mm": 21.0,
+        "heater_power_w": 40.0,
+        "block_material": "aluminum_6061_t6",
+        "block_mass_g": 17.5,
+        "nozzle_material": "brass_c360",
+        "nozzle_style": "volcano",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "cartridge_20mm",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
+        "heatbreak_material": "stainless_304",
+        "heatbreak_wall_mm": 0.30,
+        "heatbreak_length_mm": 11.0,
+        "heatbreak_id_mm": 2.0,
+        "heatsink_thermal_resistance_k_w": 4.2,
+        "max_temp_c": 285.0,
+        "cost_usd": 65.0,
+        "notes": "Classic E3D Volcano extended vertical 20 mm Al heater block (+8.5 mm over V6, 21 mm melt zone); canonical CNC Kitchen & E3D high-flow benchmark",
     },
     "e3d_revo_voron": {
         "id": "e3d_revo_voron",
@@ -1018,11 +1323,16 @@ HOTEND_CATALOG: dict[str, dict] = {
         "structural_stiffness_n_per_mm": 165.0,
         "mass_g": 30.0,
         "overall_length_mm": 52.0,
-        "melt_zone_length_mm": 15.5,
+        "melt_zone_length_mm": 13.2,
         "heater_power_w": 40.0,
         "block_material": "brass_c360",
         "block_mass_g": 8.0,
         "nozzle_material": "brass_c360",
+        "nozzle_style": "revo",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "revo_heatercore",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "stainless_304",
         "heatbreak_wall_mm": 0.15,
         "heatbreak_length_mm": 10.0,
@@ -1031,6 +1341,34 @@ HOTEND_CATALOG: dict[str, dict] = {
         "max_temp_c": 300.0,
         "cost_usd": 95.0,
         "notes": "Ultra-light 30g 4-bolt M3 rigid heatsink with 0.15 mm SS304 thin-wall integrated nozzle/heatbreak",
+    },
+    "bambu_x1_hotend": {
+        "id": "bambu_x1_hotend",
+        "preset_id": "bambu_x1_hotend",
+        "name": "Bambu Lab X1/P1 Complete Hotend (48W Ceramic, Steel)",
+        "short_name": "Bambu X1/P1",
+        "mount_style": "rigid_4bolt_m3",
+        "structural_stiffness_n_per_mm": 280.0,
+        "mass_g": 26.0,
+        "overall_length_mm": 47.3,
+        "melt_zone_length_mm": 16.5,
+        "heater_power_w": 48.0,
+        "block_material": "copper_c110",
+        "block_mass_g": 7.5,
+        "nozzle_material": "hardened_steel",
+        "nozzle_style": "bambu",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "ceramic_ring",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
+        "heatbreak_material": "titanium_grade5",
+        "heatbreak_wall_mm": 0.20,
+        "heatbreak_length_mm": 9.5,
+        "heatbreak_id_mm": 1.95,
+        "heatsink_thermal_resistance_k_w": 3.5,
+        "max_temp_c": 300.0,
+        "cost_usd": 35.0,
+        "notes": "Monolithic press-fit hardened-steel nozzle & titanium throat with 48 W flat ceramic heater on compact Cu block (16.5 mm melt zone)",
     },
     "phaetus_dragon_hf": {
         "id": "phaetus_dragon_hf",
@@ -1046,6 +1384,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 13.0,
         "nozzle_material": "brass_c360",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "cartridge_20mm",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.20,
         "heatbreak_length_mm": 12.0,
@@ -1069,6 +1412,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 18.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "cartridge_20mm",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.25,
         "heatbreak_length_mm": 12.0,
@@ -1092,6 +1440,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 14.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "ceramic_ring",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.25,
         "heatbreak_length_mm": 12.0,
@@ -1115,6 +1468,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 17.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "volcano",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "ceramic_ring",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.25,
         "heatbreak_length_mm": 12.0,
@@ -1138,6 +1496,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 26.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "ceramic_ring",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.30,
         "heatbreak_length_mm": 12.0,
@@ -1161,6 +1524,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 21.8,
         "nozzle_material": "brass_c360",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "ceramic_ring",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.25,
         "heatbreak_length_mm": 14.0,
@@ -1184,6 +1552,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 18.3,
         "nozzle_material": "hardened_steel",
+        "nozzle_style": "volcano",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "ceramic_ring",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.25,
         "heatbreak_length_mm": 11.0,
@@ -1207,6 +1580,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 18.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "cartridge_20mm",
+        "silicone_sock": "ti_shield",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.25,
         "heatbreak_length_mm": 10.0,
@@ -1230,6 +1608,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 26.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "cartridge_20mm",
+        "silicone_sock": "ti_shield",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.25,
         "heatbreak_length_mm": 11.0,
@@ -1253,6 +1636,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 34.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "cartridge_supervolcano",
+        "silicone_sock": "ti_shield",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.25,
         "heatbreak_length_mm": 10.0,
@@ -1276,6 +1664,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 23.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "triple_cartridge",
+        "silicone_sock": "ti_shield",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.45,
         "heatbreak_length_mm": 13.0,
@@ -1299,6 +1692,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 31.4,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "triple_cartridge",
+        "silicone_sock": "ti_shield",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.45,
         "heatbreak_length_mm": 13.0,
@@ -1322,10 +1720,15 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "aluminum_6061_t6",
         "block_mass_g": 22.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "v6",
+        "melt_channel_geometry": "hf3_cloverleaf",
+        "heater_type": "cartridge_supervolcano",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.25,
         "heatbreak_length_mm": 10.5,
-        "heatbreak_id_mm": 2.0,
+        "heatbreak_id_mm": 1.9,
         "heatsink_thermal_resistance_k_w": 2.4,
         "max_temp_c": 350.0,
         "cost_usd": 145.0,
@@ -1350,6 +1753,11 @@ HOTEND_CATALOG: dict[str, dict] = {
         "block_material": "copper_c110",
         "block_mass_g": 22.0,
         "nozzle_material": "copper_c110",
+        "nozzle_style": "volcano",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "cartridge_20mm",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
         "heatbreak_material": "titanium_grade5",
         "heatbreak_wall_mm": 0.45,
         "heatbreak_length_mm": 11.0,
@@ -4332,10 +4740,10 @@ class FrameSpec(BaseModel):
 
 
 class BeltSpec(BaseModel):
-    """Drive belt specification calibrated to Gates PowerGrip 2GT/3GT & Breco/Elatech/ContiTech datasheets."""
+    """Drive belt or capstan cable/band specification hydrated from PrintDB."""
 
     type: BeltType = "gt2_6mm"
-    core: Literal["fiberglass", "steel", "aramid"] = "fiberglass"
+    core: BeltCoreType = "fiberglass"
     pulley_teeth: int = Field(20, ge=12, le=80)
     pitch_mm: float = Field(2.0, gt=0)
     pretension_n: float = Field(25.0, gt=0, le=400.0)
@@ -4446,12 +4854,19 @@ class BeltSpec(BaseModel):
         chambers and declines above 80 C toward ~56% storage-modulus retention at 120 C
         (Ling et al. 2020 DMA: EPDM/CSM timing-belt compound E' 24.8 -> 13.8 MPa at 120 C,
         tan delta ~0.06-0.08 across 20-130 C). 92 ShA TPU (Breco/Elatech/ContiTech linear
-        belts) softens significantly above 45-55 C. Monolithic 301 stainless steel bands
-        retain full elastic modulus across all printer chamber temperatures.
+        belts) softens significantly above 45-55 C. Metallic capstan drives (301 SS band,
+        304 SS & tungsten wire ropes) and Vectran LCP braids retain full elastic modulus across
+        all printer chamber temperatures; UHMWPE/Dyneema braids soften above 45 C.
         """
-        if self.body_material == "steel_band":
+        if self.body_material in ("steel_band", "wire_rope"):
             return 1.0
         t = float(chamber_temp_c)
+        if self.body_material == "fiber_braid":
+            if self.core == "vectran":
+                return 1.0 if t <= 150.0 else max(0.75, 1.0 - 0.004 * (t - 150.0))
+            if t <= 45.0:
+                return 1.0
+            return max(0.40, 1.0 - 0.010 * (t - 45.0))
         if self.body_material == "tpu":
             if t <= 45.0:
                 return 1.0
@@ -4463,10 +4878,26 @@ class BeltSpec(BaseModel):
         return max(0.55, 1.0 - 0.011 * (t - 80.0))
 
     @property
+    def is_capstan_media(self) -> bool:
+        """True for non-toothed capstan media (steel band, wire rope, or braided polymer cord)."""
+        return self.body_material in ("steel_band", "wire_rope", "fiber_braid")
+
+    @property
     def band_thickness_mm(self) -> float | None:
         """Monolithic metal band thickness (mm) for steel_band drives, else None."""
         t = self.catalog_entry.get("thickness_mm")
         return float(t) if t is not None else None
+
+    @property
+    def cable_diameter_mm(self) -> float | None:
+        """Nominal outer diameter (mm) for wire-rope or fiber-braid capstan cables, else None."""
+        d = self.catalog_entry.get("cable_diameter_mm")
+        return float(d) if d is not None else None
+
+    @property
+    def wire_construction(self) -> str:
+        """Stranding / braid construction label (e.g., '7x19', '7x49', '12_strand_braid') when applicable."""
+        return str(self.catalog_entry.get("wire_construction", ""))
 
     @property
     def static_stiffness_ea_n(self) -> float:
@@ -4474,10 +4905,10 @@ class BeltSpec(BaseModel):
         entry = self.catalog_entry
         base_static = float(entry.get("ea_static_n", entry["ea_default_core_n"]))
         default_core = str(entry["default_core"])
-        if self.core == default_core:
+        if self.core == default_core or self.is_capstan_media:
             return base_static
         core_rel = {"fiberglass": 1.0, "aramid": 1.45, "steel": 2.70}
-        return base_static * (core_rel[self.core] / core_rel[default_core])
+        return base_static * (core_rel.get(self.core, 1.0) / core_rel.get(default_core, 1.0))
 
     @property
     def dynamic_stiffening_factor(self) -> float:
@@ -4496,10 +4927,10 @@ class BeltSpec(BaseModel):
         entry = self.catalog_entry
         base_mu = float(entry["linear_mass_kg_m"])
         default_core = str(entry["default_core"])
-        if self.core == default_core:
+        if self.core == default_core or self.is_capstan_media:
             return base_mu
         core_density_rel = {"fiberglass": 1.0, "aramid": 0.94, "steel": 1.35}
-        return base_mu * (core_density_rel[self.core] / core_density_rel[default_core])
+        return base_mu * (core_density_rel.get(self.core, 1.0) / core_density_rel.get(default_core, 1.0))
 
     @property
     def max_working_tension_n(self) -> float:
@@ -4507,10 +4938,10 @@ class BeltSpec(BaseModel):
         entry = self.catalog_entry
         base_t = float(entry["max_working_tension_n"])
         default_core = str(entry["default_core"])
-        if self.core == default_core:
+        if self.core == default_core or self.is_capstan_media:
             return base_t
         core_rel = {"fiberglass": 58.0, "aramid": 85.0, "steel": 105.0}
-        return base_t * (core_rel[self.core] / core_rel[default_core])
+        return base_t * (core_rel.get(self.core, 58.0) / core_rel.get(default_core, 58.0))
 
     def pluck_freq_hz(
         self, span_mm: float = 150.0, linear_mass_kg_m: float | None = None
@@ -4563,6 +4994,99 @@ class LinearMotorSpec(BaseModel):
     force_constant_n_per_a: float = Field(4.34, gt=0.1)
     max_ambient_c: float = Field(70.0, ge=25.0, le=150.0)
     max_coil_temp_c: float = Field(100.0, ge=50.0, le=200.0)
+
+
+class CapstanDriveSpec(BaseModel):
+    """Capstan drive drum geometry and optional two-stage zero-backlash capstan speed reducer."""
+
+    drum_diameter_mm: float | None = Field(
+        None,
+        ge=6.0,
+        le=100.0,
+        description="Optional primary capstan drum root diameter (mm). When None, derives from belt.pitch_diameter_mm.",
+    )
+    termination: CapstanTerminationType = Field(
+        "clamped_pinned",
+        description="Drum cable/band anchoring: clamped_pinned (positive anchor + dead wraps) or friction_wrap (Euler-Eytelwein traction limited).",
+    )
+    wrap_turns: float = Field(
+        3.5,
+        ge=0.5,
+        le=12.0,
+        description="Active or dead wrap turns on the primary capstan drum (turns; 1 turn = 2*pi rad).",
+    )
+    drum_material: CapstanDrumMaterialType = Field(
+        "aluminum_7075",
+        description="Capstan drum & reducer material (sets friction coefficient, inertia, and plastic-drum creep check).",
+    )
+    groove_style: CapstanGrooveStyleType = Field(
+        "helical_grooved",
+        description="Drum profile: helical_grooved (<=2.0 deg fleet), smooth_crowned (<=1.5 deg), or v_groove (2x wedge friction, <=3.0 deg).",
+    )
+    drum_friction_coeff: float | None = Field(
+        None,
+        gt=0.02,
+        le=0.80,
+        description="Optional Coulomb friction coefficient override between cable and drum; None derives from material pair.",
+    )
+    lead_distance_mm: float | None = Field(
+        None,
+        ge=25.0,
+        le=1500.0,
+        description="Distance from capstan drum to nearest fairlead/idler sheave (mm) for fleet-angle check; None uses gantry geometry.",
+    )
+    translating_drum: bool = Field(
+        False,
+        description="True for axially floating / leadscrew-translating drum (eliminates fleet angle).",
+    )
+    reducer_enabled: bool = Field(
+        False,
+        description="Enable a zero-backlash two-stage capstan speed reducer between each XY rotary motor and its primary drive pulley/drum.",
+    )
+    input_pinion_diameter_mm: float = Field(
+        16.0,
+        ge=5.0,
+        le=40.0,
+        description="Stage-1 motor-shaft capstan pinion root diameter D_in (mm).",
+    )
+    output_drum_diameter_mm: float = Field(
+        56.0,
+        ge=12.0,
+        le=160.0,
+        description="Stage-1 driven capstan output drum root diameter D_out (mm); N_red = (D_out + d_1)/(D_in + d_1).",
+    )
+    stage1_cable_type: BeltType = Field(
+        "capstan_tungsten_0_6mm",
+        description="Cable or metal band used on the stage-1 capstan speed reducer.",
+    )
+    stage1_pretension_n: float = Field(
+        110.0,
+        ge=10.0,
+        le=400.0,
+        description="Stage-1 reducer cable static preload per span (N).",
+    )
+    stage1_center_distance_mm: float = Field(
+        48.0,
+        ge=15.0,
+        le=200.0,
+        description="Center-to-center distance between stage-1 input pinion and output drum (mm).",
+    )
+    stage1_wrap_turns: float = Field(
+        3.5,
+        ge=1.0,
+        le=10.0,
+        description="Wrap turns on the stage-1 input pinion.",
+    )
+    stage1_dual_cable: bool = Field(
+        True,
+        description="Twin opposing / figure-8 stage-1 cables (2x torsional stiffness, balanced radial load).",
+    )
+    stage1_efficiency: float | None = Field(
+        None,
+        gt=0.70,
+        le=1.0,
+        description="Optional mechanical efficiency override for the capstan reducer; None computes Townsend-Salisbury bending + bearing efficiency.",
+    )
 
 
 class GantrySpec(BaseModel):
@@ -4681,6 +5205,10 @@ class GantrySpec(BaseModel):
     y_belt: BeltSpec | None = Field(
         None,
         description="Optional independent Y-axis belt for decoupled Cartesian architectures (Box Cartesian / Bedslinger); defaults to `belt` when None",
+    )
+    capstan: CapstanDriveSpec = Field(
+        default_factory=CapstanDriveSpec,
+        description="Capstan drive drum geometry (wire rope / fiber braid / steel band) and optional two-stage gearless capstan speed reducer.",
     )
     stepper_thermal_gasket: StepperThermalGasketType = Field(
         "none",
@@ -5791,6 +6319,13 @@ class KinematicsSpec(BaseModel):
         description="Enable a Shake&Tune replay with this excitation end frequency (Hz). "
         "Fit the shaper using the damping read from the axis spectrum. Synthetic acquisition covers up to 200 Hz.",
     )
+    shaketune_fix_damping_bugs: bool = Field(
+        False,
+        description="When Shake&Tune replay is active, apply corrected damping math instead of replicating "
+        "upstream Shake&Tune quirks: measure half-power width at peak/2 (fixing klippain-shaketune#147's "
+        "peak/sqrt(2)) and shift Klipper's robustness test damping band (-0.025, 0, +0.05) onto the measured "
+        "damping ratio.",
+    )
     shaper_accel_per_hz_mm_s2: float | None = Field(
         None, gt=0.0, allow_inf_nan=False,
         description="Configured resonance-test acceleration amplitude per Hz (mm/s²/Hz). "
@@ -5923,6 +6458,11 @@ _HOTEND_PRESET_FIELDS = (
     "block_material",
     "block_mass_g",
     "nozzle_material",
+    "nozzle_style",
+    "melt_channel_geometry",
+    "heater_type",
+    "silicone_sock",
+    "thermal_compound",
     "heatbreak_material",
     "heatbreak_wall_mm",
     "heatbreak_length_mm",
@@ -5951,6 +6491,36 @@ class HotendSpec(BaseModel):
     block_mass_g: float = Field(14.0, gt=1)
     nozzle_material: str = "brass_c360"
     nozzle_diameter_mm: float = Field(0.4, gt=0.1, le=2.0)
+    nozzle_type: NozzleInternalType = Field(
+        "standard",
+        description="Internal nozzle melt geometry: standard (single bore), cht (3-channel splitter), revo_hf (dome + 4-bore), or hf_core (generic high-flow split core)",
+    )
+    nozzle_style: NozzleStyleType = Field(
+        "v6",
+        description="Mechanical nozzle ecosystem & thread/body geometry (v6, volcano, revo, bambu, fin)",
+    )
+    melt_channel_geometry: MeltChannelGeometryType = Field(
+        "straight_bore",
+        description="Heater-block melt channel cross-section (straight_bore, hf3_cloverleaf, or flat_slot)",
+    )
+    heater_type: HeaterType = Field(
+        "cartridge_20mm",
+        description="Heater element architecture governing active axial heated length along the melt zone",
+    )
+    silicone_sock: SiliconeSockType = Field(
+        "silicone_sock",
+        description="Heater-block thermal insulation under part-cooling airflow (silicone_sock, ti_shield, or none)",
+    )
+    thermal_compound: ThermalCompoundType = Field(
+        "boron_nitride",
+        description="M6 nozzle-to-block thread interface compound (boron_nitride paste vs dry threads)",
+    )
+    nozzle_cone_half_angle_deg: float = Field(
+        30.0, ge=15.0, le=60.0, description="Internal nozzle converging-cone half-angle beta (deg; 30 deg = 60 deg included)"
+    )
+    nozzle_land_length_mm: float | None = Field(
+        default=None, gt=0.1, le=6.0, description="Capillary orifice land length L_land (mm); defaults to ~1.5*d_n (min 0.6 mm)"
+    )
     melt_zone_length_mm: float = Field(16.0, gt=4.0, le=80.0)
     heatbreak_material: str = "titanium_grade5"
     heatbreak_length_mm: float = Field(12.0, gt=3.0)

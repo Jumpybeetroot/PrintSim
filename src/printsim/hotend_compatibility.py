@@ -171,6 +171,7 @@ def apply_hotend_preset(spec: PrinterSpec, hotend_id: str, *, new_toolhead: bool
     spec.toolhead.hotend = HotendSpec(
         preset_id=hotend_id,
         nozzle_diameter_mm=current.nozzle_diameter_mm,
+        nozzle_type=current.nozzle_type,
         ambient_temp_c=current.ambient_temp_c,
         part_cooling_cfm=current.part_cooling_cfm,
     )

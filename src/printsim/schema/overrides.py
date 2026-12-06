@@ -508,6 +508,10 @@ def _material_bracket_stiffness_n_m(spec: PrinterSpec) -> float:
     return float(k_mat)
 
 
+_CAD_GANTRY_BRACKET_STIFF_CACHE: dict[tuple, tuple[float | None, dict[str, float]]] = {}
+_CAD_GANTRY_BRACKET_STIFF_CACHE_MAX = 128
+
+
 def _cad_gantry_bracket_stiffness_n_m(
     spec: PrinterSpec, kit_id: str
 ) -> tuple[float | None, dict[str, float]]:
@@ -533,20 +537,39 @@ def _cad_gantry_bracket_stiffness_n_m(
 
     bkt_mat = get_material(spec.gantry.bracket_material)
     motor_mount_temp_c, _ = compute_stepper_mount_temp_c(spec)
-
-    loaded_k: dict[str, float] = {}
-    station_stiffs_n_mm: dict[str, float] = {}
+    ps_spec = getattr(spec, "print_settings", None)
+    ps_active = ps_spec is not None and not ps_spec.is_default_noop
+    station_keys: list[tuple[str, str | None, Any]] = []
     for st_key in ("rear_left", "front_left", "xy_left"):
         aid = stations.get(st_key)
         if not aid:
+            station_keys.append((st_key, None, None))
             continue
-        ps_spec = getattr(spec, "print_settings", None)
         zone_key = "xy_joints" if st_key == "xy_left" else "gantry_brackets"
         ps_st = (
             ps_spec.resolve_for_part(aid, zone_key, "gantry_brackets", "gantry")
-            if ps_spec is not None and not ps_spec.is_default_noop
+            if ps_active
             else None
         )
+        station_keys.append((st_key, str(aid), ps_st))
+
+    cache_key = (
+        kit_id,
+        str(spec.gantry.bracket_material),
+        str(spec.gantry.drive_mode),
+        bool(spec.gantry.double_shear_pulleys),
+        round(float(motor_mount_temp_c), 3),
+        tuple(station_keys),
+    )
+    cached = _CAD_GANTRY_BRACKET_STIFF_CACHE.get(cache_key)
+    if cached is not None:
+        return cached[0], dict(cached[1])
+
+    loaded_k: dict[str, float] = {}
+    station_stiffs_n_mm: dict[str, float] = {}
+    for st_key, aid, ps_st in station_keys:
+        if not aid:
+            continue
         se = load_superelement(
             "gantry_brackets",
             aid,
@@ -631,13 +654,16 @@ def _cad_gantry_bracket_stiffness_n_m(
         "vzbot_330_2wd",
     )
     ds_mult = 1.45 if (spec.gantry.double_shear_pulleys and not cad_is_double_shear) else 1.0
-    k_cad_scaled = k_cad_raw * bolt_factor * ds_mult
+    k_cad_scaled = float(k_cad_raw * bolt_factor * ds_mult)
     # The series-parallel sum of the bracket stations alone: a readout (Studio, effective-params
     # payload). The drive chain does not use it for a CoreXY with CAD corner stations; it takes the FE
     # stiffness between the belt pulleys, in which these stations are superelements together with the
     # frame (kinematics/solvers.py::compute_drive_structure_stiffness_n_per_m). The former unsourced
     # 8 / 12 MN/m ceiling in series (8555dd9, 73c361d) stood in for that frame and is gone.
-    return float(k_cad_scaled), station_stiffs_n_mm
+    if len(_CAD_GANTRY_BRACKET_STIFF_CACHE) >= _CAD_GANTRY_BRACKET_STIFF_CACHE_MAX:
+        _CAD_GANTRY_BRACKET_STIFF_CACHE.clear()
+    _CAD_GANTRY_BRACKET_STIFF_CACHE[cache_key] = (k_cad_scaled, dict(station_stiffs_n_mm))
+    return k_cad_scaled, station_stiffs_n_mm
 
 
 # Trust points taken off the gantry-bracket model when aftermarket XY-joints are fitted whose
@@ -1242,6 +1268,9 @@ _BELT_CORE_LABELS: dict[str, str] = {
     "fiberglass": "Fiberglass",
     "steel": "Steel Cord",
     "aramid": "Aramid",
+    "tungsten": "Tungsten Wire Rope",
+    "uhmwpe": "UHMWPE / Dyneema",
+    "vectran": "Vectran LCP",
 }
 
 _BRACKET_SOURCE_LABELS: dict[str, str] = {
@@ -2840,19 +2869,23 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             name="Hotend Thermal & Melt Flow",
             active_selection=ht_sel,
             active_values=ht_vals,
-            trust_pct=86,
+            trust_pct=89,
             override_group=None,
             basis=(
-                "40-node 1D Patankar-harmonic FVM axial heat solver + coupled Graetz thermal-penetration / "
-                "7-parameter Cross-WLF melt viscosity (zero-shear Newtonian plateau + Weissenberg-Rabinowitsch wall "
-                "stress + 8-pt Gauss-Legendre convergent cone + Osswald unmelted-core plug resistance + 3-channel "
-                "CHT splitter) calibrated across 22 CNC Kitchen, Serdeczny (2020), E3D, Bondtech, Phaetus, "
-                "VzBot Goliath & Luke's Lab Chube benchmarks (5.1% MAE). The heater budget includes "
-                "the block-to-heatsink heat path. Usable flow is zero above the installed temperature rating."
+                "Coupled 2D axisymmetric non-isothermal finite-volume melt-flow PDE (clustered radial grid, "
+                "Thomas tridiagonal energy + exact analytical log-Newton Cross-WLF/Carreau-Yasuda radial momentum, "
+                "eccentric air-gap with sub-slice meniscus wetting interpolation, CHT/Revo HF/HF3 radial fold + "
+                "divider fin efficiency, local converging-cone Trouton extensional dissipation, Cool Center core "
+                "softening + bulk weld exit criteria) coupled iteratively to a 1D segmented axial metal wall FVM "
+                "(block vs protruding nozzle alloy, M6 boron-nitride/dry thread contact resistance, silicone sock "
+                "& forced part-cooling calorimetry) plus 40-node Patankar-harmonic heatbreak FVM. Validated via "
+                "printsim flow-benchmark: 9.85% overall / 9.14% holdout MAPE across 29 flow cases (8 cal / 21 holdout), "
+                "7.1% zero-fit Kattinger (2023) load-cell MAPE + X-ray CT air gap, 12.8% across 39 literature load-cell "
+                "points, 2.35 C MAE vs CloakedWayne 3D CFD, 2.25 pp MAE vs CNC Kitchen Revo calorimetry, and 9/9 sweeps."
             ),
             caveat=(
-                "Real filament brand/pigment MW variance, moisture content (especially PA12-CF), and "
-                "nozzle-block contact resistance still introduce ±8–12% flow spread across spools."
+                "Spool-to-spool polymer MW/pigment/crystallinity variance, moisture uptake (PA12-CF), real "
+                "extruder gear-bite tooth slip under high force, and M6 thread seating tolerance still add ±8–10% spread."
             ),
         ),
         _make_confidence_entry(
@@ -2865,11 +2898,11 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             trust_pct=74,
             override_group=None,
             basis=(
-                "First-principles series compliance (thermally softened solid filament column with Gent-Lindley "
+                "First-principles series compliance (thermally softened solid filament column with oedometric "
                 "elastomer confinement, PTFE Bowden stretch, per-polymer two-domain Tait melt bulk modulus "
                 "hydrated from PrintDB, Hertz-Mindlin drive-gear tooth indentation, Lubinski-Mitchell "
-                "guide-clearance radial bowing, and curved Bowden capstan friction) coupled to Cross-WLF + "
-                "Graetz F(v) and calibrated against community Klipper/Kalico tuned-K benchmarks (CAL-16)."
+                "guide-clearance radial bowing, and curved Bowden capstan friction) coupled to the 2D melt-flow "
+                "PDE push-force curve F(v) and calibrated against community Klipper/Kalico tuned-K benchmarks (CAL-16)."
             ),
             caveat=(
                 "Spool-to-spool polymer modulus/MW scatter, extruder idler spring preload variation, and "
@@ -2931,10 +2964,12 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             ),
             caveat=(
                 "Solver & shaper math are exact for the assembled model; real print ringing inherits upstream "
-                "structural/belt estimates. The simulated shaper graph adds one calibrated stand-in for the "
-                "content measured graphs show above the main resonance (a mode at 1.4x, 15 % as tall; FE "
-                "secondaries capped at 25 %), the same for every machine, so a machine whose real graph is "
-                "clean reads MZV where Klipper's pre-2025-11 rule would pick ZV." + solver_kalico_caveat
+                "structural/belt estimates. The simulated shaper graph includes 3-axis (psd_xyz) FE toolhead "
+                "Z-pitch modes (capped at 25 %) plus a hardware-derived unresolved upper-band residual at 1.4x "
+                "(0 % on rigid metal CNC/SLM monoblock fixed-gantry AWD builds with rigid probes, scaling in "
+                "quadrature up to 15 % with multi-piece polymer shrouds, sliding Tap rails, printed/single-shear "
+                "brackets, flying Z-belt gantries, and asymmetric 2WD loops, deducting FE-resolved upper modes "
+                "in quadrature)." + solver_kalico_caveat
             ),
         ),
     ]

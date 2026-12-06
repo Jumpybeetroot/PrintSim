@@ -899,6 +899,7 @@ def measured_shaper_graph(
     shaper_ei_defs: str | None = None,
     max_smoothing_mm: float | None = None,
     shaketune_test_max_freq_hz: float | None = None,
+    shaketune_fix_damping_bugs: bool = False,
 ) -> AxisShaperGraph:
     """The firmware's automatic shaper pick (with ZV readiness) on a PSD read by ``load_shaper_fit_psd``.
 
@@ -920,6 +921,7 @@ def measured_shaper_graph(
         shaper_ei_defs=shaper_ei_defs,
         max_smoothing_mm=max_smoothing_mm,
         shaketune_test_max_freq_hz=shaketune_test_max_freq_hz,
+        shaketune_fix_damping_bugs=shaketune_fix_damping_bugs,
     )
 
 
@@ -1242,6 +1244,7 @@ def _prepare_measured_axis(
         shaper_ei_defs=spec.kinematics.shaper_ei_defs,
         max_smoothing_mm=spec.kinematics.shaper_max_smoothing_mm,
         shaketune_test_max_freq_hz=spec.kinematics.shaketune_test_max_freq_hz,
+        shaketune_fix_damping_bugs=bool(spec.kinematics.shaketune_fix_damping_bugs),
     )
     return _MeasuredAxisContext(
         axis=axis,

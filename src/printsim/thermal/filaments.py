@@ -88,6 +88,42 @@ class FilamentSpec(BaseModel):
             "compliance of the filament column between drive gear and melt zone"
         ),
     )
+    # Non-isothermal 2D axisymmetric melt-flow PDE & Cool-Center quality parameters (SI)
+    solid_specific_heat_j_kgk: float = Field(
+        1600.0, gt=200.0, description="Solid-state polymer specific heat cp_s below Tg (J/(kg*K))"
+    )
+    melt_density_kg_m3: float = Field(
+        1080.0, gt=400.0, description="Molten polymer density rho_m at print temperature (kg/m^3)"
+    )
+    melt_thermal_conductivity_w_mk: float = Field(
+        0.165, gt=0.05, description="Molten-state polymer thermal conductivity k_m in melt pool (W/(m*K))"
+    )
+    melt_band_width_k: float = Field(
+        12.0, gt=2.0, description="DSC crystalline melting endotherm Gaussian half-width (K)"
+    )
+    wetting_temp_c: float = Field(
+        120.0, description="Filament outer-skin softening temperature where melt wets the barrel wall (C)"
+    )
+    core_soften_temp_c: float = Field(
+        95.0,
+        description=(
+            "Minimum centerline core exit temperature T_core_min (C) to avoid unmelted Cool Center "
+            "die-swell / warping failures on large nozzles"
+        ),
+    )
+    bulk_weld_temp_c: float = Field(
+        145.0,
+        description=(
+            "Minimum flow-weighted bulk mean exit temperature T_mean_min (C) required for full "
+            "interlayer fusion and weld strength"
+        ),
+    )
+    trouton_ratio: float = Field(
+        3.0, ge=2.0, le=8.0, description="Converging-cone uniaxial extensional viscosity ratio Tr = eta_E / eta"
+    )
+    gear_slip_shear_mpa: float = Field(
+        38.0, gt=2.0, description="Filament surface shear/indentation strength governing extruder gear bite (MPa)"
+    )
 
     @property
     def effective_heat_creep_temp_c(self) -> float:
@@ -134,6 +170,15 @@ FILAMENT_CATALOG: dict[str, FilamentSpec] = {
         cross_n=0.36,
         bagley_factor=3.0,
         cooling_demand=1.0,
+        solid_specific_heat_j_kgk=1600.0,
+        melt_density_kg_m3=1080.0,  # NatureWorks Ingeo 4032D TDS melt density @ 230 C
+        melt_thermal_conductivity_w_mk=0.165,  # Colon Quintana (2021) Table 6.3 PLA melt k = 0.163 W/(m*K)
+        melt_band_width_k=12.0,
+        wetting_temp_c=120.0,
+        core_soften_temp_c=95.0,   # Tg(58) + 37 K: validated against Bondtech 30-pt Cool Center matrix
+        bulk_weld_temp_c=145.0,    # Onset of crystalline melt completion (~Tm - 15 K)
+        trouton_ratio=3.0,
+        gear_slip_shear_mpa=42.0,
     ),
     "petg": FilamentSpec(
         id="petg",
@@ -167,6 +212,15 @@ FILAMENT_CATALOG: dict[str, FilamentSpec] = {
         cross_n=0.40,
         bagley_factor=3.4,
         cooling_demand=0.75,
+        solid_specific_heat_j_kgk=1500.0,
+        melt_density_kg_m3=1140.0,
+        melt_thermal_conductivity_w_mk=0.18,
+        melt_band_width_k=12.0,
+        wetting_temp_c=135.0,
+        core_soften_temp_c=112.0,  # Amorphous PETG Tg(80) + 32 K
+        bulk_weld_temp_c=162.0,
+        trouton_ratio=3.3,
+        gear_slip_shear_mpa=35.0,
     ),
     "abs": FilamentSpec(
         id="abs",
@@ -200,6 +254,15 @@ FILAMENT_CATALOG: dict[str, FilamentSpec] = {
         cross_n=0.30,
         bagley_factor=3.0,
         cooling_demand=0.40,
+        solid_specific_heat_j_kgk=1650.0,
+        melt_density_kg_m3=950.0,  # Colon Quintana (2021) ABS MG94 melt density = 954 kg/m^3
+        melt_thermal_conductivity_w_mk=0.18,
+        melt_band_width_k=10.0,
+        wetting_temp_c=130.0,
+        core_soften_temp_c=132.0,  # Amorphous ABS Tg(105) + 27 K (zero crystalline fusion enthalpy)
+        bulk_weld_temp_c=175.0,
+        trouton_ratio=3.0,
+        gear_slip_shear_mpa=32.0,
     ),
     "asa": FilamentSpec(
         id="asa",
@@ -232,6 +295,15 @@ FILAMENT_CATALOG: dict[str, FilamentSpec] = {
         cross_n=0.31,
         bagley_factor=3.1,
         cooling_demand=0.42,
+        solid_specific_heat_j_kgk=1650.0,
+        melt_density_kg_m3=970.0,
+        melt_thermal_conductivity_w_mk=0.18,
+        melt_band_width_k=10.0,
+        wetting_temp_c=130.0,
+        core_soften_temp_c=130.0,  # Amorphous ASA Tg(100) + 30 K
+        bulk_weld_temp_c=178.0,
+        trouton_ratio=3.1,
+        gear_slip_shear_mpa=33.0,
     ),
     "pa12_cf": FilamentSpec(
         id="pa12_cf",
@@ -265,6 +337,15 @@ FILAMENT_CATALOG: dict[str, FilamentSpec] = {
         cross_n=0.38,
         bagley_factor=5.2,
         cooling_demand=0.35,
+        solid_specific_heat_j_kgk=1750.0,
+        melt_density_kg_m3=1040.0,
+        melt_thermal_conductivity_w_mk=0.28,  # Short carbon fiber matrix conduction (anisotropic radial k)
+        melt_band_width_k=10.0,
+        wetting_temp_c=165.0,  # PA12 outer skin wets above melting onset
+        core_soften_temp_c=160.0,  # Semi-crystalline PA12 core melt softening (~Tm - 18 K)
+        bulk_weld_temp_c=205.0,
+        trouton_ratio=4.5,  # Fiber-filled suspension extensional viscosity boost in converging cone
+        gear_slip_shear_mpa=48.0,
     ),
     "tpu_95a": FilamentSpec(
         id="tpu_95a",
@@ -297,6 +378,15 @@ FILAMENT_CATALOG: dict[str, FilamentSpec] = {
         cross_n=0.46,
         bagley_factor=4.2,
         cooling_demand=0.85,
+        solid_specific_heat_j_kgk=1650.0,
+        melt_density_kg_m3=1090.0,
+        melt_thermal_conductivity_w_mk=0.18,
+        melt_band_width_k=14.0,
+        wetting_temp_c=160.0,  # Hard-segment melting onset (~165 C) required for viscous wall wetting
+        core_soften_temp_c=150.0,  # Hard-segment melting onset for elastic recovery control
+        bulk_weld_temp_c=180.0,
+        trouton_ratio=4.0,  # Elastomeric strain-hardening in converging cone
+        gear_slip_shear_mpa=14.0,  # Soft elastomer limits gear push force before buckling/jamming
     ),
 }
 

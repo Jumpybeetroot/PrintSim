@@ -397,6 +397,27 @@ class PrinterDiagnosis:
                     f"{(ds.get('foc_vel_ff_accel_lag_um') or 0.0):.1f} µm"
                 )
             lines.append("- Drive Safety: " + " | ".join(ds_parts))
+            cap_d = ds.get("capstan")
+            if isinstance(cap_d, dict) and cap_d.get("active"):
+                cap_parts = []
+                drum_d = cap_d.get("drum")
+                if isinstance(drum_d, dict):
+                    cap_parts.append(
+                        f"drum Ø{drum_d['drum_root_diam_mm']:.1f} mm "
+                        f"(D/d={drum_d['d_over_d_ratio']:.1f}, fleet={drum_d['fleet_angle_deg']:.2f}°, "
+                        f"k_wrap={drum_d['wrap_stiffness_n_per_mm']:.0f} N/mm, "
+                        f"traction={cap_d['traction_safety_margin']:.2f}x)"
+                    )
+                red_d = cap_d.get("reducer")
+                if isinstance(red_d, dict):
+                    cap_parts.append(
+                        f"reducer {red_d['reduction_ratio']:.2f}:1 "
+                        f"(Ø{red_d['input_pinion_diam_mm']:.1f}→Ø{red_d['output_drum_diam_mm']:.1f} mm, "
+                        f"k_lin={red_d['linear_stiffness_n_per_mm']:.0f} N/mm, "
+                        f"η={red_d['efficiency_pct']:.1f}%, 0 µm backlash)"
+                    )
+                if cap_parts:
+                    lines.append("- Capstan: " + " | ".join(cap_parts))
         usable = self.kalico_usable_accel or {}
         usable_parts = []
         guidance_parts = []
@@ -579,6 +600,7 @@ def extract_diagnosis_from_report(
             if kin.foc_vel_ff_accel_lag_um is not None
             else None
         ),
+        "capstan": kin.capstan,
     }
 
     return PrinterDiagnosis(

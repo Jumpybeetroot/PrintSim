@@ -995,6 +995,12 @@ def _compute_scores_and_diagnostics(
                     f"Aramid belt cord viscoelastic relaxation risk ({installed.axis}, {belt.pretension_n:.0f} N "
                     "sustained preload): aramid/Kevlar cords exhibit tension relaxation under high preload."
                 )
+            elif belt.body_material == "fiber_braid":
+                diag.append(
+                    f"UHMWPE/Dyneema capstan line creep risk ({installed.axis} {belt.label} at "
+                    f"{belt.pretension_n:.0f} N, {spec.frame.chamber_temp_c:.0f}°C): consider Dyneema DM20 "
+                    "(<=55°C) or Vectran LCP (zero creep, 150°C) for permanent preload."
+                )
             else:
                 retention = 100.0 * belt.tooth_modulus_retention(spec.frame.chamber_temp_c)
                 diag.append(
@@ -1008,6 +1014,38 @@ def _compute_scores_and_diagnostics(
             )
             lead_issue = f" Key real-world caveat: {belt.practical_issues[0]}" if belt.practical_issues else ""
             diag.append(f"{tier_label} ({installed.axis} {belt.label}): {belt.theoretical_summary}{lead_issue}")
+    cap_info = kinematics.capstan
+    if isinstance(cap_info, dict) and cap_info.get("active"):
+        drum_d = cap_info.get("drum")
+        red_d = cap_info.get("reducer")
+        if isinstance(drum_d, dict):
+            if drum_d.get("fleet_angle_risk"):
+                diag.append(
+                    f"Capstan drum fleet-angle risk ({drum_d['fleet_angle_deg']:.2f}° > "
+                    f"{drum_d['fleet_angle_limit_deg']:.1f}° limit, axial travel {drum_d['axial_travel_mm']:.1f} mm "
+                    f"over {drum_d['lead_distance_mm']:.0f} mm lead): increase drum diameter, lead distance, or use a translating drum."
+                )
+            if cap_info.get("traction_slip_risk"):
+                diag.append(
+                    f"Friction-wrapped capstan traction slip risk (margin {cap_info['traction_safety_margin']:.2f}x, "
+                    f"mu_eff={drum_d['mu_eff']:.2f} over {drum_d['wrap_turns']:.1f} turns): add wraps, switch to V-groove, or clamp/pin cable to drum."
+                )
+            if drum_d.get("plastic_drum_creep_risk"):
+                diag.append(
+                    "Printed PET-CF capstan drum creep risk (>45 N cable preload): switch to 7075-T6 / 6061-T6 aluminum or steel drums."
+                )
+        if isinstance(red_d, dict):
+            if red_d.get("stage1_pinion_fatigue_risk"):
+                diag.append(
+                    f"Capstan reducer stage-1 pinion bending fatigue risk (D/d={red_d['stage1_pinion_d_over_d']:.1f} < "
+                    f"{red_d['stage1_min_d_over_d']:.1f} on {red_d['input_pinion_diam_mm']:.1f} mm pinion, "
+                    f"sigma_b={red_d['stage1_outer_wire_stress_mpa']:.0f} MPa): enlarge input pinion or switch stage-1 cable to 0.61 mm tungsten / Dyneema DM20 / Vectran."
+                )
+            if red_d.get("stage1_unloading_risk") or red_d.get("stage1_slip_risk"):
+                diag.append(
+                    f"Capstan reducer stage-1 traction/unloading risk (required {red_d['stage1_required_force_n']:.1f} N vs "
+                    f"limit {red_d['stage1_slip_force_n']:.1f} N at {red_d['stage1_pretension_n']:.0f} N preload): increase stage-1 pretension or enable dual-cable figure-8."
+                )
     if kinematics.bracket_creep_risk:
         peak_preload = max(b.belt.pretension_n for b in kinematics.installed_belts)
         creep_limit_n = float(resolve_gantry_bracket(spec)["creep_tension_limit_n"])
@@ -1134,9 +1172,35 @@ def _compute_scores_and_diagnostics(
             "main limit is heatbreak axial thermal conductance relative to heatsink convective cooling capacity."
         )
     if thermal.max_volumetric_flow_mm3_s < 18.0:
+        detail = ""
+        if thermal.flow_limiting_factor == "melt_zone_conduction":
+            detail = (
+                f" (Cool Center exit core {thermal.melt_exit_core_temp_c:.0f} C vs "
+                f"mean {thermal.melt_exit_temp_c:.0f} C; a CHT/HF core or longer melt zone cures core starvation)"
+            )
         diag.append(
             f"Hotend volumetric flow capped at {thermal.max_volumetric_flow_mm3_s:.1f} mm^3/s: "
-            f"primary thermal/extrusion bottleneck is {thermal.flow_limiting_factor}."
+            f"primary thermal/extrusion bottleneck is {thermal.flow_limiting_factor}{detail}."
+        )
+    if (
+        thermal.silicone_sock == "none"
+        and thermal.flow_limiting_factor == "heater_power"
+        and thermal.heater_duty_at_max_flow_pct >= 80.0
+    ):
+        diag.append(
+            f"Bare uninsulated heater block under airflow (printing heat loss {thermal.printing_heat_loss_w:.1f} W, "
+            f"{thermal.heater_duty_at_max_flow_pct:.0f}% heater duty): installing a silicone sock lowers convective "
+            "heat loss and frees wattage for melt throughput."
+        )
+    if (
+        thermal.target_temp_reachable
+        and thermal.max_volumetric_flow_mm3_s > 0.0
+        and (thermal.target_temp_c - thermal.nozzle_tip_temp_c) >= 18.0
+    ):
+        diag.append(
+            f"Exposed nozzle tip droop ({thermal.nozzle_tip_temp_c:.0f} C vs {thermal.target_temp_c:.0f} C setpoint): "
+            "low-conductivity nozzle alloy or dry M6 threads cool the tip under flow; boron nitride paste or "
+            "tungsten carbide / ObXidian copper-core nozzles recover tip temperature."
         )
     if thermal_structural is not None and thermal_structural.x_beam_tg_warning:
         x_beam_mat = get_material(spec.gantry.x_beam_material)
@@ -1965,13 +2029,35 @@ def evaluate_printer(
 
     from printsim.fea.print_recommender import recommend_print_settings
 
+    # Pass lightweight structural/modal summary views instead of serializing full 1.5 MB part fields.
     print_settings_recommendations = recommend_print_settings(
         spec,
         {
-            "static_fea": static_fea.to_dict(),
-            "modal_fea": modal_fea.to_dict(),
-            "sensitivity": sensitivity.to_dict() if sensitivity is not None else {},
-            "kinematics": kinematics.to_dict(),
+            "static_fea": {
+                "toolhead_parts": static_fea.toolhead_parts,
+                "toolhead_flex_breakdown": static_fea.toolhead_flex_breakdown,
+                "max_von_mises_mpa": round(static_fea.max_von_mises_mpa, 3),
+            },
+            "modal_fea": {
+                "fundamental_freq_hz": round(modal_fea.fundamental_freq_hz, 2),
+                "shaper_x": (
+                    {"effective_freq_hz": round(modal_fea.shaper_x.effective_freq_hz, 2)}
+                    if modal_fea.shaper_x is not None
+                    else None
+                ),
+                "shaper_y": (
+                    {"effective_freq_hz": round(modal_fea.shaper_y.effective_freq_hz, 2)}
+                    if modal_fea.shaper_y is not None
+                    else None
+                ),
+                "modes": [],
+            },
+            "sensitivity": (
+                {"part_group_sensitivities": sensitivity.part_group_sensitivities}
+                if sensitivity is not None
+                else {}
+            ),
+            "kinematics": {},
         },
         assembly=assembly,
     )

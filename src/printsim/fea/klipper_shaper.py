@@ -2133,15 +2133,40 @@ def _fit_single_shaper(
                 smoothings = np.asarray([kalico_shaper_smoothing(sh, scv=scv) for sh in shapers], dtype=float)
         else:
             dt_tail = times_batch[:, -1:] - times_batch  # (M, P)
+            n_pulses = times_batch.shape[1]
+            is_uniform_spaced = False
+            dt_step = np.empty(0, dtype=float)
+            if n_pulses >= 2 and np.all(np.abs(times_batch[:, 0]) <= 1e-12):
+                dt_diffs = np.diff(times_batch, axis=1)
+                dt_step = dt_diffs[:, 0]
+                if n_pulses == 2 or np.allclose(dt_diffs, dt_step[:, None], rtol=1e-9, atol=1e-12):
+                    is_uniform_spaced = True
 
-            # Vectorized evaluation across (M, N_dr, F, P)
-            decay = w_batch[:, None, None, :] * np.exp(
-                -damping_mat[None, :, :, None] * dt_tail[:, None, None, :]
-            )
-            phase = omega_d_mat[None, :, :, None] * times_batch[:, None, None, :]
-            s_sum = np.sum(decay * np.sin(phase), axis=3)
-            c_sum = np.sum(decay * np.cos(phase), axis=3)
-            vals_all = np.sqrt(s_sum * s_sum + c_sum * c_sum)  # (M, N_dr, F)
+            def _eval_pulse_response(d_mat: np.ndarray, wd_mat: np.ndarray) -> np.ndarray:
+                if is_uniform_spaced:
+                    # Exact Horner evaluation in u = exp(-d*dt) * (cos(wd*dt) - i*sin(wd*dt)):
+                    # computes 1x exp/sin/cos per (M, N_dr, F) instead of P times with zero 4D allocations.
+                    dt3 = dt_step[:, None, None]  # (M, 1, 1)
+                    a = np.exp(-d_mat[None, :, :] * dt3)
+                    ang = wd_mat[None, :, :] * dt3
+                    u_re = a * np.cos(ang)
+                    u_im = -a * np.sin(ang)
+                    re = np.broadcast_to(w_batch[:, 0:1, None], u_re.shape).copy()
+                    im = np.zeros_like(u_re)
+                    for p in range(1, n_pulses):
+                        re_next = re * u_re - im * u_im + w_batch[:, p : p + 1, None]
+                        im = re * u_im + im * u_re
+                        re = re_next
+                    return np.hypot(re, im)
+                decay = w_batch[:, None, None, :] * np.exp(
+                    -d_mat[None, :, :, None] * dt_tail[:, None, None, :]
+                )
+                phase = wd_mat[None, :, :, None] * times_batch[:, None, None, :]
+                s_sum = np.sum(decay * np.sin(phase), axis=3)
+                c_sum = np.sum(decay * np.cos(phase), axis=3)
+                return np.sqrt(s_sum * s_sum + c_sum * c_sum)
+
+            vals_all = _eval_pulse_response(damping_mat, omega_d_mat)  # (M, N_dr, F)
 
             rem_vibs = np.sum(np.maximum(vals_all * raw_psd[None, None, :] - vibr_threshold, 0.0), axis=2)
             max_vib_ratios = np.max(rem_vibs / all_vibrations, axis=1)  # (M,)
@@ -2153,13 +2178,7 @@ def _fit_single_shaper(
                 if shift == 0.0:
                     continue
                 scale = 1.0 + shift
-                decay_s = w_batch[:, None, None, :] * np.exp(
-                    -(scale * damping_mat)[None, :, :, None] * dt_tail[:, None, None, :]
-                )
-                phase_s = (scale * omega_d_mat)[None, :, :, None] * times_batch[:, None, None, :]
-                s_shift = np.sum(decay_s * np.sin(phase_s), axis=3)
-                c_shift = np.sum(decay_s * np.cos(phase_s), axis=3)
-                vals_shift = np.sqrt(s_shift * s_shift + c_shift * c_shift)
+                vals_shift = _eval_pulse_response(scale * damping_mat, scale * omega_d_mat)
                 rem_shift = np.sum(
                     np.maximum(vals_shift * raw_psd[None, None, :] - vibr_threshold, 0.0), axis=2
                 )
@@ -2437,6 +2456,7 @@ def calibrate_axis_shapers(
     sensor_local_modes: Sequence[tuple[float, float, float]] = (),
     noise_floor_delta: float = 0.0,
     shaketune_test_max_freq_hz: float | None = None,
+    shaketune_fix_damping_bugs: bool = False,
 ) -> AxisShaperGraph:
     """Run full Klipper `shaper_calibrate` optimization over `[5, 220] Hz` for one axis.
 
@@ -2521,10 +2541,22 @@ def calibrate_axis_shapers(
                 psd *= 100.0 / peak
 
     if shaketune_test_max_freq_hz is not None:
-        # Shake&Tune crafts pulses from the width of the recorded PSD. Klipper still
-        # scores those pulses over its firmware-defined range of test damping ratios.
-        reading = estimate_shaketune_damping_ratio(freqs, psd)
-        damping_ratio = DEFAULT_SHAPER_DAMPING_RATIO if reading is None else reading
+        if shaketune_fix_damping_bugs:
+            # Corrected Shake&Tune path:
+            # 1) Measure true -3 dB half-power width at peak/2 (fixing klippain-shaketune#147's peak/sqrt(2)).
+            # 2) Shift Klipper's robustness test damping band (-0.025, 0, +0.05) onto the measured damping
+            #    so real thermal/tension drift is still checked without the unphysical 0.03 -> 0.15 gap.
+            reading = estimate_psd_damping_ratio(freqs, psd)
+            damping_ratio = DEFAULT_SHAPER_DAMPING_RATIO if reading is None else reading
+            test_damping_ratios = tuple(
+                max(0.005, min(0.5, float(damping_ratio) + (float(tr) - DEFAULT_SHAPER_DAMPING_RATIO)))
+                for tr in test_damping_ratios
+            )
+        else:
+            # Shake&Tune crafts pulses from the width of the recorded PSD. Klipper still
+            # scores those pulses over its firmware-defined range of test damping ratios.
+            reading = estimate_shaketune_damping_ratio(freqs, psd)
+            damping_ratio = DEFAULT_SHAPER_DAMPING_RATIO if reading is None else reading
     peak_freq = float(freqs[int(np.argmax(psd))]) if float(np.max(psd)) > 0.0 else float(primary_freq_hz)
     if measured_damping_override is not None:
         measured_zeta = float(max(0.02, min(0.25, measured_damping_override)))
@@ -2721,6 +2753,7 @@ def calibrate_axis_shapers(
                 fitted if (normalize_psd and firmware != "kalico" and not tie_w and max_smoothing_mm is None) else None
             ),
             ei_defs=ei_defs,
+            test_damping_ratios=eff_test_drs,
             stand_in_freq_hz=(
                 UNRESOLVED_UPPER_MODE_RATIO * float(primary_freq_hz)
                 if (

@@ -366,6 +366,32 @@ STUDIO_DEFAULT_PRESET_META: tuple[dict[str, Any], ...] = (
         ],
     },
     {
+        "id": "monolith_awd_tungsten_capstan_300",
+        "short_name": "Monolith AWD 300 (Tungsten Capstan + 2.4× Reducer)",
+        "base_kit": "generic",
+        "category": "generic_standin",
+        "category_label": "Generic Stand-Ins",
+        "summary": "300 mm · 4× 48V BLDC Servos · 2.44:1 Capstan Reducer · 0.91 mm 7×19 Tungsten Cable",
+        "highlights": [
+            "2.44:1 Twin-Cable Tungsten Capstan Reducer",
+            "0.91 mm 7×19 Tungsten Rope · 24 mm Helical Drums",
+            "Zero Backlash · Zero Tooth Shear · Zero VFA",
+        ],
+    },
+    {
+        "id": "monolith_awd_dyneema_capstan_300",
+        "short_name": "Monolith AWD 300 (Dyneema DM20 Capstan)",
+        "base_kit": "generic",
+        "category": "generic_standin",
+        "category_label": "Generic Stand-Ins",
+        "summary": "300 mm · 4× 48V BLDC Servos · 2.4:1 DM20 Capstan Reducer · 1.2 mm Zero-Creep Braid",
+        "highlights": [
+            "Compact 12.5→32 mm DM20 Capstan Reducer",
+            "1.25 g/m Zero-Creep Dyneema DM20 Loops",
+            "Zero Backlash · Compact Sheaves (D/d ≥ 10)",
+        ],
+    },
+    {
         "id": "cartesian_bedslinger",
         "short_name": "Generic Bedslinger 220",
         "base_kit": "generic",
@@ -788,6 +814,37 @@ def get_preset_model_status(preset_id: str) -> ModelStatus:
     return "wip_specific"
 
 
+_PRESET_FILE_CACHE: dict[tuple[str, int, int], PrinterSpec] = {}
+
+
+def _load_preset_file_cached(path: Path) -> PrinterSpec:
+    """Load and validate a YAML preset with (path, mtime_ns, size) caching."""
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    cached = _PRESET_FILE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    spec = PrinterSpec.from_yaml(path)
+    if len(_PRESET_FILE_CACHE) >= 128:
+        _PRESET_FILE_CACHE.clear()
+    _PRESET_FILE_CACHE[key] = spec
+    return spec
+
+
+def load_preset_by_id(preset_id: str) -> PrinterSpec | None:
+    """Load a single preset directly by ID without parsing every YAML in ``examples/``."""
+    if not preset_id or "/" in preset_id or "\\" in preset_id or ".." in preset_id:
+        return None
+    examples_dir = find_examples_dir()
+    p = examples_dir / f"{preset_id}.yaml"
+    if not p.is_file():
+        return None
+    try:
+        return _load_preset_file_cached(p)
+    except Exception:
+        return None
+
+
 def load_presets(*, include_test_builds: bool = False) -> dict[str, PrinterSpec]:
     """Load printer presets from ``examples/``.
 
@@ -808,7 +865,7 @@ def load_presets(*, include_test_builds: bool = False) -> dict[str, PrinterSpec]
             if not p.is_file():
                 continue
             try:
-                presets[pid] = PrinterSpec.from_yaml(p)
+                presets[pid] = _load_preset_file_cached(p)
             except Exception:
                 continue
         return presets
@@ -818,14 +875,14 @@ def load_presets(*, include_test_builds: bool = False) -> dict[str, PrinterSpec]
         p = examples_dir / f"{pid}.yaml"
         if p.is_file():
             try:
-                presets[pid] = PrinterSpec.from_yaml(p)
+                presets[pid] = _load_preset_file_cached(p)
             except Exception:
                 continue
     for p in sorted(examples_dir.glob("*.yaml")):
         if p.stem in presets:
             continue
         try:
-            presets[p.stem] = PrinterSpec.from_yaml(p)
+            presets[p.stem] = _load_preset_file_cached(p)
         except Exception:
             continue
     return presets

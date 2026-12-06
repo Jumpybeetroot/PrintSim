@@ -12,6 +12,14 @@ from scipy.linalg import solve
 from printsim.schema import PrinterSpec, get_material
 from printsim.thermal.chamber import simulate_chamber_and_cpap
 from printsim.thermal.filaments import FilamentSpec, get_filament
+from printsim.thermal.melt_pde import (
+    HotendGeometryModel,
+    PolymerMeltModel,
+    compute_printing_external_conductances,
+    extrusion_efficiency_pct,
+    solve_hotend_melt_pde,
+    solve_hotend_operating_limits,
+)
 
 
 _R_GAS_J_MOLK = 8.3144626
@@ -91,6 +99,20 @@ class HotendThermalReport:
     bed_heatup_status: str = "reached"  # "reached", "timeout", "unreachable"
     hotend_max_temp_c: float = 300.0
     target_exceeds_hotend_rating: bool = False
+    # First-principles 2D melt PDE + segmented metal wall diagnostics
+    melt_exit_core_temp_c: float = 0.0
+    nozzle_tip_temp_c: float = 0.0
+    melt_quality_flow_limit_mm3_s: float = 0.0
+    extruder_force_flow_limit_mm3_s: float = 0.0
+    printing_heat_loss_w: float = 0.0
+    heater_duty_at_max_flow_pct: float = 0.0
+    transient_burst_flow_mm3_s: float = 0.0
+    air_gap_length_mm: float = 0.0
+    extrusion_efficiency_at_max_pct: float = 100.0
+    melt_channel_geometry: str = "straight_bore"
+    nozzle_style: str = "v6"
+    silicone_sock: str = "silicone_sock"
+    heater_type: str = "cartridge_20mm"
 
     def to_dict(self) -> dict:
         return {
@@ -118,6 +140,7 @@ class HotendThermalReport:
             "bed_target_temp_reachable": self.bed_target_temp_reachable,
             "bed_heatup_status": self.bed_heatup_status,
             "steady_heat_loss_w": round(self.steady_heat_loss_w, 2),
+            "printing_heat_loss_w": round(self.printing_heat_loss_w, 2),
             "heatbreak_thermal_resistance_k_w": round(self.heatbreak_thermal_resistance_k_w, 1),
             "cold_side_temp_c": round(self.cold_side_temp_c, 1),
             "heat_creep_risk": self.heat_creep_risk,
@@ -128,15 +151,27 @@ class HotendThermalReport:
             "max_overhang_deg": round(self.max_overhang_deg, 1),
             "bridge_sag_40mm_mm": round(self.bridge_sag_40mm_mm, 2),
             "melt_zone_flow_limit_mm3_s": round(self.melt_zone_flow_limit_mm3_s, 1),
+            "melt_quality_flow_limit_mm3_s": round(self.melt_quality_flow_limit_mm3_s, 1),
+            "extruder_force_flow_limit_mm3_s": round(self.extruder_force_flow_limit_mm3_s, 1),
             "heater_power_flow_limit_mm3_s": round(self.heater_power_flow_limit_mm3_s, 1),
             "extruder_pressure_flow_limit_mm3_s": round(self.extruder_pressure_flow_limit_mm3_s, 1),
             "coupled_flow_limit_mm3_s": round(self.coupled_flow_limit_mm3_s, 1),
+            "transient_burst_flow_mm3_s": round(self.transient_burst_flow_mm3_s, 1),
             "required_push_force_n": round(self.required_push_force_n, 2),
             "nozzle_pressure_drop_mpa": round(self.nozzle_pressure_drop_mpa, 2),
             "melt_exit_temp_c": round(self.melt_exit_temp_c, 1),
+            "melt_exit_core_temp_c": round(self.melt_exit_core_temp_c, 1),
+            "nozzle_tip_temp_c": round(self.nozzle_tip_temp_c, 1),
+            "heater_duty_at_max_flow_pct": round(self.heater_duty_at_max_flow_pct, 1),
+            "air_gap_length_mm": round(self.air_gap_length_mm, 2),
+            "extrusion_efficiency_at_max_pct": round(self.extrusion_efficiency_at_max_pct, 1),
             "apparent_viscosity_pa_s": round(self.apparent_viscosity_pa_s, 1),
             "wall_shear_rate_s1": round(self.wall_shear_rate_s1, 1),
             "nozzle_type": self.nozzle_type,
+            "nozzle_style": self.nozzle_style,
+            "melt_channel_geometry": self.melt_channel_geometry,
+            "silicone_sock": self.silicone_sock,
+            "heater_type": self.heater_type,
             "push_force_curve": self.push_force_curve,
             "heatup_curve": self.heatup_curve,
             "axial_profile": self.axial_profile,
@@ -529,6 +564,70 @@ def cross_wlf_nozzle_pressure_drop_pa(
     }
 
 
+def build_hotend_geometry_model(
+    spec: PrinterSpec,
+    *,
+    r_heatbreak_total_k_w: float | None = None,
+    part_cooling_cfm: float | None = None,
+    nozzle_type: str | None = None,
+) -> HotendGeometryModel:
+    """Build an immutable strict-SI HotendGeometryModel from a PrinterSpec."""
+    he = spec.toolhead.hotend
+    ext = spec.toolhead.extruder
+    block_mat = get_material(he.block_material)
+    nozzle_mat = get_material(he.nozzle_material)
+    hb_mat = get_material(he.heatbreak_material)
+
+    resolved_nozzle_type = (
+        nozzle_type
+        if nozzle_type is not None
+        else str(getattr(he, "nozzle_type", "standard") or "standard")
+    ).lower()
+    if resolved_nozzle_type not in ("standard", "cht", "revo_hf", "hf_core"):
+        resolved_nozzle_type = "standard"
+
+    if r_heatbreak_total_k_w is None:
+        r_in = (he.heatbreak_id_mm * 1e-3) * 0.5
+        r_out = r_in + he.heatbreak_wall_mm * 1e-3
+        area_hb = math.pi * (r_out**2 - r_in**2)
+        r_hb = (he.heatbreak_length_mm * 1e-3) / max(hb_mat.thermal_conductivity_w_mk * area_hb, 1e-9)
+        g_block_sink = 1.0 / r_hb + _PARASITIC_BLOCK_SINK_W_K
+        r_heatbreak_total_k_w = 1.0 / g_block_sink + he.heatsink_thermal_resistance_k_w
+
+    t_amb = max(he.ambient_temp_c, spec.frame.chamber_temp_c)
+    d_n_m = he.nozzle_diameter_mm * 1e-3
+    l_ori_m = (
+        float(he.nozzle_land_length_mm) * 1e-3
+        if getattr(he, "nozzle_land_length_mm", None) is not None
+        else max(1.5 * d_n_m, 0.6e-3)
+    )
+    cfm_eff = float(he.part_cooling_cfm if part_cooling_cfm is None else part_cooling_cfm)
+
+    return HotendGeometryModel(
+        melt_zone_length_m=float(he.melt_zone_length_mm) * 1e-3,
+        r_barrel_m=0.5 * float(he.heatbreak_id_mm) * 1e-3,
+        r_orifice_m=0.5 * d_n_m,
+        l_orifice_m=l_ori_m,
+        cone_half_angle_deg=float(getattr(he, "nozzle_cone_half_angle_deg", 30.0)),
+        r_fil_m=0.5 * float(ext.filament_diameter_mm) * 1e-3,
+        nozzle_type=resolved_nozzle_type,
+        nozzle_style=str(getattr(he, "nozzle_style", "v6") or "v6"),
+        melt_channel_geometry=str(getattr(he, "melt_channel_geometry", "straight_bore") or "straight_bore"),
+        heater_type=str(getattr(he, "heater_type", "cartridge_20mm") or "cartridge_20mm"),
+        silicone_sock=str(getattr(he, "silicone_sock", "silicone_sock") or "silicone_sock"),
+        thermal_compound=str(getattr(he, "thermal_compound", "boron_nitride") or "boron_nitride"),
+        k_block_w_mk=float(block_mat.thermal_conductivity_w_mk),
+        k_nozzle_w_mk=float(nozzle_mat.thermal_conductivity_w_mk),
+        block_mass_kg=float(he.block_mass_g) * 1e-3,
+        block_cp_j_kgk=float(block_mat.specific_heat_j_kgk),
+        heater_power_w=float(he.heater_power_w),
+        r_heatbreak_k_w=float(r_heatbreak_total_k_w),
+        part_cooling_cfm=cfm_eff,
+        t_ambient_c=float(t_amb),
+        has_metal_heatbreak=True,
+    )
+
+
 def coupled_melt_pressure_drop_pa(
     q_m3_s: float,
     nozzle_diameter_m: float,
@@ -539,60 +638,53 @@ def coupled_melt_pressure_drop_pa(
     q_th_char_m3_s: float,
     fil: FilamentSpec,
     nozzle_type: str = "standard",
+    *,
+    geom: HotendGeometryModel | None = None,
 ) -> dict[str, float]:
-    """Coupled Graetz thermal-penetration + Cross-WLF + Osswald core-plug nozzle pressure drop (Pa)."""
-    dt_drive = max(t_wall_c - t_inlet_c, 1.0)
-    if q_m3_s <= 0.0:
-        theta_exit = 0.0
-    else:
-        theta_exit = math.exp(-min(q_th_char_m3_s / max(q_m3_s, 1e-15), 50.0))
-    t_exit_c = t_wall_c - dt_drive * theta_exit
-
-    # Dimensionless Graetz thermal-penetration shortfall ratio r_th = (T_w - T_exit) / (T_w - T_core)
-    # Equals 1.0 identically at Q = Q_melt across all polymers and print temperatures.
-    t_crit = fil.extrudable_temp_c + 0.5
-    if t_wall_c >= t_crit:
-        r_th = (t_wall_c - t_exit_c) / (t_wall_c - fil.extrudable_temp_c)
-    else:
-        r_th = (t_crit - t_exit_c) / 0.5
-    excess = max(r_th - 0.72, 0.0)
-    plug_mult = 1.0 + 4.0 * (excess**2) * math.exp(min(4.2 * excess, 10.0))
-
-    # Wall shear film along melt barrel stays closer to block temperature than bulk exit core
-    t_film_c = 0.70 * t_wall_c + 0.30 * t_exit_c
-    eta0_film = cross_wlf_zero_shear_viscosity_pa_s(
-        temp_c=t_film_c,
-        d1_pa_s=fil.wlf_d1_pa_s,
-        d2_k=fil.wlf_d2_k,
-        a1=fil.wlf_a1,
-        a3_k=fil.wlf_a3_k,
-        d3_k_per_pa=fil.wlf_d3_k_per_pa,
-    )
-    eta0_exit = cross_wlf_zero_shear_viscosity_pa_s(
-        temp_c=t_exit_c,
-        d1_pa_s=fil.wlf_d1_pa_s,
-        d2_k=fil.wlf_d2_k,
-        a1=fil.wlf_a1,
-        a3_k=fil.wlf_a3_k,
-        d3_k_per_pa=fil.wlf_d3_k_per_pa,
-    )
-    res = cross_wlf_nozzle_pressure_drop_pa(
+    """Coupled 2D axisymmetric non-isothermal melt-flow + segmented wall pressure drop (Pa)."""
+    poly = PolymerMeltModel.from_filament(fil)
+    if geom is None:
+        l_ori_m = max(1.5 * nozzle_diameter_m, 0.6e-3)
+        geom = HotendGeometryModel(
+            melt_zone_length_m=melt_zone_length_m,
+            r_barrel_m=0.5 * chamber_diameter_m,
+            r_orifice_m=0.5 * nozzle_diameter_m,
+            l_orifice_m=l_ori_m,
+            cone_half_angle_deg=30.0,
+            r_fil_m=0.875e-3,
+            nozzle_type=nozzle_type,
+            t_ambient_c=t_inlet_c,
+        )
+    pde = solve_hotend_melt_pde(
         q_m3_s=q_m3_s,
-        nozzle_diameter_m=nozzle_diameter_m,
-        melt_zone_length_m=melt_zone_length_m,
-        chamber_diameter_m=chamber_diameter_m,
-        eta0_film_pa_s=eta0_film,
-        eta0_exit_pa_s=eta0_exit,
-        tau_star_pa=fil.cross_tau_star_pa,
-        n=fil.cross_n,
-        bagley_factor=fil.bagley_factor,
-        nozzle_type=nozzle_type,
-        plug_multiplier=plug_mult,
+        t_set_c=t_wall_c,
+        t_in_c=t_inlet_c,
+        poly=poly,
+        geom=geom,
     )
-    res["t_exit_c"] = t_exit_c
-    res["r_th"] = r_th
-    res["plug_multiplier"] = plug_mult
-    return res
+    dt_drive = max(t_wall_c - t_inlet_c, 1.0)
+    r_th = max(t_wall_c - pde["t_exit_mean_c"], 0.0) / max(t_wall_c - fil.bulk_weld_temp_c, 1.0)
+    dp_cone_total = pde["dp_cone_shear_pa"] + pde["dp_cone_ext_pa"]
+    return {
+        "dp_total_pa": pde["dp_total_pa"],
+        "dp_chamber_pa": pde["dp_barrel_pa"],
+        "dp_cht_pa": pde["dp_split_pa"],
+        "dp_cone_pa": dp_cone_total,
+        "dp_cone_shear_pa": pde["dp_cone_shear_pa"],
+        "dp_cone_ext_pa": pde["dp_cone_ext_pa"],
+        "dp_orifice_pa": pde["dp_orifice_pa"],
+        "dp_entry_pa": pde["dp_cone_ext_pa"],
+        "tau_w_orifice_pa": pde["tau_w_orifice_pa"],
+        "gamma_w_orifice_s1": pde["gamma_w_orifice_s1"],
+        "eta_orifice_pa_s": pde["eta_orifice_pa_s"],
+        "t_exit_c": pde["t_exit_mean_c"],
+        "t_exit_core_c": pde["t_exit_core_c"],
+        "t_tip_c": pde["t_tip_c"],
+        "duty_pct": pde["duty_pct"],
+        "air_gap_mm": pde["air_gap_mm"],
+        "r_th": r_th,
+        "plug_multiplier": 1.0 + pde["dp_cone_ext_pa"] / max(pde["dp_cone_shear_pa"] + pde["dp_orifice_pa"], 1.0),
+    }
 
 
 def solve_coupled_flow_limit_m3_s(
@@ -605,116 +697,78 @@ def solve_coupled_flow_limit_m3_s(
     q_th_char_m3_s: float,
     fil: FilamentSpec,
     nozzle_type: str = "standard",
+    *,
+    geom: HotendGeometryModel | None = None,
 ) -> float:
-    """Solve coupled Graetz + Cross-WLF dP(Q) = max_pressure_pa by monotonic bisection (m^3/s)."""
+    """Solve coupled 2D non-isothermal melt PDE dP(Q) = max_pressure_pa by bracketed bisection (m^3/s)."""
     if max_pressure_pa <= 0.0:
         return 0.0
-    lo = 0.0
-    hi = 5e-8  # 50 mm^3/s initial upper bracket
-    while coupled_melt_pressure_drop_pa(
-        q_m3_s=hi,
-        nozzle_diameter_m=nozzle_diameter_m,
-        melt_zone_length_m=melt_zone_length_m,
-        chamber_diameter_m=chamber_diameter_m,
-        t_wall_c=t_wall_c,
-        t_inlet_c=t_inlet_c,
-        q_th_char_m3_s=q_th_char_m3_s,
-        fil=fil,
-        nozzle_type=nozzle_type,
-    )["dp_total_pa"] < max_pressure_pa:
-        hi *= 2.0
-        if hi > 1e-3:  # 1,000,000 mm^3/s safety cap
-            break
-    for _ in range(72):
-        mid = 0.5 * (lo + hi)
-        dp_mid = coupled_melt_pressure_drop_pa(
-            q_m3_s=mid,
-            nozzle_diameter_m=nozzle_diameter_m,
+    poly = PolymerMeltModel.from_filament(fil)
+    if geom is None:
+        l_ori_m = max(1.5 * nozzle_diameter_m, 0.6e-3)
+        geom = HotendGeometryModel(
             melt_zone_length_m=melt_zone_length_m,
-            chamber_diameter_m=chamber_diameter_m,
-            t_wall_c=t_wall_c,
-            t_inlet_c=t_inlet_c,
-            q_th_char_m3_s=q_th_char_m3_s,
-            fil=fil,
+            r_barrel_m=0.5 * chamber_diameter_m,
+            r_orifice_m=0.5 * nozzle_diameter_m,
+            l_orifice_m=l_ori_m,
+            cone_half_angle_deg=30.0,
+            r_fil_m=0.875e-3,
             nozzle_type=nozzle_type,
-        )["dp_total_pa"]
-        if dp_mid < max_pressure_pa:
-            lo = mid
-        else:
-            hi = mid
-    return 0.5 * (lo + hi)
+            t_ambient_c=t_inlet_c,
+        )
+    a_fil = math.pi * (geom.r_fil_m ** 2)
+    f_max = max_pressure_pa * a_fil
+    lim = solve_hotend_operating_limits(t_wall_c, t_inlet_c, poly, geom, f_max)
+    return float(lim["q_force_mm3_s"]) * 1e-9
 
 
 def compute_push_force_curve(
     spec: PrinterSpec,
     filament_id: str = "pla",
     target_temp_c: float | None = None,
-    nozzle_type: str = "standard",
+    nozzle_type: str | None = None,
     flow_points_mm3_s: list[float] | None = None,
 ) -> list[dict[str, float]]:
-    """Evaluate coupled Cross-WLF + Graetz extruder push-force curve F(Q) over volumetric flows."""
+    """Evaluate coupled 2D melt-PDE extruder push-force curve F(Q) over volumetric flows."""
     he = spec.toolhead.hotend
     ext = spec.toolhead.extruder
     fil = get_filament(filament_id)
-    block_mat = get_material(he.block_material)
-    nozzle_mat = get_material(he.nozzle_material)
+    poly = PolymerMeltModel.from_filament(fil)
 
     t_target = target_temp_c if target_temp_c is not None else fil.print_temp_c
     t_amb = max(he.ambient_temp_c, spec.frame.chamber_temp_c)
-    fil_diameter_m = ext.filament_diameter_mm * 1e-3
-    fil_area_m2 = math.pi * (0.5 * fil_diameter_m) ** 2
-    nozzle_d_m = he.nozzle_diameter_mm * 1e-3
-    chamber_d_m = he.heatbreak_id_mm * 1e-3
-    melt_l_m = he.melt_zone_length_mm * 1e-3
+    geom = build_hotend_geometry_model(spec, nozzle_type=nozzle_type)
+    a_fil = math.pi * (geom.r_fil_m ** 2)
 
-    q_th_char = graetz_characteristic_flow_m3_s(
-        melt_zone_length_m=melt_l_m,
-        thermal_diffusivity_m2_s=fil.thermal_diffusivity_m2_s,
-        k_block_w_mk=block_mat.thermal_conductivity_w_mk,
-        k_nozzle_w_mk=nozzle_mat.thermal_conductivity_w_mk,
-        melt_transfer_factor=fil.melt_transfer_factor,
-        nozzle_type=nozzle_type,
-    )
     if flow_points_mm3_s is None:
-        max_pressure_pa = ext.max_push_force_n / fil_area_m2
-        q_lim_mm3 = (
-            solve_coupled_flow_limit_m3_s(
-                max_pressure_pa=max_pressure_pa,
-                nozzle_diameter_m=nozzle_d_m,
-                melt_zone_length_m=melt_l_m,
-                chamber_diameter_m=chamber_d_m,
-                t_wall_c=t_target,
-                t_inlet_c=t_amb,
-                q_th_char_m3_s=q_th_char,
-                fil=fil,
-                nozzle_type=nozzle_type,
-            )
-            * 1e9
-        )
-        q_span = max(q_lim_mm3, 2.0)
+        lim = solve_hotend_operating_limits(t_target, t_amb, poly, geom, ext.max_push_force_n)
+        q_span = max(float(lim["q_effective_mm3_s"]), 2.0)
         flow_points_mm3_s = [q_span * frac for frac in (0.15, 0.30, 0.50, 0.65, 0.80, 0.90, 1.00, 1.12)]
 
     out: list[dict[str, float]] = []
     for q_mm3 in flow_points_mm3_s:
-        res = coupled_melt_pressure_drop_pa(
+        pde = solve_hotend_melt_pde(
             q_m3_s=max(q_mm3, 0.0) * 1e-9,
-            nozzle_diameter_m=nozzle_d_m,
-            melt_zone_length_m=melt_l_m,
-            chamber_diameter_m=chamber_d_m,
-            t_wall_c=t_target,
-            t_inlet_c=t_amb,
-            q_th_char_m3_s=q_th_char,
-            fil=fil,
-            nozzle_type=nozzle_type,
+            t_set_c=t_target,
+            t_in_c=t_amb,
+            poly=poly,
+            geom=geom,
         )
-        dp_pa = res["dp_total_pa"]
+        dp_pa = pde["dp_total_pa"]
+        f_n = dp_pa * a_fil
         out.append(
             {
                 "flow_mm3_s": round(float(q_mm3), 2),
-                "push_force_n": round(float(dp_pa * fil_area_m2), 2),
+                "push_force_n": round(float(f_n), 2),
                 "pressure_drop_mpa": round(float(dp_pa * 1e-6), 2),
-                "melt_exit_temp_c": round(float(res["t_exit_c"]), 1),
-                "apparent_viscosity_pa_s": round(float(res["eta_orifice_pa_s"]), 1),
+                "melt_exit_temp_c": round(float(pde["t_exit_mean_c"]), 1),
+                "melt_exit_core_temp_c": round(float(pde["t_exit_core_c"]), 1),
+                "nozzle_tip_temp_c": round(float(pde["t_tip_c"]), 1),
+                "heater_duty_pct": round(float(pde["duty_pct"]), 1),
+                "extrusion_efficiency_pct": round(
+                    extrusion_efficiency_pct(f_n, ext.max_push_force_n), 1
+                ),
+                "apparent_viscosity_pa_s": round(float(pde["eta_orifice_pa_s"]), 1),
             }
         )
     return out
@@ -843,7 +897,7 @@ def simulate_hotend_thermal(
         if nozzle_type is not None
         else str(getattr(he, "nozzle_type", "standard") or "standard")
     ).lower()
-    if resolved_nozzle_type not in ("standard", "cht"):
+    if resolved_nozzle_type not in ("standard", "cht", "revo_hf", "hf_core"):
         resolved_nozzle_type = "standard"
 
     t_target = target_temp_c if target_temp_c is not None else fil.print_temp_c
@@ -958,144 +1012,7 @@ def simulate_hotend_thermal(
         bed_heatup_status = "timeout"
     bed_achieved_temp = t_bed
 
-    # 5. Volumetric flow rate limits (strict SI internally, mm^3/s at boundary)
-    enthalpy_j_per_m3 = fil.density_kg_m3 * (fil.specific_heat_j_kgk * delta_t + fil.latent_heat_j_kg)
-    if not target_reachable:
-        avail_melt_power_w = 0.0
-    else:
-        avail_melt_power_w = max(he.heater_power_w * 0.88 - steady_loss_w, 0.0)
-    flow_power_m3_s = avail_melt_power_w / max(enthalpy_j_per_m3, 1.0)
-
-    nozzle_d_m = he.nozzle_diameter_mm * 1e-3
-    chamber_d_m = he.heatbreak_id_mm * 1e-3
-    melt_l_m = he.melt_zone_length_mm * 1e-3
-
-    q_th_char_m3_s = graetz_characteristic_flow_m3_s(
-        melt_zone_length_m=melt_l_m,
-        thermal_diffusivity_m2_s=fil.thermal_diffusivity_m2_s,
-        k_block_w_mk=block_mat.thermal_conductivity_w_mk,
-        k_nozzle_w_mk=nozzle_mat.thermal_conductivity_w_mk,
-        melt_transfer_factor=fil.melt_transfer_factor,
-        nozzle_type=resolved_nozzle_type,
-    )
-    flow_melt_m3_s = graetz_melt_zone_flow_m3_s(
-        melt_zone_length_m=melt_l_m,
-        thermal_diffusivity_m2_s=fil.thermal_diffusivity_m2_s,
-        t_nozzle_c=t_target,
-        t_inlet_c=t_amb,
-        t_core_c=fil.extrudable_temp_c,
-        k_block_w_mk=block_mat.thermal_conductivity_w_mk,
-        k_nozzle_w_mk=nozzle_mat.thermal_conductivity_w_mk,
-        melt_transfer_factor=fil.melt_transfer_factor,
-        nozzle_type=resolved_nozzle_type,
-    )
-
-    # Isothermal high-shear Rabinowitsch power-law capillary ceiling with Arrhenius TTS shift
-    fil_diameter_m = ext.filament_diameter_mm * 1e-3
-    fil_area_m2 = math.pi * (0.5 * fil_diameter_m) ** 2
-    max_pressure_pa = ext.max_push_force_n / fil_area_m2
-    a_t = arrhenius_viscosity_shift(t_target, fil.t_ref_c, fil.arrhenius_ea_j_mol)
-    k_melt_pa_sn = fil.power_law_k_pa_sn * (a_t ** fil.power_law_n)
-
-    flow_pressure_m3_s = solve_pressure_limited_flow_m3_s(
-        max_pressure_pa=max_pressure_pa,
-        nozzle_diameter_m=nozzle_d_m,
-        melt_zone_length_m=melt_l_m,
-        chamber_diameter_m=chamber_d_m,
-        k_pa_sn=k_melt_pa_sn,
-        n=fil.power_law_n,
-    )
-
-    # Coupled Graetz thermal-penetration + Cross-WLF + Osswald core-plug extrusion ceiling
-    flow_coupled_m3_s = solve_coupled_flow_limit_m3_s(
-        max_pressure_pa=max_pressure_pa,
-        nozzle_diameter_m=nozzle_d_m,
-        melt_zone_length_m=melt_l_m,
-        chamber_diameter_m=chamber_d_m,
-        t_wall_c=t_target,
-        t_inlet_c=t_amb,
-        q_th_char_m3_s=q_th_char_m3_s,
-        fil=fil,
-        nozzle_type=resolved_nozzle_type,
-    )
-
-    flow_power = flow_power_m3_s * 1e9
-    flow_melt = flow_melt_m3_s * 1e9
-    flow_pressure = flow_pressure_m3_s * 1e9
-    flow_coupled = flow_coupled_m3_s * 1e9
-
-    coupled_at_limit = coupled_melt_pressure_drop_pa(
-        q_m3_s=flow_coupled_m3_s,
-        nozzle_diameter_m=nozzle_d_m,
-        melt_zone_length_m=melt_l_m,
-        chamber_diameter_m=chamber_d_m,
-        t_wall_c=t_target,
-        t_inlet_c=t_amb,
-        q_th_char_m3_s=q_th_char_m3_s,
-        fil=fil,
-        nozzle_type=resolved_nozzle_type,
-    )
-
-    exceeds_rating = t_target > he.max_temp_c
-    if exceeds_rating:
-        max_flow = 0.0
-        limiting_factor = "hotend_temperature_rating"
-    elif flow_power <= flow_coupled:
-        max_flow = flow_power
-        limiting_factor = "heater_power"
-    else:
-        max_flow = flow_coupled
-        limiting_factor = (
-            "melt_zone_conduction"
-            if coupled_at_limit["plug_multiplier"] > 1.25
-            else "extruder_pressure"
-        )
-
-    coupled_at_max = coupled_melt_pressure_drop_pa(
-        q_m3_s=max_flow * 1e-9,
-        nozzle_diameter_m=nozzle_d_m,
-        melt_zone_length_m=melt_l_m,
-        chamber_diameter_m=chamber_d_m,
-        t_wall_c=t_target,
-        t_inlet_c=t_amb,
-        q_th_char_m3_s=q_th_char_m3_s,
-        fil=fil,
-        nozzle_type=resolved_nozzle_type,
-    )
-    dp_at_max_pa = coupled_at_max["dp_total_pa"]
-    req_push_force_n = dp_at_max_pa * fil_area_m2
-
-    # Sample coupled push-force curve F(Q) across operating envelope
-    q_span = max(max_flow, 2.0)
-    push_force_curve: list[dict[str, float]] = []
-    for frac in (0.15, 0.30, 0.50, 0.65, 0.80, 0.90, 1.00, 1.12):
-        q_pt = q_span * frac
-        pt = coupled_melt_pressure_drop_pa(
-            q_m3_s=q_pt * 1e-9,
-            nozzle_diameter_m=nozzle_d_m,
-            melt_zone_length_m=melt_l_m,
-            chamber_diameter_m=chamber_d_m,
-            t_wall_c=t_target,
-            t_inlet_c=t_amb,
-            q_th_char_m3_s=q_th_char_m3_s,
-            fil=fil,
-            nozzle_type=resolved_nozzle_type,
-        )
-        dp_pt = pt["dp_total_pa"]
-        push_force_curve.append(
-            {
-                "flow_mm3_s": round(q_pt, 2),
-                "push_force_n": round(dp_pt * fil_area_m2, 2),
-                "pressure_drop_mpa": round(dp_pt * 1e-6, 2),
-                "melt_exit_temp_c": round(pt["t_exit_c"], 1),
-                "apparent_viscosity_pa_s": round(pt["eta_orifice_pa_s"], 1),
-            }
-        )
-
-    pressure_margin = flow_pressure / max(min(flow_power, flow_melt), 1.0)
-    max_lin_speed = max_flow / (0.20 * 0.40)
-
-    # 6. Part-cooling overhang & bridging capability
+    # 5. Part-cooling airflow (resolved before printing heat loss so fan cooling couples into nozzle tip!)
     if spec.toolhead.cpap_blower_id != "none":
         temp_cool_factor = max(
             0.35,
@@ -1105,9 +1022,116 @@ def simulate_hotend_thermal(
                 / max(fil.glass_transition_c - 25.0, 10.0),
             ),
         )
+        printing_airflow_cfm = chamber_rep.cpap_delivered_cfm
         effective_cfm = chamber_rep.cpap_delivered_cfm * temp_cool_factor
     else:
+        printing_airflow_cfm = he.part_cooling_cfm
         effective_cfm = he.part_cooling_cfm
+
+    # 6. Coupled 2D axisymmetric non-isothermal melt-flow + segmented metal wall conduction solver
+    nozzle_d_m = he.nozzle_diameter_mm * 1e-3
+    chamber_d_m = he.heatbreak_id_mm * 1e-3
+    melt_l_m = he.melt_zone_length_mm * 1e-3
+    fil_diameter_m = ext.filament_diameter_mm * 1e-3
+    fil_area_m2 = math.pi * (0.5 * fil_diameter_m) ** 2
+    max_pressure_pa = ext.max_push_force_n / fil_area_m2
+
+    # Isothermal high-shear Rabinowitsch reference ceiling (retained for pressure margin comparison)
+    a_t = arrhenius_viscosity_shift(t_target, fil.t_ref_c, fil.arrhenius_ea_j_mol)
+    k_melt_pa_sn = fil.power_law_k_pa_sn * (a_t ** fil.power_law_n)
+    flow_pressure = (
+        solve_pressure_limited_flow_m3_s(
+            max_pressure_pa=max_pressure_pa,
+            nozzle_diameter_m=nozzle_d_m,
+            melt_zone_length_m=melt_l_m,
+            chamber_diameter_m=chamber_d_m,
+            k_pa_sn=k_melt_pa_sn,
+            n=fil.power_law_n,
+        )
+        * 1e9
+    )
+
+    poly_model = PolymerMeltModel.from_filament(fil)
+    geom_model = build_hotend_geometry_model(
+        spec,
+        r_heatbreak_total_k_w=1.0 / max(g_through_sink, 1e-6),
+        part_cooling_cfm=printing_airflow_cfm,
+        nozzle_type=resolved_nozzle_type,
+    )
+    g_b_pr, g_t_pr, g_h_pr = compute_printing_external_conductances(geom_model, t_target)
+    printing_loss_idle_w = (g_b_pr + g_t_pr + g_h_pr) * delta_t
+
+    exceeds_rating = t_target > he.max_temp_c
+    if exceeds_rating:
+        max_flow = 0.0
+        limiting_factor = "hotend_temperature_rating"
+        flow_power = 0.0
+        flow_melt = 0.0
+        flow_coupled = 0.0
+        transient_burst = 0.0
+        at_max = solve_hotend_melt_pde(0.0, t_target, t_amb, poly_model, geom_model)
+    elif not target_reachable:
+        max_flow = 0.0
+        limiting_factor = "heater_power"
+        flow_power = 0.0
+        flow_melt = 0.0
+        flow_coupled = 0.0
+        transient_burst = 0.0
+        at_max = solve_hotend_melt_pde(0.0, t_target, t_amb, poly_model, geom_model)
+    else:
+        lim = solve_hotend_operating_limits(
+            t_set_c=t_target,
+            t_in_c=t_amb,
+            poly=poly_model,
+            geom=geom_model,
+            max_push_force_n=ext.max_push_force_n,
+        )
+        flow_power = float(lim["q_heater_power_mm3_s"])
+        flow_melt = float(lim["q_melt_quality_mm3_s"])
+        flow_coupled = float(lim["q_force_mm3_s"])
+        max_flow = float(lim["q_effective_mm3_s"])
+        transient_burst = float(lim["transient_burst_mm3_s"])
+        limiting_factor = str(lim["limiting_factor"])
+        at_max = lim["at_limit"]
+
+    dp_at_max_pa = float(at_max["dp_total_pa"])
+    req_push_force_n = float(at_max["force_n"])
+    eff_at_max_pct = extrusion_efficiency_pct(req_push_force_n, ext.max_push_force_n)
+
+    # Sample coupled 2D PDE push-force & under-extrusion curve F(Q) across operating envelope
+    q_span = max(max_flow, 2.0)
+    push_force_curve: list[dict[str, float]] = []
+    for frac in (0.15, 0.30, 0.50, 0.65, 0.80, 0.90, 1.00, 1.12):
+        q_pt = q_span * frac
+        pt = solve_hotend_melt_pde(
+            q_m3_s=q_pt * 1e-9,
+            t_set_c=t_target,
+            t_in_c=t_amb,
+            poly=poly_model,
+            geom=geom_model,
+        )
+        dp_pt = float(pt["dp_total_pa"])
+        f_pt = float(pt["force_n"])
+        push_force_curve.append(
+            {
+                "flow_mm3_s": round(q_pt, 2),
+                "push_force_n": round(f_pt, 2),
+                "pressure_drop_mpa": round(dp_pt * 1e-6, 2),
+                "melt_exit_temp_c": round(float(pt["t_exit_mean_c"]), 1),
+                "melt_exit_core_temp_c": round(float(pt["t_exit_core_c"]), 1),
+                "nozzle_tip_temp_c": round(float(pt["t_tip_c"]), 1),
+                "heater_duty_pct": round(float(pt["duty_pct"]), 1),
+                "extrusion_efficiency_pct": round(
+                    extrusion_efficiency_pct(f_pt, ext.max_push_force_n), 1
+                ),
+                "apparent_viscosity_pa_s": round(float(pt["eta_orifice_pa_s"]), 1),
+            }
+        )
+
+    pressure_margin = flow_pressure / max(min(flow_power, flow_melt), 1.0)
+    max_lin_speed = max_flow / (0.20 * 0.40)
+
+    # 7. Part-cooling overhang & bridging capability
     eff_cooling = effective_cfm / max(fil.cooling_demand, 0.2)
     max_overhang = min(78.0, max(38.0, 42.0 + 18.0 * math.log1p(eff_cooling * 0.55)))
     bridge_sag = max(0.05, 1.45 / (1.0 + 0.38 * eff_cooling))
@@ -1131,6 +1155,7 @@ def simulate_hotend_thermal(
         bed_target_temp_reachable=bed_target_reachable,
         bed_heatup_status=bed_heatup_status,
         steady_heat_loss_w=steady_loss_w,
+        printing_heat_loss_w=float(at_max.get("q_loss_w", printing_loss_idle_w)),
         heatbreak_thermal_resistance_k_w=r_hb,
         cold_side_temp_c=t_cold,
         heat_creep_risk=heat_creep_risk,
@@ -1143,15 +1168,27 @@ def simulate_hotend_thermal(
         heatup_curve=curve,
         axial_profile=axial_profile,
         melt_zone_flow_limit_mm3_s=flow_melt,
+        melt_quality_flow_limit_mm3_s=flow_melt,
+        extruder_force_flow_limit_mm3_s=flow_coupled,
         heater_power_flow_limit_mm3_s=flow_power,
         extruder_pressure_flow_limit_mm3_s=flow_pressure,
         coupled_flow_limit_mm3_s=flow_coupled,
+        transient_burst_flow_mm3_s=transient_burst,
         required_push_force_n=req_push_force_n,
         nozzle_pressure_drop_mpa=dp_at_max_pa * 1e-6,
-        melt_exit_temp_c=coupled_at_max["t_exit_c"],
-        apparent_viscosity_pa_s=coupled_at_max["eta_orifice_pa_s"],
-        wall_shear_rate_s1=coupled_at_max["gamma_w_orifice_s1"],
+        melt_exit_temp_c=float(at_max["t_exit_mean_c"]),
+        melt_exit_core_temp_c=float(at_max["t_exit_core_c"]),
+        nozzle_tip_temp_c=float(at_max["t_tip_c"]),
+        heater_duty_at_max_flow_pct=float(at_max["duty_pct"]),
+        air_gap_length_mm=float(at_max["air_gap_mm"]),
+        extrusion_efficiency_at_max_pct=eff_at_max_pct,
+        apparent_viscosity_pa_s=float(at_max["eta_orifice_pa_s"]),
+        wall_shear_rate_s1=float(at_max["gamma_w_orifice_s1"]),
         nozzle_type=resolved_nozzle_type,
+        nozzle_style=geom_model.nozzle_style,
+        melt_channel_geometry=geom_model.melt_channel_geometry,
+        silicone_sock=geom_model.silicone_sock,
+        heater_type=geom_model.heater_type,
         push_force_curve=push_force_curve,
         chamber_cpap=chamber_rep.to_dict(),
     )

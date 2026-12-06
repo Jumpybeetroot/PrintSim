@@ -330,6 +330,13 @@ def transverse_static_sag_m(
     return f_g_mode1 / max(k_w, 1e-12)
 
 
+_BRANCH_LAW_TABLE_CACHE: dict[
+    tuple,
+    tuple[np.ndarray, np.ndarray, list[float], list[float], int, float, float, float, float],
+] = {}
+_BRANCH_LAW_TABLE_CACHE_MAX = 256
+
+
 class _BranchConstitutiveLaw:
     """Monotone unilateral tension-only branch law ``T(u) >= 0`` supporting arbitrary ``ea_fn(T)``."""
 
@@ -373,6 +380,28 @@ class _BranchConstitutiveLaw:
         ea_fn = spec.ea_fn
         l_m = max(float(spec.length_m), 1e-4)
         c_ser = max(float(spec.series_compliance_m_per_n), 0.0)
+        ea_cache_key = getattr(ea_fn, "_cache_key", None)
+        cache_key = (
+            (ea_cache_key, round(l_m, 9), round(self.t0, 6), round(c_ser, 15), round(t_max_scale, 4))
+            if ea_cache_key is not None
+            else None
+        )
+        if cache_key is not None:
+            cached = _BRANCH_LAW_TABLE_CACHE.get(cache_key)
+            if cached is not None:
+                (
+                    self.u_grid,
+                    self.t_grid,
+                    self.u_grid_list,
+                    self.t_grid_list,
+                    self.n_grid,
+                    self.u_slack,
+                    self.u_max,
+                    self.t_max,
+                    self.k_high,
+                ) = cached
+                return
+
         t_max = max(self.t0 * max(t_max_scale, 4.0), self.t0 + 250.0)
 
         # Build tension grid dense near T = 0 (crimp/wrap toe) with an exact knot at T = t0
@@ -396,6 +425,8 @@ class _BranchConstitutiveLaw:
         u_raw = np.concatenate(([0.0], np.cumsum(du)))
         u_at_t0 = float(u_raw[n_lo - 1])
         u_grid = u_raw - u_at_t0
+        u_grid.setflags(write=False)
+        t_grid.setflags(write=False)
 
         self.u_grid = u_grid
         self.t_grid = t_grid
@@ -406,6 +437,21 @@ class _BranchConstitutiveLaw:
         self.u_max = float(u_grid[-1])
         self.t_max = float(t_grid[-1])
         self.k_high = 1.0 / max(float(inv_k[-1]), 1e-18)
+
+        if cache_key is not None:
+            if len(_BRANCH_LAW_TABLE_CACHE) >= _BRANCH_LAW_TABLE_CACHE_MAX:
+                _BRANCH_LAW_TABLE_CACHE.clear()
+            _BRANCH_LAW_TABLE_CACHE[cache_key] = (
+                self.u_grid,
+                self.t_grid,
+                self.u_grid_list,
+                self.t_grid_list,
+                self.n_grid,
+                self.u_slack,
+                self.u_max,
+                self.t_max,
+                self.k_high,
+            )
 
     def tension_scalar(self, u: float) -> float:
         """Fast scalar tension T(u) >= 0 (N) without NumPy dispatch overhead."""

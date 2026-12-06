@@ -367,6 +367,9 @@ def _ok_bytes(
     }
 
 
+_WASM_CATALOG_JSON_CACHE: dict[str, Any] | None = None
+
+
 def dispatch_api_request(
     method: str,
     path: str,
@@ -391,13 +394,20 @@ def dispatch_api_request(
             return _ok_json({"status": "ok", "version": __version__, "runtime": "pyodide-wasm"})
 
         if verb == "GET" and clean_path == "/api/catalog":
-            return _ok_json(build_catalog_payload())
+            global _WASM_CATALOG_JSON_CACHE
+            if _WASM_CATALOG_JSON_CACHE is None:
+                _WASM_CATALOG_JSON_CACHE = _ok_json(build_catalog_payload())
+            return _WASM_CATALOG_JSON_CACHE
 
         if verb == "GET" and clean_path == "/api/assets/hardware":
             try:
                 from printsim.cad_assets.registry import list_hardware_assets
 
-                return _ok_json(list_hardware_assets())
+                try:
+                    data = list_hardware_assets(include_explicit_joint_report=False)
+                except TypeError:
+                    data = list_hardware_assets()
+                return _ok_json(data)
             except ImportError:
                 return _ok_json(
                     {

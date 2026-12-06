@@ -95,7 +95,7 @@ toolhead:
     block_mass_g: 8
     nozzle_material: brass_c360
     nozzle_diameter_mm: 0.4
-    melt_zone_length_mm: 15.5
+    melt_zone_length_mm: 13.2
     heatbreak_material: stainless_304
     heatbreak_length_mm: 10
     heatbreak_wall_mm: 0.15

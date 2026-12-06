@@ -304,6 +304,30 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         "assumed",
         "Solid 301 stainless steel clamped/pinned capstan coupling (no elastomer tooth shear)",
     ),
+    "belt_cord_wire_rope": LossFactor(
+        "belt_cord_wire_rope",
+        0.024,
+        "assumed",
+        "7x19 / 7x49 stranded stainless or tungsten wire-rope inter-wire Coulomb micro-slip hysteresis (Costello / Raoof)",
+    ),
+    "belt_elastomer_wire_rope": LossFactor(
+        "belt_elastomer_wire_rope",
+        0.014,
+        "assumed",
+        "Werkmeister-Slocum capstan drum wrap-arc micro-slip friction damping (zero elastomer tooth shear)",
+    ),
+    "belt_cord_fiber_braid": LossFactor(
+        "belt_cord_fiber_braid",
+        0.032,
+        "assumed",
+        "12-strand UHMWPE (Dyneema) / Vectran braided cord inter-filament friction damping",
+    ),
+    "belt_elastomer_fiber_braid": LossFactor(
+        "belt_elastomer_fiber_braid",
+        0.018,
+        "assumed",
+        "Werkmeister-Slocum braided-fiber capstan wrap-arc micro-slip damping (zero elastomer tooth shear)",
+    ),
     "idler_shaft_steel": LossFactor("idler_shaft_steel", 2.0e-4, "cited", "steel, see 'steel'"),
 }
 
@@ -1030,7 +1054,14 @@ def belt_damping_breakdown(
     ``freq_hz`` for the Zener loss of aluminium panels). ``tension_n`` overrides ``belt.pretension_n``
     when evaluating Costello tension-dependent cord damping (Audit B-25).
     """
-    cord_key = "belt_cord_steel_band" if belt.body_material == "steel_band" else f"belt_cord_{belt.core}"
+    if belt.body_material == "steel_band":
+        cord_key = "belt_cord_steel_band"
+    elif belt.body_material == "wire_rope":
+        cord_key = "belt_cord_wire_rope"
+    elif belt.body_material == "fiber_braid":
+        cord_key = "belt_cord_fiber_braid"
+    else:
+        cord_key = f"belt_cord_{belt.core}"
     comp = {
         cord_key: 1.0 / max(float(drive_details.get("k_belt_cord_n_m", 0.0)), 1e-9),
         f"belt_elastomer_{belt.body_material}": 1.0

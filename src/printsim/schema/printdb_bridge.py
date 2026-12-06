@@ -75,8 +75,9 @@ def get_printdb_status() -> dict[str, Any]:
     }
 
 
-def get_record_specs(record_id: str, *, si: bool = False) -> dict[str, Any] | None:
-    """Fetch a PrintDB record's ``specs`` dict (optionally converted to SI), or ``None``."""
+@lru_cache(maxsize=512)
+def _get_record_specs_cached(record_id: str, si: bool) -> dict[str, Any] | None:
+    """Cached PrintDB record specs lookup (read-only during simulation)."""
     db = get_printdb()
     if db is None:
         return None
@@ -87,9 +88,20 @@ def get_record_specs(record_id: str, *, si: bool = False) -> dict[str, Any] | No
         return None
 
 
+def clear_printdb_cache() -> None:
+    """Clear cached PrintDB record specs (useful in tests or after DB reload)."""
+    _get_record_specs_cached.cache_clear()
+
+
+def get_record_specs(record_id: str, *, si: bool = False) -> dict[str, Any] | None:
+    """Fetch a PrintDB record's ``specs`` dict (optionally converted to SI), or ``None``."""
+    cached = _get_record_specs_cached(record_id, bool(si))
+    return dict(cached) if cached is not None else None
+
+
 def get_reference_constant(record_id: str, key: str, default: float) -> float:
     """Fetch a scalar physics constant from a PrintDB ``references/`` record."""
-    specs = get_record_specs(record_id, si=False)
+    specs = _get_record_specs_cached(record_id, False)
     if not specs or key not in specs or specs[key] is None:
         return float(default)
     try:
@@ -187,6 +199,14 @@ def hydrate_belt_catalog(catalog: dict[str, dict[str, Any]]) -> None:
         "at5_16mm": "components/belts/elatech-at5-16mm",
         "steel_band_10mm": "components/belts/belt-tech-301ss-10mm",
         "steel_band_12mm": "components/belts/belt-tech-301ss-12mm",
+        "capstan_ss_7x19_0_8mm": "components/belts/sava-ss304-7x19-0-8mm",
+        "capstan_ss_7x19_1_2mm": "components/belts/sava-ss304-7x19-1-2mm",
+        "capstan_tungsten_0_6mm": "components/belts/sava-tungsten-7x19-0-61mm",
+        "capstan_tungsten_0_9mm": "components/belts/sava-tungsten-7x19-0-91mm",
+        "capstan_tungsten_1_2mm": "components/belts/sava-tungsten-7x49-1-2mm",
+        "capstan_dyneema_sk99_1_0mm": "components/belts/marlow-dyneema-sk99-1-0mm",
+        "capstan_dyneema_dm20_1_2mm": "components/belts/dsm-dyneema-dm20-1-2mm",
+        "capstan_vectran_1_0mm": "components/belts/kuraray-vectran-lcp-1-0mm",
     }
     for key, rid in mapping.items():
         if key not in catalog:
@@ -208,7 +228,9 @@ def hydrate_hotend_catalog(catalog: dict[str, dict[str, Any]]) -> None:
     """Overlay PrintDB hotend datasheet/CAD specs onto all matching ``HOTEND_CATALOG`` entries."""
     mapping: dict[str, str] = {
         "e3d_v6_groove": "components/hotends/e3d-v6-groove",
+        "e3d_volcano": "components/hotends/e3d-volcano",
         "e3d_revo_voron": "components/hotends/e3d-revo-voron",
+        "bambu_x1_hotend": "components/hotends/bambu-x1-hotend",
         "phaetus_dragon_hf": "components/hotends/phaetus-dragon-hf",
         "phaetus_dragon_uhf": "components/hotends/phaetus-dragon-uhf",
         "phaetus_rapido_2_hf": "components/hotends/phaetus-rapido-2-hf",
@@ -351,6 +373,8 @@ MATERIAL_PRINTDB_MAP: dict[str, str] = {
     "brass_c360": "materials/brass-c360",
     "copper_c110": "materials/copper-c110",
     "hardened_steel": "materials/hardened-tool-steel",
+    "tungsten_carbide": "materials/tungsten-carbide-wc-co",
+    "obxidian_copper_steel": "materials/obxidian-copper-steel-composite",
     "abs_printed": "materials/generic-abs",
     "abs_gf_printed": "materials/qidi-abs-gf25",
     "pa12_cf_printed": "materials/generic-pa12-cf15",

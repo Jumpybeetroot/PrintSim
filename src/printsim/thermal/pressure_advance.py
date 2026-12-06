@@ -40,6 +40,7 @@ Strict SI internally; friendly suffixed units only in ``to_dict()``.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -72,7 +73,7 @@ DEFAULT_REFERENCE_FLOW_MM3_S = 12.0
 # Reference bead cross-section for the extruder velocity spike: 1.125 x nozzle wide, 0.5 x nozzle tall.
 _BEAD_WIDTH_RATIO = 1.125
 _BEAD_HEIGHT_RATIO = 0.5
-_FORCE_TABLE_POINTS = 32
+_FORCE_TABLE_POINTS = 20
 _ADVANCE_CURVE_FRACTIONS: tuple[float, ...] = (0.05, 0.10, 0.20, 0.35, 0.50, 0.65, 0.80, 1.00)
 
 # 5-point Gauss-Legendre quadrature nodes/weights mapped onto [0, 1].
@@ -613,6 +614,10 @@ def compute_filament_path_compliance(
     )
 
 
+_PUSH_FORCE_TABLE_CACHE: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
+_PUSH_FORCE_TABLE_CACHE_MAX = 64
+
+
 def build_push_force_table(
     spec: PrinterSpec,
     fil: FilamentSpec,
@@ -620,13 +625,18 @@ def build_push_force_table(
     nozzle_type: str,
     max_flow_m3_s: float,
     n_points: int = _FORCE_TABLE_POINTS,
+    cold_side_temp_c: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Monotonic table of filament speed (m/s) vs push force (N) from the coupled nozzle model.
 
     Starts at (0, 0) and spans geometrically to ``max_flow_m3_s``.
     """
     # In-function import: hotend.py imports nothing from this module, but keep the edge one-way.
-    from printsim.thermal.hotend import coupled_melt_pressure_drop_pa, graetz_characteristic_flow_m3_s
+    from printsim.thermal.hotend import (
+        build_hotend_geometry_model,
+        coupled_melt_pressure_drop_pa,
+        graetz_characteristic_flow_m3_s,
+    )
 
     he = spec.toolhead.hotend
     ext = spec.toolhead.extruder
@@ -637,6 +647,8 @@ def build_push_force_table(
     chamber_d_m = he.heatbreak_id_mm * 1e-3
     melt_l_m = he.melt_zone_length_mm * 1e-3
     t_amb = max(he.ambient_temp_c, spec.frame.chamber_temp_c)
+    t_inlet = float(cold_side_temp_c) if cold_side_temp_c is not None else t_amb
+    geom = build_hotend_geometry_model(spec, nozzle_type=nozzle_type)
     q_th_char = graetz_characteristic_flow_m3_s(
         melt_zone_length_m=melt_l_m,
         thermal_diffusivity_m2_s=fil.thermal_diffusivity_m2_s,
@@ -646,7 +658,32 @@ def build_push_force_table(
         nozzle_type=nozzle_type,
     )
     q_max = max(max_flow_m3_s, 1e-12)
-    flows = np.concatenate(([0.0], np.geomspace(q_max * 2e-3, q_max, max(n_points - 1, 4))))
+    cache_key = (
+        geom,
+        fil.id,
+        round(float(target_temp_c), 4),
+        str(nozzle_type),
+        round(float(q_max), 15),
+        int(n_points),
+        round(float(t_inlet), 4),
+        round(float(a_fil_m2), 12),
+        round(float(q_th_char), 15),
+        round(float(nozzle_d_m), 9),
+        round(float(chamber_d_m), 9),
+        round(float(melt_l_m), 9),
+    )
+    cached = _PUSH_FORCE_TABLE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached[0], cached[1]
+
+    n_inner = max(n_points - 1, 6)
+    n_lo = max(n_inner // 2, 3)
+    n_hi = max(n_inner - n_lo + 1, 4)
+    # Blended geometric (low-flow shear-thinning) + uniform (high-flow melt-knee) spacing
+    # avoids coarse chord jumps across the steep high-flow knee in ToolpathPressureTracker.
+    q_lo = np.geomspace(q_max * 2e-3, q_max * 0.45, n_lo)
+    q_hi = np.linspace(q_max * 0.45, q_max, n_hi)[1:]
+    flows = np.concatenate(([0.0], q_lo, q_hi))
     forces = np.zeros_like(flows)
     for i in range(1, flows.size):
         res = coupled_melt_pressure_drop_pa(
@@ -655,16 +692,23 @@ def build_push_force_table(
             melt_zone_length_m=melt_l_m,
             chamber_diameter_m=chamber_d_m,
             t_wall_c=target_temp_c,
-            t_inlet_c=t_amb,
+            t_inlet_c=t_inlet,
             q_th_char_m3_s=q_th_char,
             fil=fil,
             nozzle_type=nozzle_type,
+            geom=geom,
         )
         forces[i] = res["dp_total_pa"] * a_fil_m2
     forces = np.maximum.accumulate(forces)
     # Strictly increasing so the table is invertible
     forces += np.arange(forces.size) * 1e-12
-    return flows / a_fil_m2, forces
+    speeds = flows / a_fil_m2
+    speeds.setflags(write=False)
+    forces.setflags(write=False)
+    if len(_PUSH_FORCE_TABLE_CACHE) >= _PUSH_FORCE_TABLE_CACHE_MAX:
+        _PUSH_FORCE_TABLE_CACHE.clear()
+    _PUSH_FORCE_TABLE_CACHE[cache_key] = (speeds, forces)
+    return speeds, forces
 
 
 def depressurization_time_s(
@@ -816,16 +860,43 @@ class ExtrusionPressureModel:
     recommended_pressure_advance_s: float
     tangent_pressure_advance_s: float
     bowden_slack_m: float
+    _speed_tuple: tuple[float, ...] = field(init=False, repr=False, compare=False)
+    _force_tuple: tuple[float, ...] = field(init=False, repr=False, compare=False)
+    _slope_tuple: tuple[float, ...] = field(init=False, repr=False, compare=False)
+    _inv_compliance: float = field(init=False, repr=False, compare=False)
+    _last_force: float = field(init=False, repr=False, compare=False)
+    _last_speed: float = field(init=False, repr=False, compare=False)
+    _last_slope: float = field(init=False, repr=False, compare=False)
+    _max_slope_idx: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        st = tuple(float(x) for x in self.speed_table_m_s)
+        ft = tuple(float(x) for x in self.force_table_n)
+        sl = tuple(float(x) for x in self.force_slopes_n_s_per_m)
+        object.__setattr__(self, "_speed_tuple", st)
+        object.__setattr__(self, "_force_tuple", ft)
+        object.__setattr__(self, "_slope_tuple", sl)
+        object.__setattr__(self, "_inv_compliance", 1.0 / self.compliance_m_per_n)
+        object.__setattr__(self, "_last_force", ft[-1])
+        object.__setattr__(self, "_last_speed", st[-1])
+        object.__setattr__(self, "_last_slope", sl[-1])
+        object.__setattr__(self, "_max_slope_idx", len(sl) - 1)
 
     def outflow_and_slope(self, compression_m: float) -> tuple[float, float]:
         """Return ``(outflow_speed_m_s, local_dF_dv)`` at stored compression ``compression_m``."""
-        return _outflow_and_slope_from_table(
-            compression_m,
-            self.compliance_m_per_n,
-            self.speed_table_m_s,
-            self.force_table_n,
-            self.force_slopes_n_s_per_m,
-        )
+        if compression_m <= 0.0:
+            return 0.0, self._slope_tuple[0]
+        f_n = compression_m * self._inv_compliance
+        if f_n >= self._last_force:
+            last_slope = self._last_slope
+            return self._last_speed + (f_n - self._last_force) / last_slope, last_slope
+        idx = bisect_right(self._force_tuple, f_n) - 1
+        if idx < 0:
+            idx = 0
+        elif idx > self._max_slope_idx:
+            idx = self._max_slope_idx
+        slope = self._slope_tuple[idx]
+        return self._speed_tuple[idx] + (f_n - self._force_tuple[idx]) / slope, slope
 
     def pressure_pa(self, compression_m: float) -> float:
         """Nozzle melt pressure (Pa) corresponding to stored filament compression."""
@@ -853,13 +924,15 @@ def build_extrusion_pressure_model(
     fil = get_filament(fil_id)
     t_target = float(thermal.target_temp_c)
     resolved_nozzle_type = (thermal.nozzle_type or "standard").lower()
-    if resolved_nozzle_type not in ("standard", "cht"):
+    if resolved_nozzle_type not in ("standard", "cht", "revo_hf", "hf_core"):
         resolved_nozzle_type = "standard"
 
     ext = spec.toolhead.extruder
     a_fil_m2 = math.pi * (0.5 * ext.filament_diameter_mm * 1e-3) ** 2
     q_max_m3_s = float(thermal.max_volumetric_flow_mm3_s) * 1e-9
-    v_tab, f_tab = build_push_force_table(spec, fil, t_target, resolved_nozzle_type, q_max_m3_s)
+    v_tab, f_tab = build_push_force_table(
+        spec, fil, t_target, resolved_nozzle_type, q_max_m3_s, cold_side_temp_c=float(thermal.cold_side_temp_c)
+    )
     slopes = np.diff(f_tab) / np.maximum(np.diff(v_tab), 1e-18)
 
     q_ref_mm3 = (
@@ -945,6 +1018,18 @@ class ToolpathPressureTracker:
             0.5 * model.recommended_pressure_advance_s,
             0.005,
         )
+        self._cached_u: float = math.nan
+        self._cached_v_out: float = 0.0
+        self._cached_slope: float = model._slope_tuple[0]
+
+    def _outflow_and_slope(self, u: float) -> tuple[float, float]:
+        if u == self._cached_u:
+            return self._cached_v_out, self._cached_slope
+        v_out, slope = self.model.outflow_and_slope(u)
+        self._cached_u = u
+        self._cached_v_out = v_out
+        self._cached_slope = slope
+        return v_out, slope
 
     @staticmethod
     def _accumulate_lag_error(
@@ -983,12 +1068,14 @@ class ToolpathPressureTracker:
         h: float,
     ) -> tuple[float, float]:
         """Return ``(u1_pred, v_out_0)`` for a pressurized exponential step from ``u0 >= 0``."""
-        v_out_0, df_dv = self.model.outflow_and_slope(u0)
-        tau = max(self.model.compliance_m_per_n * df_dv, 1e-12)
+        v_out_0, df_dv = self._outflow_and_slope(u0)
+        tau = self.model.compliance_m_per_n * df_dv
+        if tau < 1e-12:
+            tau = 1e-12
         x = h / tau
         e_fac = -math.expm1(-x)
         if x < 1e-3:
-            ramp_fac = tau * (0.5 * x * x - (x**3) / 6.0 + (x**4) / 24.0)
+            ramp_fac = tau * (0.5 * x * x - (x * x * x) / 6.0 + (x * x * x * x) / 24.0)
         else:
             ramp_fac = tau * (h - tau * e_fac)
         du = (v_in_0 - v_out_0) * tau * e_fac + slope_in * ramp_fac
@@ -1110,7 +1197,7 @@ class ToolpathPressureTracker:
             self.max_compression_m = u1_pred
         if not track_error:
             return dl_cmd, dl_nom, dl_out, 0.0, 0.0, 0.0
-        v_out_1, _ = self.model.outflow_and_slope(u1_pred)
+        v_out_1, _ = self._outflow_and_slope(u1_pred)
         err_0 = v_out_0 - v_nom_0
         err_1 = v_out_1 - v_nom_1
         miss, exc = self._accumulate_lag_error(dl_out - dl_nom, err_0, err_1, h)
@@ -1129,10 +1216,29 @@ class ToolpathPressureTracker:
         if dt_s <= 1e-12:
             return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 
-        h_base = max(0.001, min(0.004, 0.25 * self._tau_ref_s))
+        h_base = 0.125 * self._tau_ref_s
+        if h_base > 0.002:
+            h_base = 0.002
+        elif h_base < 0.0005:
+            h_base = 0.0005
         is_constant = abs(slope_in) <= 1e-15 and abs(slope_nom) <= 1e-15
 
         cmd_tot = nom_tot = out_tot = miss_tot = exc_tot = lag_max = 0.0
+
+        # Bind model tables locally to avoid per-substep Python method dispatch on the 99% pressurized path.
+        mdl = self.model
+        c_m = mdl.compliance_m_per_n
+        inv_c = mdl._inv_compliance
+        f_tup = mdl._force_tuple
+        s_tup = mdl._speed_tuple
+        sl_tup = mdl._slope_tuple
+        last_f = mdl._last_force
+        last_s = mdl._last_speed
+        last_sl = mdl._last_slope
+        max_sl_idx = mdl._max_slope_idx
+        sl0 = sl_tup[0]
+        _bisect_right = bisect_right
+        _expm1 = math.expm1
 
         if is_constant:
             # Fast-path: unpressurized and staying unpressurized
@@ -1140,13 +1246,120 @@ class ToolpathPressureTracker:
                 return self._integrate_substep(dt_s, v_in_0, 0.0, v_nom_0, 0.0, track_error)
 
             t_cur = 0.0
-            h = min(dt_s, h_base)
+            h = dt_s if dt_s < h_base else h_base
             step_idx = 0
+            ref = abs(v_in_0)
+            if ref < 1e-5:
+                ref = 1e-5
+            settle_tol = 1e-4 * ref
+            u = self.compression_m
+            max_u = self.max_compression_m
+            # Seed current (v_out, slope)
+            if u <= 0.0:
+                v_out_u = 0.0
+                sl_u = sl0
+            else:
+                fn = u * inv_c
+                if fn >= last_f:
+                    sl_u = last_sl
+                    v_out_u = last_s + (fn - last_f) / sl_u
+                else:
+                    idx = _bisect_right(f_tup, fn) - 1
+                    if idx < 0:
+                        idx = 0
+                    elif idx > max_sl_idx:
+                        idx = max_sl_idx
+                    sl_u = sl_tup[idx]
+                    v_out_u = s_tup[idx] + (fn - f_tup[idx]) / sl_u
+
             while t_cur < dt_s - 1e-12:
-                h_use = min(h, dt_s - t_cur)
+                rem = dt_s - t_cur
+                h_use = h if h < rem else rem
+                if u >= 0.0:
+                    tau = c_m * sl_u
+                    if tau < 1e-12:
+                        tau = 1e-12
+                    e_fac = -_expm1(-(h_use / tau))
+                    u1 = u + (v_in_0 - v_out_u) * tau * e_fac
+                    if u1 >= 0.0:
+                        dl_cmd = v_in_0 * h_use
+                        dl_nom = v_nom_0 * h_use
+                        dl_out = dl_cmd - (u1 - u)
+                        if dl_out < 0.0:
+                            dl_out = 0.0
+                            u1 = u + dl_cmd
+                        if u1 > max_u:
+                            max_u = u1
+                        # Update cached v_out_u, sl_u for u1
+                        if u1 <= 0.0:
+                            v_out_1 = 0.0
+                            sl_1 = sl0
+                        else:
+                            fn1 = u1 * inv_c
+                            if fn1 >= last_f:
+                                sl_1 = last_sl
+                                v_out_1 = last_s + (fn1 - last_f) / sl_1
+                            else:
+                                idx1 = _bisect_right(f_tup, fn1) - 1
+                                if idx1 < 0:
+                                    idx1 = 0
+                                elif idx1 > max_sl_idx:
+                                    idx1 = max_sl_idx
+                                sl_1 = sl_tup[idx1]
+                                v_out_1 = s_tup[idx1] + (fn1 - f_tup[idx1]) / sl_1
+                        cmd_tot += dl_cmd
+                        nom_tot += dl_nom
+                        out_tot += dl_out
+                        if track_error:
+                            err_0 = v_out_u - v_nom_0
+                            err_1 = v_out_1 - v_nom_0
+                            dl_err = dl_out - dl_nom
+                            if err_0 >= 0.0 and err_1 >= 0.0:
+                                if dl_err >= 0.0:
+                                    exc_tot += dl_err
+                                else:
+                                    miss_tot -= dl_err
+                            elif err_0 <= 0.0 and err_1 <= 0.0:
+                                if dl_err <= 0.0:
+                                    miss_tot -= dl_err
+                                else:
+                                    exc_tot += dl_err
+                            else:
+                                m_s, e_s = self._accumulate_lag_error(dl_err, err_0, err_1, h_use)
+                                miss_tot += m_s
+                                exc_tot += e_s
+                            ae0 = err_0 if err_0 >= 0.0 else -err_0
+                            ae1 = err_1 if err_1 >= 0.0 else -err_1
+                            ls = ae0 if ae0 >= ae1 else ae1
+                            if ls > lag_max:
+                                lag_max = ls
+                        u = u1
+                        v_out_u = v_out_1
+                        sl_u = sl_1
+                        t_cur += h_use
+                        step_idx += 1
+                        if u <= 0.0 and v_in_0 <= 0.0:
+                            h = dt_s - t_cur
+                        else:
+                            diff = v_in_0 - v_out_u
+                            if diff < 0.0:
+                                diff = -diff
+                            if diff < settle_tol:
+                                h = dt_s - t_cur
+                            elif step_idx >= 10:
+                                nxt = h * 1.35
+                                rem2 = dt_s - t_cur
+                                h = rem2 if rem2 < nxt else nxt
+                        continue
+
+                # Rare unpressurized / zero-crossing fallback
+                self.compression_m = u
+                self.max_compression_m = max_u
                 c_s, n_s, o_s, m_s, e_s, l_s = self._integrate_substep(
                     h_use, v_in_0, 0.0, v_nom_0, 0.0, track_error
                 )
+                u = self.compression_m
+                max_u = self.max_compression_m
                 cmd_tot += c_s
                 nom_tot += n_s
                 out_tot += o_s
@@ -1156,34 +1369,134 @@ class ToolpathPressureTracker:
                     lag_max = l_s
                 t_cur += h_use
                 step_idx += 1
-
-                # Once settled close to steady state (or deep into a long dwell/cruise),
-                # grow step size smoothly so multi-second moves finish in O(10) steps.
-                if self.compression_m <= 0.0 and v_in_0 <= 0.0:
+                if u <= 0.0:
+                    v_out_u = 0.0
+                    sl_u = sl0
+                else:
+                    v_out_u, sl_u = self._outflow_and_slope(u)
+                if u <= 0.0 and v_in_0 <= 0.0:
                     h = dt_s - t_cur
                 else:
-                    v_out_cur, _ = self.model.outflow_and_slope(self.compression_m)
-                    diff = abs(v_in_0 - v_out_cur)
-                    ref = max(abs(v_in_0), 1e-5)
-                    if diff < 1e-4 * ref:
+                    diff = abs(v_in_0 - v_out_u)
+                    if diff < settle_tol:
                         h = dt_s - t_cur
                     elif step_idx >= 10:
                         h = min(dt_s - t_cur, h * 1.35)
+
+            self.compression_m = u
+            self.max_compression_m = max_u
+            self._cached_u = u
+            self._cached_v_out = v_out_u
+            self._cached_slope = sl_u
             return cmd_tot, nom_tot, out_tot, miss_tot, exc_tot, lag_max
 
         # Ramp phase (accel or decel): uniform substeps resolving the nonlinear nozzle curve
-        n_steps = max(1, min(32, int(math.ceil(dt_s / h_base))))
+        n_steps = int(math.ceil(dt_s / h_base))
+        if n_steps < 1:
+            n_steps = 1
+        elif n_steps > 32:
+            n_steps = 32
         h = dt_s / n_steps
+        half_hh_in = 0.5 * slope_in * h * h
+        half_hh_nom = 0.5 * slope_nom * h * h
+        dv_nom = slope_nom * h
+        u = self.compression_m
+        max_u = self.max_compression_m
+        if u <= 0.0:
+            v_out_u = 0.0
+            sl_u = sl0
+        else:
+            fn = u * inv_c
+            if fn >= last_f:
+                sl_u = last_sl
+                v_out_u = last_s + (fn - last_f) / sl_u
+            else:
+                idx = _bisect_right(f_tup, fn) - 1
+                if idx < 0:
+                    idx = 0
+                elif idx > max_sl_idx:
+                    idx = max_sl_idx
+                sl_u = sl_tup[idx]
+                v_out_u = s_tup[idx] + (fn - f_tup[idx]) / sl_u
+
         for k in range(n_steps):
             tk = k * h
+            vi0 = v_in_0 + slope_in * tk
+            vn0 = v_nom_0 + slope_nom * tk
+            if u >= 0.0:
+                tau = c_m * sl_u
+                if tau < 1e-12:
+                    tau = 1e-12
+                x = h / tau
+                e_fac = -_expm1(-x)
+                if x < 1e-3:
+                    ramp_fac = tau * (0.5 * x * x - (x * x * x) / 6.0 + (x * x * x * x) / 24.0)
+                else:
+                    ramp_fac = tau * (h - tau * e_fac)
+                u1 = u + (vi0 - v_out_u) * tau * e_fac + slope_in * ramp_fac
+                if u1 >= 0.0:
+                    dl_cmd = vi0 * h + half_hh_in
+                    dl_nom = vn0 * h + half_hh_nom
+                    dl_out = dl_cmd - (u1 - u)
+                    if dl_out < 0.0:
+                        dl_out = 0.0
+                        u1 = u + dl_cmd
+                    if u1 > max_u:
+                        max_u = u1
+                    if u1 <= 0.0:
+                        v_out_1 = 0.0
+                        sl_1 = sl0
+                    else:
+                        fn1 = u1 * inv_c
+                        if fn1 >= last_f:
+                            sl_1 = last_sl
+                            v_out_1 = last_s + (fn1 - last_f) / sl_1
+                        else:
+                            idx1 = _bisect_right(f_tup, fn1) - 1
+                            if idx1 < 0:
+                                idx1 = 0
+                            elif idx1 > max_sl_idx:
+                                idx1 = max_sl_idx
+                            sl_1 = sl_tup[idx1]
+                            v_out_1 = s_tup[idx1] + (fn1 - f_tup[idx1]) / sl_1
+                    cmd_tot += dl_cmd
+                    nom_tot += dl_nom
+                    out_tot += dl_out
+                    if track_error:
+                        err_0 = v_out_u - vn0
+                        err_1 = v_out_1 - (vn0 + dv_nom)
+                        dl_err = dl_out - dl_nom
+                        if err_0 >= 0.0 and err_1 >= 0.0:
+                            if dl_err >= 0.0:
+                                exc_tot += dl_err
+                            else:
+                                miss_tot -= dl_err
+                        elif err_0 <= 0.0 and err_1 <= 0.0:
+                            if dl_err <= 0.0:
+                                miss_tot -= dl_err
+                            else:
+                                exc_tot += dl_err
+                        else:
+                            m_s, e_s = self._accumulate_lag_error(dl_err, err_0, err_1, h)
+                            miss_tot += m_s
+                            exc_tot += e_s
+                        ae0 = err_0 if err_0 >= 0.0 else -err_0
+                        ae1 = err_1 if err_1 >= 0.0 else -err_1
+                        ls = ae0 if ae0 >= ae1 else ae1
+                        if ls > lag_max:
+                            lag_max = ls
+                    u = u1
+                    v_out_u = v_out_1
+                    sl_u = sl_1
+                    continue
+
+            self.compression_m = u
+            self.max_compression_m = max_u
             c_s, n_s, o_s, m_s, e_s, l_s = self._integrate_substep(
-                h,
-                v_in_0 + slope_in * tk,
-                slope_in,
-                v_nom_0 + slope_nom * tk,
-                slope_nom,
-                track_error,
+                h, vi0, slope_in, vn0, slope_nom, track_error
             )
+            u = self.compression_m
+            max_u = self.max_compression_m
             cmd_tot += c_s
             nom_tot += n_s
             out_tot += o_s
@@ -1191,6 +1504,17 @@ class ToolpathPressureTracker:
             exc_tot += e_s
             if l_s > lag_max:
                 lag_max = l_s
+            if u <= 0.0:
+                v_out_u = 0.0
+                sl_u = sl0
+            else:
+                v_out_u, sl_u = self._outflow_and_slope(u)
+
+        self.compression_m = u
+        self.max_compression_m = max_u
+        self._cached_u = u
+        self._cached_v_out = v_out_u
+        self._cached_slope = sl_u
         return cmd_tot, nom_tot, out_tot, miss_tot, exc_tot, lag_max
 
     def advance_extrusion_segment(
@@ -1433,14 +1757,16 @@ def simulate_pressure_advance(
     ):
         return None
     resolved_nozzle_type = (nozzle_type or thermal.nozzle_type or "standard").lower()
-    if resolved_nozzle_type not in ("standard", "cht"):
+    if resolved_nozzle_type not in ("standard", "cht", "revo_hf", "hf_core"):
         resolved_nozzle_type = "standard"
 
     he = spec.toolhead.hotend
     ext = spec.toolhead.extruder
     a_fil_m2 = math.pi * (0.5 * ext.filament_diameter_mm * 1e-3) ** 2
     q_max_m3_s = thermal.max_volumetric_flow_mm3_s * 1e-9
-    v_tab, f_tab = build_push_force_table(spec, fil, t_target, resolved_nozzle_type, q_max_m3_s)
+    v_tab, f_tab = build_push_force_table(
+        spec, fil, t_target, resolved_nozzle_type, q_max_m3_s, cold_side_temp_c=float(thermal.cold_side_temp_c)
+    )
 
     q_ref_mm3 = (
         reference_flow_mm3_s

@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -509,7 +509,12 @@ def corexy_belt_layout(
     x_clamp = 0.006
 
     belt = spec.gantry.belt
-    r_p = float(belt.pitch_radius_m)
+    cap = spec.gantry.capstan
+    if belt.is_capstan_media and cap.drum_diameter_mm is not None:
+        d_c_mm = float(belt.cable_diameter_mm or belt.band_thickness_mm or 0.051)
+        r_p = 0.5 * (float(cap.drum_diameter_mm) + d_c_mm) * 1e-3
+    else:
+        r_p = float(belt.pitch_radius_m)
     r_back_idler = 0.5 * float(belt.effective_back_idler_diameter_mm) * 1e-3
     btc = float(
         belt_back_to_cord_m(
@@ -669,6 +674,11 @@ def corexy_belt_layout(
                 > (_cad_r(fr_gds[0]) + r_fr_d + 0.0005)
                 and float(xy_rf["y_m"]) > (float(fr_gds[0]["y_m"]) + _cad_r(fr_gds[0]) + r_xy_rf + 0.001)
             )
+            if not can_fg:
+                # Without the front guide idler, xy_rf_A is placed parametrically at y_belt_x - r_xy_rf;
+                # align y_belt_x strictly with xy_lr's lower tangent so the X-span stays horizontal
+                # (zero kinematic loop-length variation across X) for oversized pulleys & capstan drums.
+                y_belt_x = float(xy_lr["y_m"]) - r_xy_lr
             can_rg = bool(rl_gds) and (
                 math.hypot(float(rl_gds[0]["x_m"]) - float(rl_drv["x_m"]), float(rl_gds[0]["y_m"]) - float(rl_drv["y_m"]))
                 > (_cad_r(rl_gds[0]) + r_rl_d + 0.0005)
@@ -1194,7 +1204,13 @@ def classify_belt_span_kind(
     return "x_span" if is_x_dom else "y_active"
 
 
-def belt_paths_to_dict(layout: CoreXYBeltLayout, dx_m: float = 0.0, dy_m: float = 0.0) -> dict:
+def belt_paths_to_dict(
+    layout: CoreXYBeltLayout,
+    dx_m: float = 0.0,
+    dy_m: float = 0.0,
+    *,
+    spec: Any | None = None,
+) -> dict:
     """Studio geometry payload: per chain its plane height, pulleys, spans and arcs (mm, rad)."""
     chains_out = []
     for ch in layout.chains:
@@ -1237,9 +1253,41 @@ def belt_paths_to_dict(layout: CoreXYBeltLayout, dx_m: float = 0.0, dy_m: float 
                 "path_length_mm": round(geo.path_length_m * 1e3, 3),
             }
         )
-    return {
+    out: dict[str, Any] = {
         "routing": layout.routing,
         "drive_mode": layout.drive_mode,
         "ref_toolhead_xy_mm": [round(v * 1e3, 3) for v in layout.ref_toolhead_xy_m],
         "chains": chains_out,
     }
+    if spec is not None:
+        belt = spec.gantry.belt
+        cap = spec.gantry.capstan
+        if belt.is_capstan_media or cap.reducer_enabled:
+            from printsim.fea.capstan import evaluate_capstan_drive_for_spec
+
+            cap_s = evaluate_capstan_drive_for_spec(spec, "X")
+            out["capstan_visual"] = {
+                "media_kind": str(belt.body_material),
+                "core": str(belt.core),
+                "cable_diameter_mm": round(float(belt.cable_diameter_mm or belt.band_thickness_mm or 1.0), 3),
+                "band_width_mm": round(float(belt.width_mm), 2),
+                "drum_diameter_mm": round(
+                    float(cap_s.drum.drum_root_diam_m * 1e3)
+                    if cap_s is not None and cap_s.drum is not None
+                    else float(belt.pitch_diameter_mm),
+                    2,
+                ),
+                "active_drum_length_mm": round(
+                    float(cap_s.drum.active_drum_length_m * 1e3)
+                    if cap_s is not None and cap_s.drum is not None
+                    else float(belt.hardware_width_mm) + 4.0,
+                    1,
+                ),
+                "wrap_turns": round(float(cap.wrap_turns), 2),
+                "groove_style": str(cap.groove_style),
+                "reducer_enabled": bool(cap.reducer_enabled),
+                "reducer_ratio": round(float(cap_s.reduction_ratio), 3) if cap_s is not None else 1.0,
+                "input_pinion_diameter_mm": round(float(cap.input_pinion_diameter_mm), 2),
+                "output_drum_diameter_mm": round(float(cap.output_drum_diameter_mm), 2),
+            }
+    return out
