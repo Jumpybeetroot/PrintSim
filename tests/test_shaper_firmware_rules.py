@@ -434,31 +434,31 @@ def dderg_kalico_y_graph():
 @pytest.mark.parametrize("max_sm", [0.1, 0.2, 0.3])
 def test_max_smoothing_brings_kalico_smooth_zv_back_to_ddergs_peak(dderg_kalico_y_graph, max_sm) -> None:
     """On dderg's Y PSD (peak 126 Hz, scv 50) Kalico's own ``find_best_shaper`` puts smooth_zv at
-    ~22 Hz with no limit (it filters the whole peak away; max accel 0) and at 128.2 Hz with
-    max_smoothing 0.1, 0.2 or 0.3 mm (max accel ~36,800). Kalico's pick stays smooth_mzv (125.0 Hz).
-    Re-verified 2026-12-05 against Kalico ``find_best_shaper`` after secondary-mode Parseval residue
-    normalization: unlimited smooth_zv 22.00 Hz / 0.2282 % / max_accel 0.0 (PrintSim: 22.0 Hz /
-    0.2161 %), max_smoothing 0.1–0.3 smooth_zv 128.20 Hz / 2.2232 % / max_accel 36,769 (PrintSim:
-    128.2 Hz / 2.1055 % / 36,800), pick smooth_mzv 125.00 Hz in both. Prior 2026-12-05 bolted-panel
-    run had 128.00 Hz / 2.0444 % / 36,583; prior 2026-12-03 run against Kalico ``c8e177df`` had
-    22.0 / 128.2 Hz, 0.2265 / 2.0709 %, 36,769, pick 125.0 Hz. If the model moves this row's PSD,
-    rerun Kalico's find_best_shaper on the new one."""
+    ~20.2 Hz with no limit (it filters the whole peak away; max accel 0) and at 126.8 Hz with
+    max_smoothing 0.1, 0.2 or 0.3 mm (max accel ~35,500). Kalico's pick stays smooth_mzv (125.0 Hz).
+    Re-verified 2026-12-05 against Kalico ``find_best_shaper`` after hardware-derived upper-mode
+    refinement (dderg SLM monoblock CNC AWD -> ``upper_mode_height = 0.0``): unlimited smooth_zv
+    20.20 Hz / 0.1251 % / max_accel 0.0 (PrintSim: 20.2 Hz / 0.1198 %), max_smoothing 0.1–0.3
+    smooth_zv 126.80 Hz / 1.4876 % / max_accel 35,473 (PrintSim: 126.8 Hz / 1.4246 % / 35,500),
+    pick smooth_mzv 125.00 Hz in both. Prior 2026-12-05 Parseval run (flat 15 % stand-in) had
+    22.0 / 128.2 Hz, 0.2282 / 2.2232 %, 36,769. If the model moves this row's PSD, rerun Kalico's
+    find_best_shaper on the new one."""
     from printsim.fea.klipper_shaper import refit_axis_shapers
 
     g = dderg_kalico_y_graph
     assert g.peak_freq_hz == pytest.approx(126.0) and g.fit_inputs["scv"] == 50.0
     plain = {c.name: c for c in g.candidates}
-    assert plain["KALICO_SMOOTH_ZV"].freq_hz == pytest.approx(22.0, abs=1e-6)
-    assert plain["KALICO_SMOOTH_ZV"].vibrations_pct == pytest.approx(0.2161, abs=0.0005)
+    assert plain["KALICO_SMOOTH_ZV"].freq_hz == pytest.approx(20.2, abs=1e-6)
+    assert plain["KALICO_SMOOTH_ZV"].vibrations_pct == pytest.approx(0.1198, abs=0.0005)
     assert g.recommended_shaper == "KALICO_SMOOTH_MZV" and g.recommended_freq_hz == pytest.approx(125.0, abs=1e-6)
 
     limited = refit_axis_shapers(g, "kalico", max_smoothing_mm=max_sm)
     by = {c.name: c for c in limited.candidates}
     zv = by["KALICO_SMOOTH_ZV"]
-    assert zv.freq_hz == pytest.approx(128.2, abs=1e-6)
-    # Re-pinned 2026-12-05 after Parseval secondary normalization (verified against Kalico find_best_shaper above)
-    assert zv.vibrations_pct == pytest.approx(2.1055, abs=0.0005)
-    assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 36800
+    assert zv.freq_hz == pytest.approx(126.8, abs=1e-6)
+    # Re-pinned 2026-12-05 after hardware-derived upper-mode refinement (verified against Kalico find_best_shaper above)
+    assert zv.vibrations_pct == pytest.approx(1.4246, abs=0.0005)
+    assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 35500
     assert limited.recommended_shaper == "KALICO_SMOOTH_MZV"
     assert limited.recommended_freq_hz == pytest.approx(125.0, abs=1e-6)
     # the limit is kept by a later refit under another rule, and can be dropped again

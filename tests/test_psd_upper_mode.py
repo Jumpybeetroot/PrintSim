@@ -168,3 +168,150 @@ def test_zv_readiness_names_the_upper_mode_as_a_stand_in() -> None:
         include_step_response=False,
     )
     assert not any(p.get("stand_in") for p in measured.zv_readiness["peaks"])
+
+
+def test_unresolved_upper_mode_height_zero_on_rigid_monoblock_awd_and_monotonic() -> None:
+    """Hardware-derived upper-band height vanishes on rigid SLM/CNC monoblock fixed AWD builds
+    and increases monotonically with each unmodeled sub-assembly chatter source."""
+    from pathlib import Path
+    import yaml
+
+    from printsim.fea.modal import unresolved_upper_mode_height
+    from printsim.geometry.builder import build_assembly
+    from printsim.schema.printer import PrinterSpec
+
+    base_data = yaml.safe_load(Path("examples/cw_fixed_gantry_300.yaml").read_text())
+    rigid_spec = PrinterSpec.model_validate(base_data)
+    assert unresolved_upper_mode_height(build_assembly(rigid_spec)) == 0.0
+
+    # 1. Toolhead construction & stiffness monotonicity (holding gantry/probe rigid)
+    def _h_with(**patches) -> float:
+        data = yaml.safe_load(Path("examples/cw_fixed_gantry_300.yaml").read_text())
+        for section, kv in patches.items():
+            data.setdefault(section, {}).update(kv)
+        return unresolved_upper_mode_height(build_assembly(PrinterSpec.model_validate(data)))
+
+    h_mono = _h_with(toolhead={"body_construction": "cnc_monoblock", "body_material": "slm_aluminum", "internal_stiffness_n_per_mm": 5340.0})
+    h_plate = _h_with(toolhead={"body_construction": "plate_sandwich_cf", "internal_stiffness_n_per_mm": 1200.0})
+    h_cage_hi = _h_with(toolhead={"body_construction": "compact_cage", "body_material": "abs_printed", "internal_stiffness_n_per_mm": 1150.0})
+    h_cage_lo = _h_with(toolhead={"body_construction": "compact_cage", "body_material": "abs_printed", "internal_stiffness_n_per_mm": 550.0})
+    h_clam = _h_with(toolhead={"body_construction": "multi_piece_clamshell", "body_material": "abs_printed", "internal_stiffness_n_per_mm": 350.0})
+    assert h_mono == 0.0
+    assert h_mono < h_plate < h_cage_hi < h_cage_lo < h_clam <= UNRESOLVED_UPPER_MODE_HEIGHT
+
+    # 2. Z-probe monotonicity: rigid static eddy < klicky < CNC Tap < printed Tap
+    h_eddy = _h_with(toolhead={"z_probe_type": "static_eddy"})
+    h_klicky = _h_with(toolhead={"z_probe_type": "klicky_inductive"})
+    h_cnc_tap = _h_with(toolhead={"z_probe_type": "cnc_tap"})
+    h_pr_tap = _h_with(toolhead={"z_probe_type": "printed_tap"})
+    assert h_eddy == 0.0 < h_klicky < h_cnc_tap < h_pr_tap <= UNRESOLVED_UPPER_MODE_HEIGHT
+
+    # 3. Gantry bracket / double-shear monotonicity
+    h_m_ds = _h_with(gantry={"bracket_material": "aluminum_6061_t6", "double_shear_pulleys": True})
+    h_m_ss = _h_with(gantry={"bracket_material": "aluminum_6061_t6", "double_shear_pulleys": False})
+    h_p_ds = _h_with(gantry={"bracket_material": "abs_printed", "double_shear_pulleys": True})
+    h_p_ss = _h_with(gantry={"bracket_material": "abs_printed", "double_shear_pulleys": False})
+    assert h_m_ds == 0.0 < h_m_ss < h_p_ds < h_p_ss <= UNRESOLVED_UPPER_MODE_HEIGHT
+
+    # 4. Asymmetric 2WD and flying gantry Z-belt suspension raise upper-band height above fixed AWD
+    assert _h_with(gantry={"drive_mode": "2wd"}) > 0.0
+    assert _h_with(bed={"z_drive": "belted_quad_z"}) > 0.0
+
+    # 5. Subsystem isolation zeroes the corresponding terms
+    assert _h_with(
+        toolhead={"body_construction": "multi_piece_clamshell", "z_probe_type": "printed_tap"},
+        subsystem_isolation={"rigid_toolhead": True},
+    ) == 0.0
+    assert _h_with(
+        gantry={"drive_mode": "2wd", "bracket_material": "abs_printed", "double_shear_pulleys": False},
+        bed={"z_drive": "belted_quad_z"},
+        subsystem_isolation={"rigid_gantry": True},
+    ) == 0.0
+
+
+def test_rigid_slm_awd_stays_clean_while_tap_surfaces_3d_z_pitch_mode() -> None:
+    """A rigid SLM/CNC fixed AWD build produces clean single-peak graphs with no stand-in,
+    while a Voron Tap build resolves its out-of-plane Z toolhead pitch mode directly from 3D FE."""
+    from pathlib import Path
+    import yaml
+
+    from printsim.engine import evaluate_printer
+    from printsim.kb.shaper_benchmarks import build_benchmark_spec, load_shaper_benchmarks
+    from printsim.schema.printer import PrinterSpec
+
+    # 1. Rigid SLM monoblock + CNC double-shear fixed AWD -> clean single peak, ZV-ready
+    spec_rigid = PrinterSpec.model_validate(yaml.safe_load(Path("examples/cw_fixed_gantry_300.yaml").read_text()))
+    spec_rigid.kinematics.shaper_firmware = "klipper_legacy"
+    modal_rigid = evaluate_printer(spec_rigid, include_advanced_analysis=False).modal_fea
+    for gr in (modal_rigid.shaper_graph_x, modal_rigid.shaper_graph_y):
+        assert gr.fit_inputs["upper_mode_height"] == 0.0
+        assert not any(p.get("stand_in") for p in gr.zv_readiness["peaks"])
+        assert gr.zv_readiness["status"] == "ready"
+        assert gr.recommended_shaper == "ZV"
+        peaks_above_5 = [
+            float(gr.freqs_hz[i])
+            for i in range(1, len(gr.raw_psd) - 1)
+            if gr.raw_psd[i] > gr.raw_psd[i - 1] and gr.raw_psd[i] >= gr.raw_psd[i + 1] and gr.raw_psd[i] >= 5.0
+        ]
+        assert len(peaks_above_5) == 1
+
+    # 2. Voron Trident + StealthBurner + Printed Tap (Achilles) -> real FE ~54 Hz Z-pitch mode
+    # surfaces on Y and deducts from the unresolved stand-in via the quadrature floor.
+    from printsim.fea.klipper_shaper import effective_unresolved_upper_mode_height
+
+    rows = {e["id"]: e for e in load_shaper_benchmarks()["machines"]}
+    spec_tap = build_benchmark_spec(rows["voron_trident_r2_tap_achilles"])
+    spec_tap.kinematics.shaper_firmware = "klipper_legacy"
+    modal_tap = evaluate_printer(spec_tap, include_advanced_analysis=False).modal_fea
+    gy_tap = modal_tap.shaper_graph_y
+    fit_tap = gy_tap.fit_inputs
+    sec_freqs = [float(entry[0]) for entry in fit_tap["secondary_modes"]]
+    assert any(48.0 <= f <= 62.0 for f in sec_freqs), f"Expected ~54 Hz Tap Z-pitch FE mode in {sec_freqs}"
+    eff_uh = effective_unresolved_upper_mode_height(
+        fit_tap["primary_freq_hz"],
+        fit_tap["secondary_modes"],
+        fit_tap["psd_damping_ratio"],
+        fit_tap["upper_mode_height"],
+    )
+    assert eff_uh < fit_tap["upper_mode_height"]
+    assert gy_tap.recommended_shaper == "MZV"
+
+
+def test_shaketune_fix_damping_bugs_corrects_half_power_and_test_band() -> None:
+    """Opt-in ``shaketune_fix_damping_bugs=True`` fixes klippain-shaketune#147 (peak/2 vs peak/sqrt(2))
+    and shifts Klipper's robustness test damping band (-0.025, 0, +0.05) onto the measured damping,
+    eliminating the spurious EI push on clean lightly damped CNC AWD peaks."""
+    from pathlib import Path
+    import yaml
+
+    from printsim.engine import evaluate_printer
+    from printsim.schema.printer import PrinterSpec
+
+    base_data = yaml.safe_load(Path("examples/cw_fixed_gantry_300.yaml").read_text())
+
+    # Upstream Shake&Tune (default False): reads ~0.644x damping at peak/sqrt(2) and grades against
+    # hardcoded (0.075, 0.1, 0.15), pushing a clean sharp peak (~0.045 damping) to EI.
+    spec_raw = PrinterSpec.model_validate(base_data)
+    spec_raw.kinematics.shaketune_test_max_freq_hz = 200.0
+    spec_raw.kinematics.shaketune_fix_damping_bugs = False
+    m_raw = evaluate_printer(spec_raw, include_advanced_analysis=False).modal_fea
+
+    # Corrected Shake&Tune (True): reads true peak/2 half-power damping and matches the test band.
+    spec_fix = PrinterSpec.model_validate(base_data)
+    spec_fix.kinematics.shaketune_test_max_freq_hz = 200.0
+    spec_fix.kinematics.shaketune_fix_damping_bugs = True
+    m_fix = evaluate_printer(spec_fix, include_advanced_analysis=False).modal_fea
+
+    for g_raw, g_fix in (
+        (m_raw.shaper_graph_x, m_fix.shaper_graph_x),
+        (m_raw.shaper_graph_y, m_fix.shaper_graph_y),
+    ):
+        # True peak/2 damping reading is ~1.55x higher than Shake&Tune's peak/sqrt(2) reading
+        assert g_fix.shaper_damping_ratio > 1.35 * g_raw.shaper_damping_ratio
+        c_raw = {c.name: c for c in g_raw.candidates}
+        c_fix = {c.name: c for c in g_fix.candidates}
+        assert c_raw["ZV"].vibrations_pct > 4.0
+        assert c_fix["ZV"].vibrations_pct < 1.2
+        assert c_fix["MZV"].vibrations_pct < 0.1
+        assert g_fix.recommended_shaper in ("ZV", "MZV")
+        assert g_fix.zv_readiness["status"] in ("ready", "close")

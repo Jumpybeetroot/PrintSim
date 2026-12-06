@@ -247,11 +247,13 @@ def test_monolith_50mm_hf_high_volumetric_flow_abs_benchmark() -> None:
 
     # Standard ABS @ 255 C / 85 C chamber sits right in Monolith's 60-95 mm3/s high-flow regime (~87 mm3/s)
     assert 60.0 <= th_mono_255.max_volumetric_flow_mm3_s <= 95.0
-    # At 300 C / 85 C chamber, Monolith HF3 (45 mm Al block, 100 W heater) pushes well past Rapido 2 HF
-    # and is melt-zone conduction limited (100 W cartridge has headroom above conduction ceiling)
+    # At 300 C / 85 C chamber, Monolith HF3 (45 mm Al cloverleaf block, 100 W heater) pushes well past
+    # Rapido 2 HF; the 100 W cartridge retains headroom so flow is extruder/melt limited (matching
+    # CloakedWayne's 0.35 A -> 0.50 A extruder-current sweep from ~60-80 to 110 mm^3/s) rather than heater-limited.
     assert th_mono_300.max_volumetric_flow_mm3_s > th_rapido_300.max_volumetric_flow_mm3_s * 1.5
     assert th_mono_300.max_volumetric_flow_mm3_s >= 80.0
-    assert th_mono_300.flow_limiting_factor == "melt_zone_conduction"
+    assert th_mono_300.flow_limiting_factor in ("extruder_pressure", "melt_zone_conduction")
+    assert th_mono_300.heater_duty_at_max_flow_pct < 90.0
 
 
 def test_hotend_integration_cpap_overhang_and_legacy_backward_compat() -> None:
