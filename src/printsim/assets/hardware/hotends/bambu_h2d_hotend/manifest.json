@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "category": "hotends",
+  "asset_id": "bambu_h2d_hotend",
+  "name": "Bambu Lab H2D Complete Hotend & Right Heating Assembly (350 C)",
+  "source_cad": "rx-h2sa1-gear-toolhead-5015-v552-4.step",
+  "source_url": "https://www.printables.com/model/1779906-rx-toolhead-v55-using-bambu-h2sa1-gear-h2d-hotend",
+  "baked_at": "2026-12-06T18:44:35Z",
+  "reference_material_id": "aluminum_6061_t6",
+  "reference_youngs_modulus_pa": 68900000000.0,
+  "reference_density_kg_m3": 2700.0,
+  "is_multi_material": true,
+  "is_fdm_anisotropic": false,
+  "element_type": "Tet4",
+  "num_vertices": 12930,
+  "num_elements": 47590,
+  "num_dofs": 38790,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.01823,
+  "mass_kg": 0.034245,
+  "com_mm": [
+    -0.0778,
+    4.3801,
+    -23.8688
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    0.0,
+    -49.5
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 6077.663,
+    "ky": 2269.281,
+    "kz": 12927.055
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 335.758,
+    "kry": 426.482,
+    "krz": 592.156
+  },
+  "fixed_interface_freqs_hz": [
+    1275.56,
+    1289.88,
+    2203.99,
+    8300.67,
+    10300.21,
+    11953.95
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 15998,
+  "visual_bytes": 546700,
+  "cad_trust_pct": 84,
+  "subparts": [
+    {
+      "id": "h2d_heatsink_and_base",
+      "name": "H2D Heatsink And Base",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 18.84,
+      "com_mm": [
+        -0.0,
+        5.52,
+        -16.88
+      ],
+      "num_elements": 33287
+    },
+    {
+      "id": "h2d_heater_core",
+      "name": "H2D Heater Core",
+      "material_id": "copper_c110",
+      "mass_g": 14.86,
+      "com_mm": [
+        -0.17,
+        3.06,
+        -31.92
+      ],
+      "num_elements": 12702
+    },
+    {
+      "id": "h2d_hardened_nozzle",
+      "name": "H2D Hardened Nozzle",
+      "material_id": "hardened_steel",
+      "mass_g": 0.54,
+      "com_mm": [
+        -0.0,
+        1.07,
+        -45.8
+      ],
+      "num_elements": 1601
+    }
+  ],
+  "source_hash": "c5388cb15c2ea979de024c18c6d81937ea09a88268da47b5ba229fc684fd01bc"
+}

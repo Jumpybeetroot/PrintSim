@@ -1454,10 +1454,14 @@ def _frame_mode_fix_hint(assembly: AssemblyModel) -> str:
                 "Main limit: outer frame shear & racking stiffness "
                 "(open or non-structural enclosure panels leave frame columns uncoupled in shear)."
             )
-        if (
-            spec.frame.panel_material not in ("aluminum_5052_sheet", "carbon_fiber_plate")
-            or spec.frame.panel_thickness_mm < 4.0
-        ):
+        _steel_panel = spec.frame.panel_material in ("stainless_304", "steel_1018", "sheet_metal_steel")
+        _stiff_panel = _steel_panel or spec.frame.panel_material in (
+            "aluminum_5052_sheet",
+            "aluminum_6061_t6",
+            "carbon_fiber_plate",
+        )
+        _min_thick = 2.5 if _steel_panel else 4.0
+        if not _stiff_panel or spec.frame.panel_thickness_mm < _min_thick:
             return (
                 "Main limit: outer frame shear-panel in-plane stiffness, fastener shear stiffness, "
                 "and perimeter racking rigidity."

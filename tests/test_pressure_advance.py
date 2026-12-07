@@ -33,20 +33,35 @@ from printsim.thermal.pressure_advance import (
     BOWDEN_EXTRUDER_BODY_TEMP_RISE_K,
     BOWDEN_TUBE_OD_M,
     DD_EXTRUDER_BODY_TEMP_RISE_K,
+    DUAL_PA_SETTLE_TIME_DEFAULT_S,
+    PA_SMOOTH_TIME_DEFAULT_S,
+    PIRO_AREA_WINDOW_DEFAULT_S,
+    PIRO_EDGE_DIP_WINDOW_DEFAULT_S,
+    PIRO_PULSE_ACCEL_DEFAULT_MM_S2,
+    PIRO_PULSE_FAST_FLOW_DEFAULT_MM3_S,
+    PIRO_PULSE_FAST_TIME_DEFAULT_S,
+    PIRO_PULSE_SLOW_FLOW_DEFAULT_MM3_S,
+    PIRO_PULSE_SLOW_TIME_DEFAULT_S,
     PTFE_TUBE_MODULUS_PA,
     TAIT_ABS_B3M_PA,
     TAIT_ABS_B4M_PER_K,
     TAIT_ABS_B5_K,
     TAIT_PVT_CATALOG,
+    LoadCellPAPulseReport,
+    PAControllerComparisonReport,
     bowden_capstan_factors,
+    build_extrusion_pressure_model,
     build_push_force_table,
+    compare_pa_controllers,
     compute_filament_path_compliance,
     depressurization_time_s,
     drive_gear_bite_compliance_m_per_n,
     filament_modulus_at_temp_pa,
+    fit_kalico_nonlinear_pa,
     get_tait_pvt,
     guide_bowing_compliance_m_per_n,
     simulate_extrusion_transient,
+    simulate_pa_loadcell_pulse,
     simulate_pressure_advance,
     tait_melt_bulk_modulus_pa,
 )
@@ -597,6 +612,21 @@ def test_constants_match_printdb_records_when_available():
     assert ref["dd_extruder_body_temp_rise_k"] == pytest.approx(DD_EXTRUDER_BODY_TEMP_RISE_K)
     assert ref["bowden_extruder_body_temp_rise_k"] == pytest.approx(BOWDEN_EXTRUDER_BODY_TEMP_RISE_K)
 
+    dual_ref = get_record_specs("references/dynamics/dual-pressure-advance-and-loadcell-pa-calibration", si=False)
+    assert dual_ref is not None
+    assert dual_ref["dual_pa_settle_time_default_s"] == pytest.approx(DUAL_PA_SETTLE_TIME_DEFAULT_S)
+    assert dual_ref["piro_pulse_slow_flow_default_mm3_per_s"] == pytest.approx(PIRO_PULSE_SLOW_FLOW_DEFAULT_MM3_S)
+    assert dual_ref["piro_pulse_fast_flow_default_mm3_per_s"] == pytest.approx(PIRO_PULSE_FAST_FLOW_DEFAULT_MM3_S)
+    assert dual_ref["piro_pulse_fast_time_default_s"] == pytest.approx(PIRO_PULSE_FAST_TIME_DEFAULT_S)
+    assert dual_ref["piro_pulse_slow_time_default_s"] == pytest.approx(PIRO_PULSE_SLOW_TIME_DEFAULT_S)
+    assert dual_ref["piro_pulse_test_accel_default_mm_per_s2"] == pytest.approx(PIRO_PULSE_ACCEL_DEFAULT_MM_S2)
+    assert dual_ref["piro_area_integration_window_s"] == pytest.approx(PIRO_AREA_WINDOW_DEFAULT_S)
+    assert dual_ref["piro_edge_dip_moving_mean_window_s"] == pytest.approx(PIRO_EDGE_DIP_WINDOW_DEFAULT_S)
+
+    nl_ref = get_record_specs("references/dynamics/nonlinear-pressure-advance-kalico", si=False)
+    assert nl_ref is not None
+    assert nl_ref["pressure_advance_smooth_time_default_s"] == pytest.approx(PA_SMOOTH_TIME_DEFAULT_S)
+
     tait_map = {**FILAMENT_PRINTDB_MAP, "pc": "materials/generic-pc"}
     for key, rid in tait_map.items():
         si = get_record_specs(rid, si=True)
@@ -630,3 +660,227 @@ def test_builtin_tait_fallbacks_match_printdb_hydrated_values():
     for key, params in TAIT_PVT_CATALOG.items():
         expected = [params.b3m_pa, params.b4m_per_k, params.b5_k, params.b3s_pa, params.b4s_per_k]
         assert fallback[key] == pytest.approx(expected, rel=1e-9), key
+
+
+# --------------------------------------------------------------------------- Dual PA, hysteresis, load-cell pulse & controller comparison
+
+
+def _ldo_voron_petg_model():
+    ldo_path = Path(__file__).resolve().parents[1] / "examples" / "ldo_voron_24_revd_300.yaml"
+    spec = PrinterSpec.model_validate(yaml.safe_load(ldo_path.read_text()))
+    thermal = simulate_hotend_thermal(spec, target_temp_c=240.0, filament_id="petg")
+    model = build_extrusion_pressure_model(spec, thermal, filament_id="petg")
+    assert model is not None
+    return model
+
+
+def _trapezoid_zero_to_zero_profile(
+    v_cruise: float = 0.005,
+    t_ramp: float = 0.04,
+    t_cruise: float = 0.35,
+    dt: float = 5e-4,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Uniformly spaced 0 -> v_cruise -> 0 profile with zero margins at both ends."""
+    t_lead = 0.08
+    t_tail = 0.15
+    t_tot = t_lead + t_ramp + t_cruise + t_ramp + t_tail
+    t = np.arange(0.0, t_tot, dt)
+    v = np.zeros_like(t)
+    t1 = t_lead + t_ramp
+    t2 = t1 + t_cruise
+    t3 = t2 + t_ramp
+    m_up = (t >= t_lead) & (t < t1)
+    v[m_up] = v_cruise * (t[m_up] - t_lead) / t_ramp
+    v[(t >= t1) & (t < t2)] = v_cruise
+    m_dn = (t >= t2) & (t < t3)
+    v[m_dn] = v_cruise * (1.0 - (t[m_dn] - t2) / t_ramp)
+    return t, v
+
+
+def test_dual_pa_with_equal_push_and_pull_matches_linear_identically():
+    r, c = 2500.0, 2.0e-5
+    v_tab, f_tab = _linear_tables(r)
+    t, v_nom = _trapezoid_zero_to_zero_profile()
+
+    lin = simulate_extrusion_transient(
+        t, v_nom, c, v_tab, f_tab, pressure_advance_s=0.055, smooth_time_s=0.04, pa_model="linear"
+    )
+    dual_eq = simulate_extrusion_transient(
+        t,
+        v_nom,
+        c,
+        v_tab,
+        f_tab,
+        pressure_advance_s=0.055,
+        dual_pa_pull_s=0.055,
+        dual_pa_settle_time_s=0.2,
+        smooth_time_s=0.04,
+        pa_model="dual",
+    )
+    assert np.allclose(dual_eq.commanded_speed_m_s, lin.commanded_speed_m_s, rtol=0.0, atol=1e-15)
+    assert np.allclose(dual_eq.outflow_speed_m_s, lin.outflow_speed_m_s, rtol=0.0, atol=1e-15)
+    assert np.allclose(dual_eq.compression_m, lin.compression_m, rtol=0.0, atol=1e-15)
+
+
+@pytest.mark.parametrize(
+    ("pa_model", "extra"),
+    [
+        ("linear", {"pressure_advance_s": 0.06, "smooth_time_s": 0.04}),
+        ("dual", {"pressure_advance_s": 0.065, "dual_pa_pull_s": 0.050, "dual_pa_settle_time_s": 0.2, "smooth_time_s": 0.04}),
+        ("dual", {"pressure_advance_s": 0.065, "dual_pa_pull_s": 0.050, "dual_pa_settle_time_s": 0.6, "smooth_time_s": 0.04}),
+        ("tanh", {"pressure_advance_s": 0.025, "nonlinear_offset_m": 0.10e-3, "linearization_velocity_m_s": 1e-3, "smooth_time_s": 0.03, "time_offset_s": 0.004}),
+        ("recipr", {"pressure_advance_s": 0.025, "nonlinear_offset_m": 0.10e-3, "linearization_velocity_m_s": 1e-3, "smooth_time_s": 0.03, "time_offset_s": 0.004}),
+    ],
+)
+def test_pa_models_conserve_net_commanded_filament_volume(pa_model: str, extra: dict):
+    r, c = 2500.0, 2.0e-5
+    v_tab, f_tab = _linear_tables(r)
+    # Include both a settled long cruise and an unsettled short cruise (t_cruise=0.08 < settle_time)
+    t, v_nom = _trapezoid_zero_to_zero_profile(t_cruise=0.08 if extra.get("dual_pa_settle_time_s", 0.0) > 0.3 else 0.35)
+    res = simulate_extrusion_transient(t, v_nom, c, v_tab, f_tab, pa_model=pa_model, **extra)
+    vol_nom = float(np.trapezoid(v_nom, t))
+    vol_cmd = float(np.trapezoid(res.commanded_speed_m_s, t))
+    assert vol_cmd == pytest.approx(vol_nom, rel=1e-9, abs=1e-12)
+
+
+def test_dual_pa_cruise_settle_imposes_analytical_flow_perturbation():
+    # PrintDB references/dynamics/dual-pressure-advance-and-loadcell-pa-calibration:
+    # During cruise settle, dQ/Q = -(k_push - k_pull) / t_settle.
+    r, c = 2500.0, 2.0e-5
+    v_tab, f_tab = _linear_tables(r)
+    k_push, k_pull, t_settle = 0.0578, 0.0493, 0.20
+    expected_rel = -(k_push - k_pull) / t_settle  # -4.25 %
+    t, v_nom = _trapezoid_zero_to_zero_profile(v_cruise=0.005, t_ramp=0.02, t_cruise=0.40, dt=5e-4)
+    res = simulate_extrusion_transient(
+        t,
+        v_nom,
+        c,
+        v_tab,
+        f_tab,
+        pressure_advance_s=k_push,
+        dual_pa_pull_s=k_pull,
+        dual_pa_settle_time_s=t_settle,
+        smooth_time_s=0.02,
+        pa_model="dual",
+    )
+    # Middle of settle window (cruise starts at t = 0.10 s, settles until 0.30 s)
+    m_settle = (t >= 0.15) & (t <= 0.25)
+    m_hold = (t >= 0.35) & (t <= 0.45)
+    rel_cmd_settle = float(np.mean((res.commanded_speed_m_s[m_settle] - v_nom[m_settle]) / v_nom[m_settle]))
+    rel_cmd_hold = float(np.mean((res.commanded_speed_m_s[m_hold] - v_nom[m_hold]) / v_nom[m_hold]))
+    assert rel_cmd_settle == pytest.approx(expected_rel, rel=0.05)
+    assert abs(rel_cmd_hold) < 1e-4
+
+
+def test_directional_hysteresis_bounds_nozzle_force_and_preserves_zero_speed_ooze():
+    r, c = 2000.0, 1.0e-5
+    v_tab, f_tab = _linear_tables(r)
+    v0 = 0.005
+    x0 = c * r * v0
+    t = np.arange(0.0, 0.4, 2e-4)
+    # Hard stop (v_in = 0): tanh(0) = 0 -> exact ooze conservation and non-negative force/compression
+    res_stop = simulate_extrusion_transient(
+        t, np.zeros_like(t), c, v_tab, f_tab, initial_compression_m=x0, hysteresis_friction_n=2.0
+    )
+    oozed_m = float(np.trapezoid(res_stop.outflow_speed_m_s, t))
+    assert oozed_m == pytest.approx(x0, rel=2e-3)
+    assert np.all(res_stop.compression_m >= 0.0)
+    assert res_stop.nozzle_force_n is not None and np.all(res_stop.nozzle_force_n >= 0.0)
+
+    # Strong deceleration with hysteresis keeps F_nozzle >= 0 and compression >= 0 everywhere
+    t2, v_nom = _trapezoid_zero_to_zero_profile(v_cruise=0.005, t_ramp=0.02, t_cruise=0.25, dt=5e-4)
+    res_hyst = simulate_extrusion_transient(
+        t2, v_nom, c, v_tab, f_tab, pressure_advance_s=0.04, smooth_time_s=0.02, hysteresis_friction_n=2.5
+    )
+    assert np.all(res_hyst.compression_m >= 0.0)
+    assert res_hyst.nozzle_force_n is not None and np.all(res_hyst.nozzle_force_n >= 0.0)
+
+
+def test_loadcell_pulse_zero_hysteresis_petg_shows_rise_gt_fall_and_positive_force_bias():
+    model = _ldo_voron_petg_model()
+    rep = simulate_pa_loadcell_pulse(model, hysteresis_friction_n=0.0, sensor_delay_s=0.0)
+    assert isinstance(rep, LoadCellPAPulseReport)
+    d = rep.to_dict()
+
+    # Sensible positive PA values matching recommended_pressure_advance_s order of magnitude
+    k_rec = model.recommended_pressure_advance_s
+    for k_val in (
+        rep.piro_fall_pa_s,
+        rep.piro_rise_pa_s,
+        rep.piro_area_pa_s,
+        rep.piro_edge_pa_s,
+        rep.true_outflow_rise_pa_s,
+        rep.true_outflow_fall_pa_s,
+    ):
+        assert 0.5 * k_rec < k_val < 1.8 * k_rec
+
+    # Zero-hysteresis Cross-WLF + Graetz PETG already exhibits k_rise > k_fall (+1..8%)
+    assert rep.piro_rise_pa_s > rep.piro_fall_pa_s
+    assert rep.push_pull_asymmetry_pct > 1.0
+    # PIRO-EDGE sits below PIRO-AREA (matching PIRO-AIR Run 42 behavior)
+    assert rep.piro_edge_pa_s < rep.piro_area_pa_s
+    # Force integral from ramp midpoint yields a positive bias vs true nozzle outflow error
+    assert rep.force_vs_outflow_bias_pct > 0.0
+    assert abs(rep.estimated_time_offset_s) < 0.003
+    assert d["piro_fall_pa_s"] == pytest.approx(rep.piro_fall_pa_s, abs=1e-4)
+    assert len(d["sweep_points"]) >= 10
+
+
+def test_loadcell_pulse_push_pull_gap_increases_monotonically_with_hysteresis_and_tracks_delay():
+    model = _ldo_voron_petg_model()
+    gaps = [
+        simulate_pa_loadcell_pulse(model, hysteresis_friction_n=fh).push_pull_asymmetry_pct
+        for fh in (0.0, 0.5, 1.0, 2.0)
+    ]
+    assert gaps[0] < gaps[1] < gaps[2] < gaps[3]
+    assert gaps[2] > 10.0  # ~12-15% gap at 1 N guide/heatbreak friction
+
+    # Sensor delay shifts estimated_time_offset_s by ~sensor_delay_s
+    rep_0 = simulate_pa_loadcell_pulse(model, sensor_delay_s=0.0)
+    rep_5ms = simulate_pa_loadcell_pulse(model, sensor_delay_s=0.005)
+    assert (rep_5ms.estimated_time_offset_s - rep_0.estimated_time_offset_s) == pytest.approx(0.005, abs=0.001)
+
+
+def test_compare_pa_controllers_beats_uncompensated_and_exposes_dual_settle_tradeoff():
+    # Shear-thinning PLA benchmark on corexy_voron_style.yaml
+    spec_pla = _spec(type="direct_drive")
+    th_pla = simulate_hotend_thermal(spec_pla, target_temp_c=215.0, filament_id="pla")
+    mod_pla = build_extrusion_pressure_model(spec_pla, th_pla, filament_id="pla")
+    assert mod_pla is not None
+
+    fit_r = fit_kalico_nonlinear_pa(mod_pla, pa_model="recipr")
+    assert fit_r["linear_advance_s"] >= 0.0
+    assert fit_r["nonlinear_offset_m"] >= 0.0
+    assert fit_r["linearization_velocity_m_s"] > 0.0
+
+    cmp_pla = compare_pa_controllers(mod_pla, cruise_speed_mm_s=150.0, corner_speed_mm_s=40.0, kalico_model="recipr")
+    assert isinstance(cmp_pla, PAControllerComparisonReport)
+    ctrls = cmp_pla.controllers
+    assert set(ctrls.keys()) == {"none", "linear", "dual", "kalico_recipr"}
+
+    # All PA controllers dramatically reduce RMS flow error and corner excess/missing volume vs none
+    for name in ("linear", "dual", "kalico_recipr"):
+        assert ctrls[name].rms_flow_error_pct < 0.25 * ctrls["none"].rms_flow_error_pct
+        assert ctrls[name].peak_corner_excess_mm3 < 0.25 * ctrls["none"].peak_corner_excess_mm3
+        assert ctrls[name].peak_corner_missing_mm3 < 0.25 * ctrls["none"].peak_corner_missing_mm3
+        assert abs(ctrls[name].net_volume_conservation_error_mm3) < 1e-6
+
+    # Kalico nonlinear recipr outperforms linear PA on PLA corner transitions & cruise
+    assert ctrls["kalico_recipr"].rms_flow_error_pct <= ctrls["linear"].rms_flow_error_pct
+    assert ctrls["kalico_recipr"].peak_corner_excess_mm3 < ctrls["linear"].peak_corner_excess_mm3
+
+    # Dual PA with hysteresis exhibits a larger steady-state cruise settle flow perturbation than linear
+    mod_petg = _ldo_voron_petg_model()
+    cmp_petg = compare_pa_controllers(
+        mod_petg,
+        cruise_speed_mm_s=133.3,
+        corner_speed_mm_s=35.0,
+        hysteresis_friction_n=1.0,
+        kalico_model="tanh",
+    )
+    assert "kalico_tanh" in cmp_petg.controllers
+    assert cmp_petg.controllers["dual"].steady_cruise_flow_error_pct > cmp_petg.controllers["linear"].steady_cruise_flow_error_pct
+    assert cmp_petg.controllers["dual"].cruise_settle_signed_error_pct < 0.0
+    d = cmp_petg.to_dict()
+    assert d["best_rms_controller"] in d["controllers"]
+    assert d["controllers"]["dual"]["net_volume_conservation_error_mm3"] == pytest.approx(0.0, abs=1e-5)

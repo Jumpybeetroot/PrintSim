@@ -1,0 +1,145 @@
+name: Mitsulith (Voron Trident 250 Monolith CNC AWD)
+description: >-
+  Mitsu Makes' Voron Trident 250 Monolith CNC AWD build (Monolith Discord #Mitsulith thread
+  1496885518892273805 & YouTube Q0JCpVwbKdo): 2020 Trident 250 frame stiffened with 1/8 in
+  (3.2 mm) laser-cut 304 stainless steel bolted structural side & rear panels on continuous
+  3 mm aluminum flat-bar spacer strips (6 mm total stack, Printables 1872400/1872387) + 25.4 mm
+  PIR foam insulation + Qidi Plus 4 400W AC PTC rear chamber heater + clear polycarbonate top
+  panel; LDO Monolith CNC 9 mm AWD gantry, Carbonara 20x20 CF X-beam, AirTAC MGN12H X / MGN9H
+  inner Y rails, 9 mm open-loop Gates 2GT belts, 4x LDO-42STH48-2504AH(S45R) @ 24V / 1.6A
+  (BTT Octopus + TMC2209); direct-wired WV-Design Trinity 1.6 unibody in Torofil PC-PBT-GF
+  with CNC Sherpa Mini, Dual Delta 3628 fans, Monolith SLM Al belt clamp, Beacon probe, and
+  Trianglelab Dragon Ace Volcano (100W heater, PT1000).
+architecture: corexy
+frame:
+  width_mm: 410
+  depth_mm: 410
+  height_mm: 450
+  profile: extrusion_2020
+  material: aluminum_6063_t5
+  bracing: none
+  corner_joint_type: blind_joint
+  enclosed_panels: true
+  top_panel: true
+  panel_mounting: bolted_structural
+  panel_material: stainless_304
+  panel_thickness_mm: 3.175
+  panel_spacer_mode: continuous_strip
+  panel_spacer_material: aluminum_6061_t6
+  panel_spacer_thickness_mm: 3.0
+  panel_overrides:
+    top:
+      material: polycarbonate
+      thickness_mm: 3.0
+      mounting: clip_enclosure
+  bolt_panels_to_gantry: true
+  gantry_top_clearance_mm: 110.0
+  chamber_temp_c: 25.0
+  chamber_heater_id: qidi_plus4_400w_ptc
+  chamber_insulation_mm: 25.4
+gantry:
+  hardware_kit: monolith_ldo_cnc_awd
+  drive_mode: awd
+  belt_routing: monolith_short
+  double_shear_pulleys: true
+  bracket_material: aluminum_6061_t6
+  x_beam_profile: cf_tube_20x20_carbonara
+  x_beam_material: carbon_fiber_torsional_45
+  x_rail_profile: mgn12_rail
+  y_rail_profile: mgn9_rail
+  x_rail_mount: front
+  y_rail_mount: inner
+  rail_material: steel_4140
+  rail_block_type: H
+  idler_axial_preload: disc_spring_m5
+  dual_x_rails: false
+  # LDO Monolith CNC 6061 XY-joints (2x 75.9 g) + 2x AirTAC MGN9H carriages (2x 26 g)
+  carriage_mass_g: 204.0
+  belt:
+    type: gt2_9mm
+    core: fiberglass
+    pulley_teeth: 20
+    pitch_mm: 2.0
+    pretension_n: 55.0
+kinematics:
+  build_volume_mm: [250, 250, 250]
+  max_velocity_mm_s: 600
+  max_accel_mm_s2: 20000
+  max_z_velocity_mm_s: 20
+  max_z_accel_mm_s2: 250
+  square_corner_velocity_mm_s: 5.0
+  input_shaper: auto
+  xy_stepper:
+    preset_id: ldo_2504ah_s45r
+    name: Monolith LDO 42STH48-2504AH-S45R (24V / 1.6A TMC2209)
+    holding_torque_nm: 0.55
+    rated_current_a: 2.5
+    run_current_a: 1.6
+    phase_resistance_ohm: 1.2
+    inductance_mh: 1.5
+    steps_per_rev: 200
+    supply_voltage_v: 24.0
+    rotor_inertia_kg_m2: 8.45e-6
+    motor_mass_g: 372
+    insulation_class: H
+  z_stepper:
+    name: NEMA17-42mm Integrated TR8x4
+    holding_torque_nm: 0.45
+    rated_current_a: 1.5
+    inductance_mh: 3.0
+    supply_voltage_v: 24.0
+    rotor_inertia_kg_m2: 5.4e-6
+    motor_mass_g: 290
+toolhead:
+  preset_id: trinity_1_6_dav
+  name: WV-Design Trinity 1.6 (Torofil PC-PBT-GF, Dual 3628, CNC Sherpa Mini, Direct-Wired)
+  total_mass_g: 382.0
+  cog_offset_mm: [0.0, -28.2, 3.6]
+  nozzle_offset_mm: [0.0, -32.74, -81.0]
+  mount_material: pc_pbt_gf_printed
+  body_construction: compact_cage
+  internal_stiffness_n_per_mm: 1350.0
+  z_probe_type: beacon_revh
+  accelerometer_source: probe_beacon
+  belt_plane_z_offset_mm: -0.3
+  cpap_blower_id: none
+  umbilical_type: standard
+  toolhead_board:
+    preset_id: none
+  envelope_mm: [114.3, 62.9, 155.0]
+  hotend:
+    preset_id: trianglelab_dragon_ace_volcano
+    name: Trianglelab Dragon Ace Volcano (100W Heater + PT1000)
+    mount_style: dragon_4bolt_m25
+    structural_stiffness_n_per_mm: 842.0
+    overall_length_mm: 59.4
+    mass_g: 45.0
+    heater_power_w: 100.0
+    block_material: copper_c110
+    block_mass_g: 22.0
+    nozzle_material: copper_c110
+    nozzle_diameter_mm: 0.4
+    melt_zone_length_mm: 34.0
+    heatbreak_material: titanium_grade5
+    heatbreak_length_mm: 11.0
+    heatbreak_wall_mm: 0.45
+    heatbreak_id_mm: 1.9
+    heatsink_thermal_resistance_k_w: 3.1
+    part_cooling_cfm: 20.0
+    max_temp_c: 450
+    ambient_temp_c: 25
+  extruder:
+    type: direct_drive
+    gear_ratio: 6.25
+    max_push_force_n: 70
+    filament_diameter_mm: 1.75
+bed:
+  size_mm: [250, 250]
+  plate_material: mic6_aluminum
+  plate_thickness_mm: 8.0
+  heater_power_w: 450
+  mass_g: 1950
+  z_drive: leadscrew_triple
+  z_rail_profile: mgn12_rail
+  z_leadscrew_type: tr8x4_pom
+  mount_type: trident_3pt_standoffs

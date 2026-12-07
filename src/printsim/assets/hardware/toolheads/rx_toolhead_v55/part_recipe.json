@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "rx_toolhead_v55",
+  "source_cad": "rx-h2sa1-gear-toolhead-5015-v552-4.step",
+  "source_url": "https://www.printables.com/model/1779906-rx-toolhead-v55-using-bambu-h2sa1-gear-h2d-hotend",
+  "regions": [
+    {
+      "label": "rx_toolhead_v55_body",
+      "material_id": "pa12_cf_printed",
+      "fdm_anisotropic": true,
+      "print_parts": [
+        "rx_main_body",
+        "rx_hotend_spacer",
+        "rx_extruder_gearbox",
+        "rx_back_housing",
+        "rx_mgn12h_carriage_right",
+        "rx_mgn12h_carriage_left",
+        "rx_belt_clamp_left",
+        "rx_belt_clamp_right"
+      ]
+    }
+  ],
+  "origin": "MGN12H front carriage bolt-face centre (0,0,0)",
+  "hotend_port_mm": [
+    0.28,
+    -34.42,
+    -1.09
+  ],
+  "hotend_seat": {
+    "nozzle_datum_z_mm": -50.59,
+    "port1_z_max_mm": -1.09
+  },
+  "x_rail_mount": "front",
+  "multi_piece_bolted": true,
+  "duct_bottom_z_mm": -45.49,
+  "target_nozzle_tip_z_mm": -50.59,
+  "source_author": "Raidy (Ray Lenses / raidycv)",
+  "printed_volume_cm3": 137.35,
+  "fastener_volume_cm3": 5.77,
+  "print_settings_source": "Designer OrcaSlicer profile rx-toolhead-v553-orcas-slicer.3mf (Main Body: 6 walls, 8 top / 4 bottom layers, 50% infill; MGN12H Carriage: 8 walls, 8 top / 4 bottom, 50% infill; PA12-CF recommended for H2D)",
+  "build_directions": "Verified from rx-toolhead-v553-orcas-slicer.3mf and RX-Toolhead-Configurator STLs: MGN12H carriage side-down (1,0,0); Main Body, Back Housing, Belt Clamps & Gearbox flat-down (0,1,0)",
+  "fans": [
+    {
+      "id": "part_cooling_5015",
+      "name": "5015 Radial Part Cooling Blower (Front Cover)",
+      "role": "part_cooling",
+      "form_factor": "5015_blower",
+      "printdb_id": "components/fans/gdstime-gdb5015-24v-dual-ball",
+      "mass_g": 24.5,
+      "size_mm": 50.0,
+      "pos_mm": [
+        0.78,
+        -52.96,
+        5.79
+      ],
+      "mount_base_mm": [
+        0.78,
+        -46.16,
+        5.79
+      ],
+      "mount_stiffness_n_per_mm": 120.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "rx_fan_5015"
+      ]
+    },
+    {
+      "id": "heatsink_2510",
+      "name": "2510 Axial Hotend Heatsink Fan (Side)",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/delta-asb02505sha-ay6b",
+      "mass_g": 6.35,
+      "size_mm": 25.0,
+      "pos_mm": [
+        16.98,
+        -33.14,
+        -12.27
+      ],
+      "mount_base_mm": [
+        12.18,
+        -33.14,
+        -12.27
+      ],
+      "mount_stiffness_n_per_mm": 165.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "rx_fan_2510"
+      ]
+    }
+  ]
+}

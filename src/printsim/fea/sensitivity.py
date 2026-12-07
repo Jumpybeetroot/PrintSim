@@ -285,10 +285,14 @@ def _stiffen_hint(group_id: str, role: str, spec: PrinterSpec | None = None) -> 
                     "Main limit: outer frame shear & racking stiffness "
                     "(non-structural or open panels leave frame columns uncoupled in shear)."
                 )
-            if (
-                spec.frame.panel_material not in ("aluminum_5052_sheet", "carbon_fiber_plate")
-                or spec.frame.panel_thickness_mm < 4.0
-            ):
+            _steel_panel = spec.frame.panel_material in ("stainless_304", "steel_1018", "sheet_metal_steel")
+            _stiff_panel = _steel_panel or spec.frame.panel_material in (
+                "aluminum_5052_sheet",
+                "aluminum_6061_t6",
+                "carbon_fiber_plate",
+            )
+            _min_thick = 2.5 if _steel_panel else 4.0
+            if not _stiff_panel or spec.frame.panel_thickness_mm < _min_thick:
                 return (
                     "Main limit: outer frame shear-panel in-plane stiffness, fastener shear stiffness, "
                     "and column bending rigidity."
@@ -355,10 +359,14 @@ def _stiffen_hint(group_id: str, role: str, spec: PrinterSpec | None = None) -> 
     if group_id in ("side_panels", "rear_panel", "top_panel", "enclosure_panels") or role == "panel":
         if not spec.frame.has_any_bolted_panel:
             return "Main limit: outer frame shear-panel coupling (panels are unbolted and carry no frame shear load)."
-        if (
-            spec.frame.panel_material not in ("aluminum_5052_sheet", "carbon_fiber_plate")
-            or spec.frame.panel_thickness_mm < 4.0
-        ):
+        _steel_panel = spec.frame.panel_material in ("stainless_304", "steel_1018", "sheet_metal_steel")
+        _stiff_panel = _steel_panel or spec.frame.panel_material in (
+            "aluminum_5052_sheet",
+            "aluminum_6061_t6",
+            "carbon_fiber_plate",
+        )
+        _min_thick = 2.5 if _steel_panel else 4.0
+        if not _stiff_panel or spec.frame.panel_thickness_mm < _min_thick:
             return "Main limit: outer frame shear-panel in-plane stiffness and panel-to-frame fastener shear stiffness."
         return "Main limit: shear-panel membrane/flexural stiffness and bolted gantry-frame joint compliance."
 

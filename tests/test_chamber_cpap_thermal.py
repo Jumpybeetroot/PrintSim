@@ -302,3 +302,41 @@ def test_hotend_integration_cpap_overhang_and_legacy_backward_compat() -> None:
         "cpap_cooling_notes",
     }
     assert expected_keys.issubset(payload["chamber_cpap"].keys())
+
+
+def test_qidi_plus4_400w_ptc_and_mitsulith_trident_250_spec() -> None:
+    """Qidi Plus 4 400W PTC sits strictly between 100W and 500W heaters; Mitsulith preset evaluates cleanly."""
+    from pathlib import Path
+    from printsim.fea.modal import _frame_mode_fix_hint
+    from printsim.geometry import build_assembly
+
+    rep_100 = simulate_chamber_and_cpap(_enclosed_abs_spec(heater_id="monolith_100w_ptc", insulation_mm=20.0))
+    rep_400 = simulate_chamber_and_cpap(_enclosed_abs_spec(heater_id="qidi_plus4_400w_ptc", insulation_mm=20.0))
+    rep_500 = simulate_chamber_and_cpap(_enclosed_abs_spec(heater_id="monolith_500w_ptc", insulation_mm=20.0))
+
+    assert rep_400.chamber_heater_power_w == 400.0
+    assert rep_100.chamber_steady_temp_c < rep_400.chamber_steady_temp_c < rep_500.chamber_steady_temp_c
+    assert rep_400.chamber_heatup_time_60c_s is not None
+    assert rep_500.chamber_heatup_time_60c_s is not None
+    assert rep_100.chamber_heatup_time_60c_s is not None
+    assert rep_500.chamber_heatup_time_60c_s < rep_400.chamber_heatup_time_60c_s < rep_100.chamber_heatup_time_60c_s
+
+    mitsulith_path = Path(__file__).resolve().parents[1] / "examples" / "mitsulith_trident_250_awd.yaml"
+    spec = PrinterSpec.from_yaml(mitsulith_path)
+    assert spec.frame.chamber_heater_id == "qidi_plus4_400w_ptc"
+    assert spec.frame.panel_material == "stainless_304"
+    assert spec.frame.effective_panel_spacer_mode == "continuous_strip"
+    assert spec.frame.effective_panel_mounting("top") == "clip_enclosure"
+    assert spec.frame.effective_panel_mounting("rear") == "bolted_structural"
+
+    # 3.2 mm 304 stainless panels are recognized as high-stiffness structural metal panels
+    hint = _frame_mode_fix_hint(build_assembly(spec))
+    assert "extrusion bending/torsional stiffness" in hint
+
+    # Active 400W PTC + 25.4 mm PIR reaches >75 C ABS chamber target; passive stays much cooler
+    rep_active = simulate_chamber_and_cpap(spec, bed_target_temp_c=105.0)
+    spec_passive = spec.model_copy(deep=True)
+    spec_passive.frame.chamber_heater_id = "none"
+    rep_passive = simulate_chamber_and_cpap(spec_passive, bed_target_temp_c=105.0)
+    assert rep_active.chamber_steady_temp_c > 75.0
+    assert rep_active.chamber_steady_temp_c > rep_passive.chamber_steady_temp_c + 25.0

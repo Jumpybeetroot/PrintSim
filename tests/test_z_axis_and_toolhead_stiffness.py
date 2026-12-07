@@ -49,6 +49,7 @@ def test_hotend_catalog_presets_and_monotonic_stiffness_spectrum() -> None:
         "e3d_revo_voron",
         "tricorn_long",
         "bambu_x1_hotend",
+        "bambu_h2d_hotend",
         "phaetus_rapido_2_uhf",
         "phaetus_dragon_uhf",
         "tricorn_short",
@@ -494,12 +495,12 @@ def test_api_and_mcp_expose_new_catalogs_and_hotend_overrides() -> None:
     resp = client.get("/api/catalog")
     assert resp.status_code == 200
     payload = resp.json()
-    assert len(payload["hotend_presets"]) == 18
+    assert len(payload["hotend_presets"]) == 19
     assert len(payload["z_drive_mechanisms"]) == 12
     assert len(payload["z_rail_profiles"]) == 7
 
     mcp_cat = dispatch_tool("list_catalog", {})
-    assert len(mcp_cat["hotend_presets"]) == 18
+    assert len(mcp_cat["hotend_presets"]) == 19
     assert len(mcp_cat["z_drive_mechanisms"]) == 12
     assert len(mcp_cat["z_rail_profiles"]) == 7
 
@@ -1347,6 +1348,7 @@ def test_hotend_mass_g_presets_nozzle_cantilever_resonance_and_mass_conservation
         "e3d_volcano": 49.0,
         "e3d_revo_voron": 30.0,
         "bambu_x1_hotend": 26.0,
+        "bambu_h2d_hotend": 38.0,
         "phaetus_dragon_hf": 46.0,
         "phaetus_dragon_uhf": 56.0,
         "phaetus_rapido_2_hf": 50.0,

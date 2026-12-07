@@ -134,7 +134,10 @@ def test_real_world_preset_touchstone_bands_and_catalog_parity() -> None:
         pid = spec.toolhead.hotend.preset_id
         if pid is not None and pid in HOTEND_CATALOG:
             cat = HOTEND_CATALOG[pid]
-            assert spec.toolhead.hotend.heater_power_w == pytest.approx(cat["heater_power_w"])
+            expected_heater_w = (
+                100.0 if yaml_path.stem == "mitsulith_trident_250_awd" else cat["heater_power_w"]
+            )
+            assert spec.toolhead.hotend.heater_power_w == pytest.approx(expected_heater_w)
             assert spec.toolhead.hotend.melt_zone_length_mm == pytest.approx(cat["melt_zone_length_mm"])
             assert spec.toolhead.hotend.block_mass_g == pytest.approx(cat["block_mass_g"])
             assert spec.toolhead.hotend.max_temp_c == pytest.approx(cat["max_temp_c"])

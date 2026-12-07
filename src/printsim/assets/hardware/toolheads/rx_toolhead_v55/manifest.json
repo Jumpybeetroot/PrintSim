@@ -1,0 +1,344 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "rx_toolhead_v55",
+  "name": "Raidy RX Toolhead V5.5 (5015 Blower, Bambu H2S/A1 + H2D, PA12-CF)",
+  "source_cad": "rx-h2sa1-gear-toolhead-5015-v552-4.step",
+  "source_url": "https://www.printables.com/model/1779906-rx-toolhead-v55-using-bambu-h2sa1-gear-h2d-hotend",
+  "baked_at": "2026-12-06T19:00:09Z",
+  "reference_material_id": "pa12_cf_printed",
+  "reference_youngs_modulus_pa": 3311200000.0,
+  "reference_density_kg_m3": 1180.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "element_type": "Tet4",
+  "num_vertices": 22515,
+  "num_elements": 67870,
+  "num_dofs": 67545,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.001161,
+  "mass_kg": 0.094201,
+  "com_mm": [
+    0.648,
+    -12.4642,
+    16.5404
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.28,
+    -34.42,
+    -1.09
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 568.92,
+    "ky": 1369.443,
+    "kz": 748.141
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 344.103,
+    "kry": 1767.797,
+    "krz": 470.333
+  },
+  "fixed_interface_freqs_hz": [
+    564.84,
+    729.06,
+    974.02,
+    1520.6,
+    1667.25,
+    1994.03
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 34818,
+  "visual_bytes": 1622260,
+  "cad_trust_pct": 84,
+  "subparts": [
+    {
+      "id": "rx_main_body",
+      "name": "Rx Main Body",
+      "material_id": "pa12_cf_printed",
+      "mass_g": 30.44,
+      "com_mm": [
+        3.3,
+        -19.86,
+        12.19
+      ],
+      "num_elements": 22708
+    },
+    {
+      "id": "rx_hotend_spacer",
+      "name": "Rx Hotend Spacer",
+      "material_id": "pa12_cf_printed",
+      "mass_g": 0.43,
+      "com_mm": [
+        -0.18,
+        -17.87,
+        -16.53
+      ],
+      "num_elements": 271
+    },
+    {
+      "id": "rx_extruder_gearbox",
+      "name": "Rx Extruder Gearbox",
+      "material_id": "pa12_cf_printed",
+      "mass_g": 17.0,
+      "com_mm": [
+        -0.83,
+        -34.53,
+        30.99
+      ],
+      "num_elements": 12582
+    },
+    {
+      "id": "rx_back_housing",
+      "name": "Rx Back Housing",
+      "material_id": "pa12_cf_printed",
+      "mass_g": 23.6,
+      "com_mm": [
+        -0.85,
+        -1.3,
+        32.94
+      ],
+      "num_elements": 16117
+    },
+    {
+      "id": "rx_mgn12h_carriage_right",
+      "name": "Rx Mgn12H Carriage Right",
+      "material_id": "pa12_cf_printed",
+      "mass_g": 9.27,
+      "com_mm": [
+        12.13,
+        4.02,
+        -6.18
+      ],
+      "num_elements": 6546
+    },
+    {
+      "id": "rx_mgn12h_carriage_left",
+      "name": "Rx Mgn12H Carriage Left",
+      "material_id": "pa12_cf_printed",
+      "mass_g": 10.58,
+      "com_mm": [
+        -11.15,
+        4.29,
+        -5.08
+      ],
+      "num_elements": 7645
+    },
+    {
+      "id": "rx_belt_clamp_left",
+      "name": "Rx Belt Clamp Left",
+      "material_id": "pa12_cf_printed",
+      "mass_g": 1.44,
+      "com_mm": [
+        -14.72,
+        -9.22,
+        0.76
+      ],
+      "num_elements": 1004
+    },
+    {
+      "id": "rx_belt_clamp_right",
+      "name": "Rx Belt Clamp Right",
+      "material_id": "pa12_cf_printed",
+      "mass_g": 1.43,
+      "com_mm": [
+        14.94,
+        -9.29,
+        -0.01
+      ],
+      "num_elements": 997
+    }
+  ],
+  "source_hash": "94bbbb755bca4563705bc263de9ecfc684961b8fe6c9c0fb6dd8d4502fc56fd2",
+  "print_structure": {
+    "model": "skin_infill",
+    "infill_law": {
+      "coefficient": 0.8,
+      "exponent": 1.7
+    },
+    "regions": [
+      {
+        "label": "rx_toolhead_v55_body",
+        "material_id": "pa12_cf_printed",
+        "walls": 6,
+        "top_bottom_layers": 6,
+        "infill_fraction": 0.5,
+        "line_width_mm": 0.45,
+        "layer_height_mm": 0.2,
+        "parts": [
+          {
+            "name": "rx_main_body",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 22708,
+            "skin_fraction": 0.7775,
+            "meshed_volume_cm3": 29.028,
+            "cad_volume_cm3": 32.826,
+            "printed_mass_g": 30.44,
+            "solid_mass_g": 34.25
+          },
+          {
+            "name": "rx_hotend_spacer",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 271,
+            "skin_fraction": 0.9798,
+            "meshed_volume_cm3": 0.371,
+            "cad_volume_cm3": 0.39,
+            "printed_mass_g": 0.43,
+            "solid_mass_g": 0.44
+          },
+          {
+            "name": "rx_extruder_gearbox",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 12582,
+            "skin_fraction": 0.7796,
+            "meshed_volume_cm3": 16.192,
+            "cad_volume_cm3": 18.716,
+            "printed_mass_g": 17.0,
+            "solid_mass_g": 19.11
+          },
+          {
+            "name": "rx_back_housing",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 16117,
+            "skin_fraction": 0.9121,
+            "meshed_volume_cm3": 20.92,
+            "cad_volume_cm3": 20.75,
+            "printed_mass_g": 23.6,
+            "solid_mass_g": 24.69
+          },
+          {
+            "name": "rx_mgn12h_carriage_right",
+            "build_dir": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "num_elements": 6546,
+            "skin_fraction": 0.8561,
+            "meshed_volume_cm3": 8.464,
+            "cad_volume_cm3": 8.458,
+            "printed_mass_g": 9.27,
+            "solid_mass_g": 9.99
+          },
+          {
+            "name": "rx_mgn12h_carriage_left",
+            "build_dir": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "num_elements": 7645,
+            "skin_fraction": 0.8334,
+            "meshed_volume_cm3": 9.78,
+            "cad_volume_cm3": 9.648,
+            "printed_mass_g": 10.58,
+            "solid_mass_g": 11.54
+          },
+          {
+            "name": "rx_belt_clamp_left",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 1004,
+            "skin_fraction": 0.8671,
+            "meshed_volume_cm3": 1.307,
+            "cad_volume_cm3": 1.042,
+            "printed_mass_g": 1.44,
+            "solid_mass_g": 1.54
+          },
+          {
+            "name": "rx_belt_clamp_right",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 997,
+            "skin_fraction": 0.893,
+            "meshed_volume_cm3": 1.285,
+            "cad_volume_cm3": 1.043,
+            "printed_mass_g": 1.43,
+            "solid_mass_g": 1.52
+          }
+        ]
+      }
+    ]
+  },
+  "hotend_seat": {
+    "nozzle_datum_z_mm": -50.59,
+    "port1_z_max_mm": -1.09
+  },
+  "fans": [
+    {
+      "id": "part_cooling_5015",
+      "name": "5015 Radial Part Cooling Blower (Front Cover)",
+      "role": "part_cooling",
+      "form_factor": "5015_blower",
+      "printdb_id": "components/fans/gdstime-gdb5015-24v-dual-ball",
+      "mass_g": 24.5,
+      "size_mm": 50.0,
+      "pos_mm": [
+        0.78,
+        -52.96,
+        5.79
+      ],
+      "mount_base_mm": [
+        0.78,
+        -46.16,
+        5.79
+      ],
+      "mount_stiffness_n_per_mm": 120.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "rx_fan_5015"
+      ]
+    },
+    {
+      "id": "heatsink_2510",
+      "name": "2510 Axial Hotend Heatsink Fan (Side)",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/delta-asb02505sha-ay6b",
+      "mass_g": 6.35,
+      "size_mm": 25.0,
+      "pos_mm": [
+        16.98,
+        -33.14,
+        -12.27
+      ],
+      "mount_base_mm": [
+        12.18,
+        -33.14,
+        -12.27
+      ],
+      "mount_stiffness_n_per_mm": 165.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "rx_fan_2510"
+      ]
+    }
+  ]
+}

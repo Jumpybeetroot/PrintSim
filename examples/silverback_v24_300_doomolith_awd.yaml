@@ -1,0 +1,149 @@
+name: Silverback (V2.7611) 300 - Doomolith AWD 9mm
+description: >-
+  komikaze's Voron 2.4 300 (Silverback V2.7611) overhaul to a Doomolith AWD 9 mm build
+  (Monolith Discord thread 1444167462643044372, Nov 2025 - Nov 2026): Fabreeko Badger Box 4040
+  DoomCube frame (rounded 4040 verticals + notched 4040 horizontals + flush 2020 door), Xometry
+  0.188 in (4.76 mm) powder-coated 5052 Al structural left/right side panels, melamine acoustic
+  and thermal foam insulation, top-mounted electronics (Octopus Pro + 4x external TMC5160 Plus +
+  350W 48V & 200W 24V Meanwell UHP + upper Z drives), Monolith CNC AWD 9 mm gantry + CNC Z joints,
+  4x OMC 17HS19-2504S-H-V1 (S55) motors @ 48 V, Carbonara 20x20 CF X-beam with Ti hardware,
+  Fabreeko/ULS Lightweight Drilled MGN12H 350 mm X-rail (scale-weighed 206 g, Z1, -68 g vs
+  274 g Berserker), matched MGN9H Y rails, dual-carriage BST MGN9 Z rails, 9 mm closed-loop
+  Gates EPDM 2GT belts, and A4T + WWG2 + Vitalii 9 mm CNC carriage + Dragon Ace + Beacon Rev H
+  + Nitehawk-36 (Chube Compact / Aire Fuego planned for 80 C chamber).
+architecture: corexy
+frame:
+  width_mm: 500
+  depth_mm: 500
+  height_mm: 500
+  profile: extrusion_4040
+  upright_profile: extrusion_4040
+  material: aluminum_6063_t5
+  bracing: none
+  corner_joint_type: blind_joint
+  enclosed_panels: true
+  top_panel: true
+  panel_mounting: clip_enclosure
+  panel_material: polycarbonate
+  panel_thickness_mm: 3.0
+  panel_overrides:
+    left:
+      material: aluminum_5052_sheet
+      thickness_mm: 4.76
+      mounting: bolted_structural
+    right:
+      material: aluminum_5052_sheet
+      thickness_mm: 4.76
+      mounting: bolted_structural
+  gantry_top_clearance_mm: 120.0
+  chamber_insulation_mm: 12.7
+  chamber_temp_c: 25.0
+gantry:
+  hardware_kit: monolith_ldo_cnc_awd
+  drive_mode: awd
+  belt_routing: monolith_short
+  double_shear_pulleys: true
+  bracket_material: aluminum_6061_t6
+  x_beam_profile: cf_tube_20x20_carbonara
+  x_beam_material: carbon_fiber_torsional_45
+  cf_rail_mounting: two_wall_clamped_inserts
+  # Scale-weighed 206 g Fabreeko/ULS Lightweight Drilled MGN12H 350 mm rail (-68 g vs 274 g Berserker)
+  x_rail_profile: mgn12_hollow_rail
+  y_rail_profile: mgn9_rail
+  x_rail_mount: front
+  y_rail_mount: inner
+  rail_material: steel_4140
+  rail_preload: Z1
+  rail_block_type: H
+  idler_axial_preload: disc_spring_m5
+  dual_x_rails: false
+  # LDO Monolith CNC 6061 XY-joints + MGN9H pair (210 g dressed real; 224 + 42 Al - 56 MGN9H)
+  carriage_mass_g: 224.0
+  z_joint_type: double
+  z_joint_material: milled
+  belt:
+    type: gt2_9mm
+    core: fiberglass
+    pulley_teeth: 20
+    pitch_mm: 2.0
+    pretension_n: 65.0
+kinematics:
+  build_volume_mm: [300, 300, 300]
+  max_velocity_mm_s: 650
+  max_accel_mm_s2: 20000
+  max_z_velocity_mm_s: 20
+  max_z_accel_mm_s2: 250
+  square_corner_velocity_mm_s: 5.0
+  input_shaper: auto
+  xy_stepper:
+    preset_id: stepperonline_2504s
+    name: OMC 17HS19-2504S-H-V1 (S55, 48V TMC5160 Plus)
+    holding_torque_nm: 0.55
+    rated_current_a: 2.5
+    run_current_a: 2.2
+    phase_resistance_ohm: 1.25
+    inductance_mh: 1.7
+    steps_per_rev: 200
+    supply_voltage_v: 48.0
+    rotor_inertia_kg_m2: 6.8e-6
+    motor_mass_g: 390
+    insulation_class: H
+  z_stepper:
+    name: NEMA17-48mm Belted Z (TMC2209)
+    holding_torque_nm: 0.55
+    rated_current_a: 1.5
+    inductance_mh: 3.0
+    supply_voltage_v: 24.0
+    rotor_inertia_kg_m2: 6.8e-6
+    motor_mass_g: 350
+toolhead:
+  preset_id: a4t_beacon
+  name: A4T + WWG2 + Vitalii 9mm CNC Carriage + Dragon Ace + Beacon Rev H
+  total_mass_g: 298.0
+  cog_offset_mm: [0.0, -37.0, 8.0]
+  nozzle_offset_mm: [0.0, -47.35, -54.52]
+  mount_material: aluminum_6061_t6
+  body_construction: compact_cage
+  internal_stiffness_n_per_mm: 1150.0
+  z_probe_type: beacon_revh
+  accelerometer_source: probe_beacon
+  umbilical_type: can_umbilical
+  toolhead_board:
+    preset_id: nitehawk_36
+  envelope_mm: [70.0, 70.0, 73.0]
+  hotend:
+    preset_id: trianglelab_dragon_ace_volcano
+    name: Trianglelab Dragon Ace
+    mount_style: dragon_4bolt_m25
+    structural_stiffness_n_per_mm: 842.0
+    overall_length_mm: 59.4
+    mass_g: 45.0
+    heater_power_w: 70.0
+    block_material: copper_c110
+    block_mass_g: 22.0
+    nozzle_material: copper_c110
+    nozzle_diameter_mm: 0.4
+    melt_zone_length_mm: 34.0
+    heatbreak_material: titanium_grade5
+    heatbreak_length_mm: 11.0
+    heatbreak_wall_mm: 0.45
+    heatbreak_id_mm: 1.9
+    heatsink_thermal_resistance_k_w: 3.1
+    part_cooling_cfm: 14.0
+    max_temp_c: 450
+    ambient_temp_c: 25
+  extruder:
+    type: direct_drive
+    gear_ratio: 9.0
+    max_push_force_n: 75
+    filament_diameter_mm: 1.75
+bed:
+  size_mm: [300, 300]
+  plate_material: mic6_aluminum
+  plate_thickness_mm: 8.0
+  heater_power_w: 750
+  mass_g: 2800
+  z_drive: belted_quad_z
+  z_rail_profile: mgn9_rail
+  z_leadscrew_type: gt2_9mm_z_belt
+  mount_type: floating_4pt

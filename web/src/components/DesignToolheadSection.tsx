@@ -571,6 +571,26 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
       "Official MonkeyBonkey22/P4T v1.4 STEP (87.2 cm³ PET-CF unibody + 4.8 cm³ Orbiter 2 braces = 102.3 g printed + 1.1 g A4T fan inserts) + Monolith SLM Al belt clamp (6.6 g, up to 12 mm belts) + 10°-tilted Orbiter v2.0 (135 g, 7.5:1) + dual 4010 blowers (24 g) + rear 2510 HEF (6.4 g) + Beacon/Cartographer (3.5 g) + fasteners (35.7 g) + HIWIN MGN12H (54 g) = 369 g on-rail excl. hotend (414 g dressed w/ 45 g DAV; 432 g w/ 63 g Chube Compact on shared Z -76.0 mm datum).",
   },
   {
+    preset_id: "rx_toolhead_v55",
+    extruder_max_push_force_n: 75,
+    name: "RX Toolhead V5.5 (5015 Blower, Bambu H2S/H2D, PA12-CF)",
+    total_mass_g: 328,
+    cog_offset_mm: [1.4, -38.1, 14.5],
+    nozzle_offset_mm: [0.28, -57.42, -50.59],
+    mount_material: "pa12_cf_printed",
+    body_construction: "compact_cage",
+    internal_stiffness_n_per_mm: 578,
+    z_probe_type: "static_eddy",
+    belt_plane_z_offset_mm: 0,
+    cpap_blower_id: "none",
+    extruder_type: "direct_drive",
+    extruder_gear_ratio: 5.89,
+    default_hotend_preset_id: "bambu_h2d_hotend",
+    envelope_mm: [57.3, 93.2, 141.6],
+    default_hardware_summary:
+      "Official Raidy RX Toolhead V5.5 STEP (Printables #1779906): 137.4 cm³ printed PA12-CF/ABS chassis (~115 g) + Bambu H2S/A1 9:53 helical extruder & P1S/X1C motor (92 g) + single 5015 blower (24.5 g) + side 2510 HEF (6.4 g) + rear EBB36 (13 g) + Eddy/Beacon/Cartographer probe (5.5 g) + fasteners/magnets (17.6 g) + HIWIN MGN12H (54 g) = 328 g on-rail excl. hotend (scale-weighed 312 g off-rail dressed / 366 g on-rail dressed w/ 38 g Bambu H2D hotend).",
+  },
+  {
     preset_id: "uap_v6",
     extruder_max_push_force_n: 60,
     name: "UAP V6 CPAP (Smolboi, Sherpa 5:1 + SLM Clamp)",
@@ -1272,6 +1292,7 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                       { id: "lgx_lite_v2", name: "Bondtech LGX Lite V2", mass_g: 147 },
                       { id: "cw2_integrated", name: "Voron Clockwork 2 (Integrated)", mass_g: 140 },
                       { id: "monolith_worm_integrated", name: "Monolith 37:2 Double-Start Worm (Integrated)", mass_g: 96 },
+                      { id: "bambu_h2s_integrated", name: "Bambu Lab H2S / A1 Helical Extruder (Integrated)", mass_g: 92 },
                       { id: "bowden_remote", name: "Remote Bowden Extruder", mass_g: 0 },
                     ]).map((ext) => (
                       <option key={ext.id} value={ext.id}>

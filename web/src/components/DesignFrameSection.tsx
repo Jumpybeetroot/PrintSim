@@ -3057,6 +3057,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
           >
             <option value="none">None (Passive)</option>
             <option value="monolith_100w_ptc">Monolith 100W 24V PTC</option>
+            <option value="qidi_plus4_400w_ptc">Qidi Plus 4 400W AC PTC</option>
             <option value="monolith_500w_ptc">Monolith 500W AC PTC</option>
           </select>
         </div>

@@ -3690,6 +3690,2261 @@ machines:
       msg 1543680452034957452) on the 4040/2040 frame with loose 10 mm EPDM belts (msg
       1545213046497091704). Very clean low-damping X peak (w0=149.9 Hz, zeta=0.029).
 
+  - id: brazuka_v24_300_4040_awd_monolith
+    name: Brazuka 4040/4020 V2.4 300 Monolith AWD + Carbonara + Monolith TH
+    tier: 1
+    evidence: klipper_graph  # resonances_x_2026-02-21-152420.png & resonances_y_2026-02-21-155706.png (leozuka/Voron24Configs; Y also posted msg 1556690213164556298)
+    firmware:
+      name: kalico  # Kalico bleeding-edge-v2 (all 9 smoothers + MPC + high_precision_step_compress in printer.cfg)
+      run_date: 2026-02-21
+      pick_rule: kalico
+      shaper_ei_defs: polynomial  # Y fit ratios: EI/MZV = 126.6/103.8 = 1.220, 2HUMP_EI/MZV = 161.8/103.8 = 1.559
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+    architecture: corexy
+    base_preset: voron_monolith_awd.yaml
+    overrides:
+      frame:
+        width_mm: 480  # DoomCube 4040/4020 preserving the 420 mm inner V2.4 300 gantry cavity (msg 1317579361133793444)
+        depth_mm: 480
+        height_mm: 520
+        profile: extrusion_2040  # 4020 horizontals + 4040 corner uprights (thread title & opening CAD)
+        upright_profile: extrusion_4040
+        corner_joint_type: corner_cube
+        feet_type: hula_feet  # HULA v1.0 feet (msgs 1350429906240278568 & 1566203326305927332; visible 20261005_154329.jpg)
+        enclosed_panels: true
+        top_panel: false  # Double-glazed 3 mm + 3 mm PC top w/ 10 mm airgap (msg 1401232344597270728)
+        panel_mounting: clip_enclosure  # PC rear panel (confirmed msg 1568663667459891362)
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_spacer_mode: soft_gasket  # 3 mm neoprene gaskets between Al side panels and frame (msgs 1401232344597270728 & 1568702295468679380)
+        panel_spacer_thickness_mm: 3.0
+        panel_overrides:
+          left: {material: aluminum_5052_sheet, thickness_mm: 4.0, mounting: bolted_structural}
+          right: {material: aluminum_5052_sheet, thickness_mm: 4.0, mounting: bolted_structural}
+        chamber_insulation_mm: 13.0  # 10 mm cork + 3 mm neoprene on sides (msg 1401232344597270728)
+        chamber_temp_c: 25.0  # test temperature not stated; room temp assumed
+      gantry:
+        hardware_kit: monolith_ldo_cnc_awd  # Beta LDO CNC Milled Monolith 9 mm AWD kit (msgs 1418214417245405345, 1450557396706398341; photos 20261001_212040.jpg & 20261005_154329.jpg)
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: aluminum_6061_t6
+        x_beam_profile: cf_tube_20x20_carbonara  # Carbonara CF X-beam (creator's own build; photos 20250920_122232.jpg & 20261001_212040.jpg)
+        cf_rail_mounting: two_wall_clamped_inserts
+        x_rail_profile: mgn12_hollow_rail  # Lightened hollow MGN12H front X-rail visually verified on 20250920_122232.jpg
+        y_rail_profile: mgn9_rail
+        carriage_mass_g: 224.0  # LDO CNC + MGN9H dressed pair = 210 g real (224 + 42 Al delta - 56 MGN9H delta)
+        idler_axial_preload: disc_spring_m5
+        z_joint_type: single  # Single MGN9H Z-joint visible on 20261005_154329.jpg; CW confirms V2 MGN9 Z carriages (msg 1568737888814759937)
+        z_joint_material: milled  # LDO CNC Monolith milled V2.4 Z-joints
+        belt:
+          type: gt3_9mm  # Gates PowerGrip GT3 LL-2MGT 9 mm EPDM visually verified on 20250920_122232.jpg & 20261001_212040.jpg; belt_tension.cfg belt_width=9; msg 1556692954951979192
+          core: fiberglass
+          pulley_teeth: 20  # rotation_distance: 40 in printer.cfg
+          pretension_n: 75.0  # ASSUMED high 9 mm AWD tension (~17 lbf; exact Hz/lbf unstated in thread/repo)
+      kinematics:
+        build_volume_mm: [300, 300, 250]  # position_max: 300 / 305 / 250 in printer.cfg
+        square_corner_velocity_mm_s: 25.0  # printer.cfg square_corner_velocity: 25
+        shaper_accel_per_hz_mm_s2: 100.0  # printed on both calibrate_shaper.py graphs (accels_per_hz: 100.0)
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r  # LDO-42STH48-2504AH (printer.cfg + 20261005_154329.jpg)
+          run_current_a: 2.5  # [tmc5160 stepper_x/x1/y/y1] run_current: 2.5, sense_resistor: 0.022
+          supply_voltage_v: 48.0  # 48 VDC MeanWell PSU in top electronics bay (20250306_020501.jpg)
+      toolhead:
+        preset_id: monolith_toolhead_cpap  # Monolith SLM AlSi10Mg CPAP toolhead (20250920_122232.jpg, 20261001_212040.jpg, msg 1450556844786585682)
+        board_preset_id: "none"  # Rail-mounted EBB36 via Lab4450 CNC mount (rail_mounted_ebb.cfg, msg 1348987581219737690)
+        total_mass_g: 233.0  # 218 g BOM V0.20 + 15 g LDO-36STH20 integrated-worm stepper (37:1 worm + plastic gear, printer.cfg & msg 1465609755472166934)
+        z_probe_type: beacon_revh  # Beacon RevH (printer.cfg y_offset: 18)
+        accelerometer_source: probe_beacon
+        cpap_blower_id: wm9290_24v  # WS9290 CPAP blower (Brazuka's picks sheet + printer.cfg 10 kHz PWM [fan])
+        hotend:
+          preset_id: monolith_50mm_hf  # Monolith SF 45 mm + V6 100 W PT1000 hotend (MPC block_heat_capacity 19.51 J/K, 72 mm3/s on 0.4 mm, msg 1418951598251446414)
+      bed:
+        size_mm: [300, 300]
+        z_drive: belted_quad_z  # Voron 2.4 flying gantry (QGL + 4x 80:16 Z belts in printer.cfg)
+        z_rail_profile: mgn9_rail
+    measured:  # Kalico bleeding-edge-v2 calibrate_shaper.py, 2026-02-21, ApH=100.0, max_freq=200 Hz (unpinned)
+      x_freq_hz: 159.6
+      x_shaper: SMOOTH_EI
+      x_max_accel_mm_s2: 64200
+      x_recommended: SMOOTH_EI
+      x_fits:  # resonances_x_2026-02-21-152420.png (resonances_x_20260221_152059.csv)
+        SMOOTH_ZV: {freq_hz: 25.2, vibrations_pct: 0.1, smoothing: 0.26, max_accel_mm_s2: 2300}
+        SMOOTH_MZV: {freq_hz: 160.8, vibrations_pct: 0.6, smoothing: 0.01, max_accel_mm_s2: 73600}
+        SMOOTH_EI: {freq_hz: 159.6, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 64200}
+        SMOOTH_2HUMP_EI: {freq_hz: 160.9, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 62400}
+        SMOOTH_ZVD_EI: {freq_hz: 184.6, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 55800}
+        SMOOTH_SI: {freq_hz: 161.1, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 62100}
+        MZV: {freq_hz: 160.8, vibrations_pct: 1.2, smoothing: 0.01, max_accel_mm_s2: 76200}
+        EI: {freq_hz: 190.2, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 65900}
+        2HUMP_EI: {freq_hz: 173.2, vibrations_pct: 0.1, smoothing: 0.02, max_accel_mm_s2: 31800}
+      y_freq_hz: 104.2
+      y_shaper: SMOOTH_MZV
+      y_max_accel_mm_s2: 30900
+      y_recommended: SMOOTH_MZV
+      y_fits:  # resonances_y_2026-02-21-155706.png (resonances_y_20260221_155344.csv; msg 1556690213164556298)
+        SMOOTH_ZV: {freq_hz: 105.6, vibrations_pct: 0.9, smoothing: 0.02, max_accel_mm_s2: 40000}
+        SMOOTH_MZV: {freq_hz: 104.2, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 30900}
+        SMOOTH_EI: {freq_hz: 106.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 28700}
+        SMOOTH_2HUMP_EI: {freq_hz: 107.1, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 27700}
+        SMOOTH_ZVD_EI: {freq_hz: 120.2, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 23700}
+        SMOOTH_SI: {freq_hz: 106.7, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 27200}
+        MZV: {freq_hz: 103.8, vibrations_pct: 0.1, smoothing: 0.02, max_accel_mm_s2: 31700}
+        EI: {freq_hz: 126.6, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 29200}
+        2HUMP_EI: {freq_hz: 161.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 27700}
+    source: "Monolith Discord #Brazuka's 4040 + 4020 AWD build (Brazuka, 2026-02-21 graphs in leozuka/Voron24Configs, Y posted msg 1556690213164556298); 20261206_brazuka_4040_4020_awd_build.json"
+    notes: >-
+      Voron 2.4 300 flying gantry in DoomCube 4040/4020 frame with top electronics bay (Octopus Pro + RPi +
+      4x external BTT TMC5160T Pro + 48 V / 24 V PSUs), 4 mm bolted Al 5052 side panels with 10 mm cork + 3 mm
+      neoprene gaskets, PC rear panel, double-glazed PC top/bottom, double-glazed tempered glass front door,
+      HULA v1.0 feet, beta LDO CNC Milled Monolith 9 mm AWD kit, Carbonara CF X-beam + lightened hollow MGN12H
+      front X-rail, MGN9H Y/Z rails, single milled V2.4 Z-joints, Gates PowerGrip GT3 LL-2MGT 9 mm EPDM
+      fiberglass belts (tension ASSUMED 75 N; exact Hz/lbf unstated), 4x LDO-42STH48-2504AH @ 2.5 A / 48 V,
+      rail-mounted EBB36, Monolith SLM AlSi10Mg CPAP toolhead (37:1 worm, LDO-36STH20, WS9290 CPAP, Beacon
+      RevH) + Monolith SF 45 mm + V6 100 W PT1000 hotend (MPC block_heat_capacity 19.51 J/K, 72 mm3/s SF /
+      77 mm3/s dual CHT). Back-to-back repeatability on 2026-02-21: 15:17/15:18 (X SMOOTH_EI 156.2 / MZV 159.2,
+      Y SMOOTH_MZV 104.4 / MZV 104.0) vs 15:24/15:57 above. Later 2026-10-04 runs degraded to X MZV 143.6 / Y
+      SMOOTH_MZV 97.0 after 1k+ hours (ringing at 25k, msg 1556304859463024701), and by 2026-10-20 he switched
+      to dderg milled XY joints with a rail-offcut CoM counterweight (msg 1562114806767423620).
+
+  - id: komikaze_trident_300_berzerker_rail
+    name: "Voron Trident 300 2WD + Berserker MGN12H 274g X-Rail (komikaze A/B control)"
+    tier: 1
+    evidence: shaketune_graph  # Berz_Rail_inputshaper_20260331_015223_axis_X/Y.png, msgs 1488377885709308096 & 1488378592122503358
+    firmware:
+      name: klipper
+      run_date: 2026-03-31
+      test_max_freq_hz: 135
+      shaper_ei_defs: polynomial  # Y 3HUMP_EI/MZV = 74.6/37.8 = 1.974, 2HUMP_EI/MZV = 59.4/37.8 = 1.571
+      tool: shaketune  # v6.0.0 SWEEPING ApH 60.0
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure  # Basic PC panels, no structural panels (msg 1488377514685628466)
+      gantry:
+        hardware_kit: voron_stock_printed
+        drive_mode: 2wd
+        x_beam_profile: extrusion_2020
+        x_rail_profile: mgn12_rail  # Scale-weighed HoneyBadger Berserker BSRK-LR12H-350 = 274 g (msgs 1484385429724725388 & 1488377514685628466)
+        y_rail_profile: mgn9_rail   # Berzerker MGN9 Y rails
+        belt:
+          type: gt2_6mm
+          pretension_n: 9.0  # Unstated numeric pluck; stock Voron 110 Hz (9.0 N) assumed, matched across both A/B runs
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 60.0  # Mode: SWEEPING -- ApH: 60.0 [sweeping period: 1.2 s - accel: 400.0 mm/s^2]
+        shaper_pulse_only: false
+        square_corner_velocity_mm_s: 5.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + KutteR + Miro Extruder + Vitalii CNC SB/Xol + Beacon Rev D + NH36"
+        # a4t_beacon base 298 g (excl. hotend & NH36) + 16 g Miro (150 vs 134 g WW-BMG) + 15 g KutteR - 4 g carriage = 325 g
+        total_mass_g: 325.0
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -50.0]
+        mount_material: aluminum_6061_t6  # Vitalii CNC SB/Xol carriage mount
+        umbilical_type: can_umbilical
+        z_probe_type: static_eddy  # Beacon Rev D (no ADXL)
+        accelerometer_source: toolhead_board  # NH36 onboard ADXL explicitly stated (msg 1488377514685628466)
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: phaetus_rapido_2_hf  # OG Phaetus Rapido 1 HF (50.5 g, same envelope/mass as Rapido 2 HF)
+    measured:
+      x_freq_hz: 59.2
+      x_shaper: MZV
+      x_max_accel_mm_s2: 10350
+      x_recommended: MZV
+      x_peak_hz: 61.9
+      # x_damping_ratio: 0.112 omitted from single-peak damping check (merged split double peak ~54.3 Hz + 61.9 Hz above P_max/sqrt(2))
+      x_fits:
+        ZV: {freq_hz: 63.4, vibrations_pct: 7.9, smoothing: 0.045, max_accel_mm_s2: 15720}
+        MZV: {freq_hz: 59.2, vibrations_pct: 1.1, smoothing: 0.058, max_accel_mm_s2: 10350}
+        EI: {freq_hz: 57.8, vibrations_pct: 0.1, smoothing: 0.099, max_accel_mm_s2: 6090}
+        2HUMP_EI: {freq_hz: 90.4, vibrations_pct: 0.0, smoothing: 0.069, max_accel_mm_s2: 8650}
+        3HUMP_EI: {freq_hz: 110.8, vibrations_pct: 0.0, smoothing: 0.072, max_accel_mm_s2: 8280}
+      y_freq_hz: 37.8
+      y_shaper: MZV  # Matched to ULS LW variant MZV for apples-to-apples A/B comparison; firmware picked EI @ 48.0 Hz (4190 vs 4180)
+      y_max_accel_mm_s2: 4180
+      y_recommended: EI
+      y_peak_hz: 37.1
+      y_damping_ratio: 0.057
+      y_fits:
+        ZV: {freq_hz: 39.4, vibrations_pct: 5.8, smoothing: 0.100, max_accel_mm_s2: 5990}
+        MZV: {freq_hz: 37.8, vibrations_pct: 0.6, smoothing: 0.144, max_accel_mm_s2: 4180}
+        EI: {freq_hz: 48.0, vibrations_pct: 0.6, smoothing: 0.143, max_accel_mm_s2: 4190}
+        2HUMP_EI: {freq_hz: 59.4, vibrations_pct: 0.0, smoothing: 0.160, max_accel_mm_s2: 3760}
+        3HUMP_EI: {freq_hz: 74.6, vibrations_pct: 0.0, smoothing: 0.158, max_accel_mm_s2: 3800}
+    source: "Monolith Discord Silverback thread (komikaze, 2026-03-31 01:52, msgs 1488377514685628466 / 1488377885709308096 / 1488378592122503358; 20261206_silverback_doomolith_awd_and_uls_rail_ab.json)"
+    notes: >-
+      Baseline control run of komikaze's 2026-03-31 controlled same-day X-rail swap on his stock Voron Trident 300 2WD:
+      printed Trident gantry, 2020 Al X-beam, 274 g scale-weighed HoneyBadger Berserker BSRK-LR12H-350 MGN12H X-rail,
+      Berzerker MGN9 Y rails, PC panels, A4T + OG Rapido + KutteR + Miro Extruder + Vitalii CNC SB/Xol carriage +
+      Beacon Rev D (no ADXL) + NH36 onboard ADXL. Belts tensioned to match the ULS lightweight rail run 2 hours later.
+
+  - id: komikaze_trident_300_uls_lw_rail
+    name: "Voron Trident 300 2WD + Fabreeko/ULS LW MGN12H 206g X-Rail (komikaze A/B variant)"
+    tier: 1
+    evidence: shaketune_graph  # LW_Rail_inputshaper_20260331_034749_axis_X/Y.png, msgs 1488377885709308096 & 1488378592122503358
+    firmware:
+      name: klipper
+      run_date: 2026-03-31
+      test_max_freq_hz: 135
+      shaper_ei_defs: polynomial
+      tool: shaketune  # v6.0.0 SWEEPING ApH 60.0
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+      gantry:
+        hardware_kit: voron_stock_printed
+        drive_mode: 2wd
+        x_beam_profile: extrusion_2020
+        x_rail_profile: mgn12_hollow_rail  # Models scale-weighed 206 g Fabreeko/ULS Lightweight Drilled MGN12H 350 mm (-68 g vs 274 g Berserker, Z1)
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_6mm
+          pretension_n: 9.0  # Matched to control run belt tension (stock Voron 110 Hz default)
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 60.0
+        shaper_pulse_only: false
+        square_corner_velocity_mm_s: 5.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + KutteR + Miro Extruder + Vitalii CNC SB/Xol + Beacon Rev D + NH36"
+        total_mass_g: 325.0
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -50.0]
+        mount_material: aluminum_6061_t6
+        umbilical_type: can_umbilical
+        z_probe_type: static_eddy
+        accelerometer_source: toolhead_board
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: phaetus_rapido_2_hf
+    measured:
+      x_freq_hz: 58.6
+      x_shaper: MZV
+      x_max_accel_mm_s2: 10170
+      x_recommended: MZV
+      x_peak_hz: 54.3
+      # x_damping_ratio: 0.122 omitted from single-peak damping check (merged split double peak 54.3 Hz + ~61.5 Hz above P_max/sqrt(2))
+      x_fits:
+        ZV: {freq_hz: 62.8, vibrations_pct: 9.9, smoothing: 0.046, max_accel_mm_s2: 15480}
+        MZV: {freq_hz: 58.6, vibrations_pct: 1.3, smoothing: 0.059, max_accel_mm_s2: 10170}
+        EI: {freq_hz: 58.6, vibrations_pct: 0.2, smoothing: 0.096, max_accel_mm_s2: 6270}
+        2HUMP_EI: {freq_hz: 89.0, vibrations_pct: 0.0, smoothing: 0.072, max_accel_mm_s2: 8390}
+        3HUMP_EI: {freq_hz: 108.2, vibrations_pct: 0.0, smoothing: 0.076, max_accel_mm_s2: 7890}
+      y_freq_hz: 39.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 4490
+      y_recommended: MZV
+      y_peak_hz: 38.8
+      y_damping_ratio: 0.054
+      y_fits:
+        ZV: {freq_hz: 41.0, vibrations_pct: 7.2, smoothing: 0.093, max_accel_mm_s2: 6480}
+        MZV: {freq_hz: 39.2, vibrations_pct: 0.7, smoothing: 0.134, max_accel_mm_s2: 4490}
+        EI: {freq_hz: 47.2, vibrations_pct: 0.0, smoothing: 0.148, max_accel_mm_s2: 4050}
+        2HUMP_EI: {freq_hz: 60.8, vibrations_pct: 0.0, smoothing: 0.152, max_accel_mm_s2: 3940}
+        3HUMP_EI: {freq_hz: 76.4, vibrations_pct: 0.0, smoothing: 0.151, max_accel_mm_s2: 3980}
+    source: "Monolith Discord Silverback thread (komikaze, 2026-03-31 03:47, msgs 1488377885709308096 / 1488378592122503358 / 1488378788638232666; 20261206_silverback_doomolith_awd_and_uls_rail_ab.json)"
+    notes: >-
+      Same-day variant (~2 hours after Berserker control, belts matched to same tension) swapping ONLY the X-rail
+      from 274 g Berserker MGN12H to 206 g Fabreeko/ULS Lightweight Drilled MGN12H (-68 g, -24.8%, Z1 preload).
+      Y MZV lifted 37.8 -> 39.2 Hz (+3.7%, +7.4% accel: 4,180 -> 4,490 mm/s^2; Y ZV 39.4 -> 41.0 Hz +4.1%; Y w0
+      37.1 -> 38.8 Hz +4.6%), while X MZV stayed invariant (59.2 -> 58.6 Hz, -1.0%; X-rail is stationary on X moves).
+
+  - id: komikaze_silverback_v24_300_baseline
+    name: "Voron 2.4 300 Silverback Pre-Conversion Baseline (komikaze, CNC 2WD + CF Tube + A4T)"
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20251128_214713_axis_X/Y.png, msg 1444171076383932507
+    firmware:
+      name: klipper
+      run_date: 2025-11-28
+      test_max_freq_hz: 135
+      shaper_ei_defs: closed_form  # X EI/MZV = 72.8/61.0 = 1.193, 2HUMP_EI/MZV = 92.4/61.0 = 1.515, 3HUMP_EI/MZV = 114.0/61.0 = 1.869
+      tool: shaketune  # v5.1.1 SWEEPING ApH 60.0
+    architecture: corexy
+    base_preset: corexy_voron_style.yaml
+    overrides:
+      gantry:
+        hardware_kit: siboor_cnc_2wd  # CNC Al A/B mounts + CNC Al XY joints visible on PXL_20251128_231912560.jpg
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20x1_5  # ChaoticLabs hollow CF tube X-beam visible on PXL_20251128_231912560.jpg (msg 1450099217149333656)
+        x_beam_material: carbon_fiber_tube
+        belt:
+          type: gt2_6mm
+          pretension_n: 11.0  # Unstated numeric pluck; standard 6 mm V2.4 tension assumed
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 60.0  # Mode: SWEEPING -- ApH: 60.0 [sweeping period: 1.2 s - accel: 400.0 mm/s^2]
+        shaper_pulse_only: false
+        square_corner_velocity_mm_s: 5.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + WWG2 + Dragon Ace + Beacon Rev H + Nitehawk-36"
+        total_mass_g: 298.0
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 61.0
+      x_shaper: MZV
+      x_max_accel_mm_s2: 10890
+      x_recommended: MZV
+      x_peak_hz: 61.6
+      x_damping_ratio: 0.066
+      x_fits:
+        ZV: {freq_hz: 63.2, vibrations_pct: 6.6, smoothing: 0.044, max_accel_mm_s2: 15440}
+        MZV: {freq_hz: 61.0, vibrations_pct: 0.5, smoothing: 0.055, max_accel_mm_s2: 10890}
+        EI: {freq_hz: 72.8, vibrations_pct: 0.0, smoothing: 0.061, max_accel_mm_s2: 9770}
+        2HUMP_EI: {freq_hz: 92.4, vibrations_pct: 0.0, smoothing: 0.064, max_accel_mm_s2: 9340}
+        3HUMP_EI: {freq_hz: 114.0, vibrations_pct: 0.0, smoothing: 0.065, max_accel_mm_s2: 9270}
+      y_freq_hz: 43.8
+      y_shaper: ZV  # Primary Y resonance w0=43.8 Hz; ~99 Hz secondary peak (out-of-square frame + CF tube) pulled MZV down to 29.2 Hz and triggered 2HUMP_EI @ 65.8 Hz
+      y_max_accel_mm_s2: 7410
+      y_recommended: 2HUMP_EI
+      y_peak_hz: 43.8
+      y_damping_ratio: 0.065
+      y_fits:
+        ZV: {freq_hz: 43.8, vibrations_pct: 10.3, smoothing: 0.083, max_accel_mm_s2: 7410}
+        MZV: {freq_hz: 29.2, vibrations_pct: 2.6, smoothing: 0.240, max_accel_mm_s2: 2500}
+        EI: {freq_hz: 39.4, vibrations_pct: 0.0, smoothing: 0.210, max_accel_mm_s2: 2860}
+        2HUMP_EI: {freq_hz: 65.8, vibrations_pct: 0.0, smoothing: 0.127, max_accel_mm_s2: 4730}
+        3HUMP_EI: {freq_hz: 81.2, vibrations_pct: 0.0, smoothing: 0.128, max_accel_mm_s2: 4700}
+    source: "Monolith Discord Silverback thread (komikaze, 2025-11-29, msgs 1444167462643044372 & 1444171076383932507; 20261206_silverback_doomolith_awd_and_uls_rail_ab.json)"
+    notes: >-
+      Pre-conversion baseline of komikaze's Voron 2.4 300 (Silverback V2.7611) taken 2025-11-28 immediately before
+      starting the Doomolith AWD 9 mm overhaul (Shake&Tune v5.1.1 SWEEPING ApH 60.0, SCV 5.0). Photo
+      PXL_20251128_231912560.jpg shows 2020 frame, CNC 2WD A/B mounts & XY joints, ChaoticLabs CF tube X-beam,
+      6 mm Gates belts, and A4T + WWG2 + Dragon Ace + Beacon Rev H + Nitehawk-36. Owner explicitly notes the 2020
+      frame was out of square and the old ChaoticLabs CF tube added Y-axis artifacts (~99 Hz secondary peak).
+
+  # =========================================================================
+  # Komikaze's Testbed Voron Trident 300 — Full Multi-Stage Study (TC1-TC8)
+  # Monolith Discord thread 1509025761632325702 (2026-05-08 to 2026-09-05)
+  # =========================================================================
+
+  - id: komikaze_testbed_tc1a_stock_08a
+    name: "Voron Trident 300 Testbed TC1a: Stock 6mm + Std X @ 0.8A (komikaze)"
+    tier: 1
+    evidence: shaketune_graph  # BeaconADXL_axis_Xcurrent_0.8t.png / Y_current_0.8t.png, msg 1509030079022502019
+    firmware:
+      name: klipper
+      run_date: 2026-05-08
+      test_max_freq_hz: 135
+      shaper_ei_defs: polynomial
+      tool: shaketune  # v6.0.0 PULSE-ONLY ApH 75.0 SCV 5.0
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T + Dragon Ace Volcano + Crossbow + WW-BMG + NH36 + Beacon Rev H = 368 g off-rail (msg 1517362938393133099) + 54 g Berserker MGN12H block = 422 g on-rail"
+      belt_tension: "Unstated stock Trident 6mm 2GT pluck (assumed 110 Hz / 9.0 N, matched across TC1a/TC1b/TC2)"
+      xy_motors: "LDO-42STH48-2504AH (short shaft) @ 0.8 A on TMC2209 24V (explicitly noted msg 1509030079022502019)"
+      drive_mode: "2WD Stock Voron Trident printed gantry w/ BFI"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: rubber_feet
+      gantry:
+        hardware_kit: voron_stock_printed
+        drive_mode: 2wd
+        x_beam_profile: extrusion_2020
+        rail_backer_material: titanium_grade5
+        x_rail_profile: mgn12_rail  # Std X (2020 + Ti backer + Berserker MGN12H) scale-weighed 542 g (msg 1509034005524119662)
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_6mm
+          pretension_n: 9.0
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 75.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah
+          run_current_a: 0.8
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + Vitalii CNC + Beacon Rev H + NH36"
+        total_mass_g: 367.2  # + 45.0 g DAV + 9.8 g NH36 = 422.0 g on-rail (368 g off-rail + 54 g MGN12H)
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: aluminum_6061_t6
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 66.0
+      x_shaper: MZV
+      x_max_accel_mm_s2: 12810
+      x_recommended: EI
+      x_peak_hz: 68.0
+      x_damping_ratio: 0.092
+      x_fits:
+        ZV: {freq_hz: 74.0, vibrations_pct: 15.2, smoothing: 0.035, max_accel_mm_s2: 21290}
+        MZV: {freq_hz: 66.0, vibrations_pct: 3.9, smoothing: 0.047, max_accel_mm_s2: 12810}
+        EI: {freq_hz: 70.2, vibrations_pct: 0.9, smoothing: 0.066, max_accel_mm_s2: 9150}
+        2HUMP_EI: {freq_hz: 66.4, vibrations_pct: 0.0, smoothing: 0.123, max_accel_mm_s2: 4880}
+        3HUMP_EI: {freq_hz: 82.8, vibrations_pct: 0.0, smoothing: 0.120, max_accel_mm_s2: 4980}
+      y_freq_hz: 39.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 4490
+      y_recommended: MZV
+      y_peak_hz: 38.9
+      y_damping_ratio: 0.054
+      y_fits:
+        ZV: {freq_hz: 40.6, vibrations_pct: 5.8, smoothing: 0.094, max_accel_mm_s2: 6360}
+        MZV: {freq_hz: 39.2, vibrations_pct: 0.7, smoothing: 0.134, max_accel_mm_s2: 4490}
+        EI: {freq_hz: 47.8, vibrations_pct: 0.0, smoothing: 0.143, max_accel_mm_s2: 4200}
+        2HUMP_EI: {freq_hz: 61.2, vibrations_pct: 0.0, smoothing: 0.147, max_accel_mm_s2: 4080}
+        3HUMP_EI: {freq_hz: 75.4, vibrations_pct: 0.0, smoothing: 0.149, max_accel_mm_s2: 4030}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-08, msg 1509030079022502019; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC1a of Komikaze's Testbed Trident 300: baseline stock printed Trident 2WD 6 mm with standard
+      542 g X-axis (2020 Alu + Ti backer + Berserker MGN12H) at 0.8 A run current before raising to 1.4 A.
+
+  - id: komikaze_testbed_tc1b_stock_14a
+    name: "Voron Trident 300 Testbed TC1b: Stock 6mm + Std X @ 1.4A (komikaze)"
+    tier: 1
+    evidence: shaketune_graph  # BeaconADXL_axis_X_current1.4t.png / Y_current1.4t.png, msg 1509030079022502019
+    firmware:
+      name: klipper
+      run_date: 2026-05-08
+      test_max_freq_hz: 135
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T assembly 368 g off-rail + 54 g MGN12H block = 422 g on-rail"
+      belt_tension: "Unstated stock Trident 6mm 2GT pluck (assumed 9.0 N, identical to TC1a 30 min earlier)"
+      xy_motors: "LDO-42STH48-2504AH (short shaft) @ 1.4 A on TMC2209 24V (same-day current raise from 0.8 A)"
+      drive_mode: "2WD Stock Voron Trident printed gantry w/ BFI"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: rubber_feet
+      gantry:
+        hardware_kit: voron_stock_printed
+        drive_mode: 2wd
+        x_beam_profile: extrusion_2020
+        rail_backer_material: titanium_grade5
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_6mm
+          pretension_n: 9.0
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 75.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah
+          run_current_a: 1.4
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + Vitalii CNC + Beacon Rev H + NH36"
+        total_mass_g: 367.2
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: aluminum_6061_t6
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 69.2
+      x_shaper: MZV
+      x_max_accel_mm_s2: 14080
+      x_recommended: MZV
+      x_peak_hz: 69.7
+      x_damping_ratio: 0.090
+      x_fits:
+        ZV: {freq_hz: 73.8, vibrations_pct: 9.7, smoothing: 0.035, max_accel_mm_s2: 21170}
+        MZV: {freq_hz: 69.2, vibrations_pct: 0.9, smoothing: 0.044, max_accel_mm_s2: 14080}
+        EI: {freq_hz: 77.8, vibrations_pct: 0.0, smoothing: 0.053, max_accel_mm_s2: 11240}
+        2HUMP_EI: {freq_hz: 100.0, vibrations_pct: 0.0, smoothing: 0.056, max_accel_mm_s2: 11060}
+        3HUMP_EI: {freq_hz: 123.6, vibrations_pct: 0.0, smoothing: 0.055, max_accel_mm_s2: 11090}
+      y_freq_hz: 40.8
+      y_shaper: MZV
+      y_max_accel_mm_s2: 4870
+      y_recommended: MZV
+      y_peak_hz: 40.5
+      y_damping_ratio: 0.055
+      y_fits:
+        ZV: {freq_hz: 42.2, vibrations_pct: 5.7, smoothing: 0.088, max_accel_mm_s2: 6870}
+        MZV: {freq_hz: 40.8, vibrations_pct: 0.7, smoothing: 0.123, max_accel_mm_s2: 4870}
+        EI: {freq_hz: 49.6, vibrations_pct: 0.0, smoothing: 0.133, max_accel_mm_s2: 4520}
+        2HUMP_EI: {freq_hz: 63.4, vibrations_pct: 0.0, smoothing: 0.137, max_accel_mm_s2: 4380}
+        3HUMP_EI: {freq_hz: 78.2, vibrations_pct: 0.0, smoothing: 0.138, max_accel_mm_s2: 4330}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-08, msg 1509030079022502019; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC1b: same-day run 29 min after TC1a with motor run current raised 0.8 A -> 1.4 A on TMC2209.
+      X MZV lifted 66.0 -> 69.2 Hz (+4.8%) and Y MZV lifted 39.2 -> 40.8 Hz (+4.1%).
+
+  - id: komikaze_testbed_tc2_stock_lw_x
+    name: "Voron Trident 300 Testbed TC2: Stock 6mm + Carbonara/ULS LW X @ 1.4A (komikaze)"
+    tier: 1
+    evidence: shaketune_graph  # Beacon_ADXL_axis_Xt.png / Yt.png, msg 1509033568276582411
+    firmware:
+      name: klipper
+      run_date: 2026-05-10
+      test_max_freq_hz: 135
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T assembly 368 g off-rail + 50 g ULS LW MGN12H block = 418 g on-rail"
+      belt_tension: "Unstated stock Trident 6mm 2GT pluck (matched to TC1b, assumed 9.0 N)"
+      xy_motors: "LDO-42STH48-2504AH @ 1.4 A on TMC2209 24V"
+      drive_mode: "2WD Stock Voron Trident printed gantry w/ BFI"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: rubber_feet
+      gantry:
+        hardware_kit: voron_stock_printed
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail  # Carbonara + ULS LW MGN12H scale-weighed 362 g (-180 g vs 542 g std X)
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_6mm
+          pretension_n: 9.0
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 75.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah
+          run_current_a: 1.4
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + Vitalii CNC + Beacon Rev H + NH36"
+        total_mass_g: 363.2  # 368 g off-rail + 50 g ULS LW block = 418 g on-rail
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: aluminum_6061_t6
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 67.2
+      x_shaper: MZV
+      x_max_accel_mm_s2: 13250
+      x_recommended: MZV
+      x_peak_hz: 69.7
+      x_damping_ratio: 0.079
+      x_fits:
+        ZV: {freq_hz: 71.4, vibrations_pct: 7.9, smoothing: 0.036, max_accel_mm_s2: 19760}
+        MZV: {freq_hz: 67.2, vibrations_pct: 0.5, smoothing: 0.046, max_accel_mm_s2: 13250}
+        EI: {freq_hz: 78.8, vibrations_pct: 0.0, smoothing: 0.052, max_accel_mm_s2: 11490}
+        2HUMP_EI: {freq_hz: 100.4, vibrations_pct: 0.0, smoothing: 0.055, max_accel_mm_s2: 11090}
+        3HUMP_EI: {freq_hz: 123.6, vibrations_pct: 0.0, smoothing: 0.055, max_accel_mm_s2: 10990}
+      y_freq_hz: 45.0
+      y_shaper: MZV
+      y_max_accel_mm_s2: 5920
+      y_recommended: MZV
+      y_peak_hz: 45.4
+      y_damping_ratio: 0.053
+      y_fits:
+        ZV: {freq_hz: 46.4, vibrations_pct: 7.8, smoothing: 0.074, max_accel_mm_s2: 8300}
+        MZV: {freq_hz: 45.0, vibrations_pct: 0.8, smoothing: 0.101, max_accel_mm_s2: 5920}
+        EI: {freq_hz: 54.2, vibrations_pct: 0.0, smoothing: 0.111, max_accel_mm_s2: 5400}
+        2HUMP_EI: {freq_hz: 70.0, vibrations_pct: 0.0, smoothing: 0.112, max_accel_mm_s2: 5330}
+        3HUMP_EI: {freq_hz: 86.4, vibrations_pct: 0.0, smoothing: 0.114, max_accel_mm_s2: 5290}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-10, msgs 1509033568276582411 & 1509034005524119662; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC2: swapped standard 542 g X-axis (2020 Alu + Ti backer + Berserker MGN12H) to 362 g lightweight
+      Carbonara CF + ULS LW MGN12H (-180 g scale-verified). Y MZV lifted 40.8 -> 45.0 Hz (+10.3%, +21.6% accel).
+
+  - id: komikaze_testbed_tc3_printed_mono_14a
+    name: "Voron Trident 300 Testbed TC3: Printed Monolith 9mm EPDM + Std X @ 1.4A (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Beacon_ADXL_axis_Xt.png / Yt.png, msg 1509555188963348632
+    firmware:
+      name: klipper
+      run_date: 2026-05-26
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune  # v6.0.0 PULSE-ONLY ApH 125.0 SCV 5.0
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T + DAV + Crossbow + WW-BMG + NH36 + Beacon Rev H + Dr. Oof 49 g SLM carriage = 368 g off-rail (msg 1517362938393133099) + 54 g MGN12H = 422 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM plucked to 214 Hz @ 150 mm span (~11.5 lbf = 51.3 N, msgs 1511681289952952520..1511683845819469944)"
+      xy_motors: "LDO-42STH48-2504AH-S45R long-shaft @ 1.4 A on TMC2209 24V (msg 1509555188963348632)"
+      drive_mode: "2WD Printed Monolith Gantry (PP-GF30 body/XY joints, ezPC-CF tensioners & double-shear motor caps)"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: rubber_feet
+      gantry:
+        hardware_kit: monolith_printed_2wd
+        bracket_material: abs_gf_printed  # Closest stiffness to PP-GF30 (~3.8 GPa) + ezPC-CF caps
+        drive_mode: 2wd
+        x_beam_profile: extrusion_2020
+        rail_backer_material: titanium_grade5
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 1.4
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + Dr. Oof SLM + Beacon Rev H + NH36"
+        total_mass_g: 367.2
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: slm_aluminum
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 93.4
+      x_shaper: MZV
+      x_max_accel_mm_s2: 25560
+      x_recommended: MZV
+      x_peak_hz: 92.3
+      x_damping_ratio: 0.070
+      x_fits:
+        ZV: {freq_hz: 95.8, vibrations_pct: 5.5, smoothing: 0.022, max_accel_mm_s2: 35500}
+        MZV: {freq_hz: 93.4, vibrations_pct: 0.3, smoothing: 0.026, max_accel_mm_s2: 25560}
+        EI: {freq_hz: 113.0, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 23560}
+        2HUMP_EI: {freq_hz: 142.8, vibrations_pct: 0.0, smoothing: 0.030, max_accel_mm_s2: 22340}
+        3HUMP_EI: {freq_hz: 174.8, vibrations_pct: 0.0, smoothing: 0.030, max_accel_mm_s2: 21850}
+      y_freq_hz: 60.0
+      y_shaper: MZV
+      y_max_accel_mm_s2: 10520
+      y_recommended: MZV
+      y_peak_hz: 59.9
+      y_damping_ratio: 0.051
+      y_fits:
+        ZV: {freq_hz: 61.2, vibrations_pct: 6.1, smoothing: 0.046, max_accel_mm_s2: 14440}
+        MZV: {freq_hz: 60.0, vibrations_pct: 1.0, smoothing: 0.057, max_accel_mm_s2: 10520}
+        EI: {freq_hz: 71.4, vibrations_pct: 0.0, smoothing: 0.064, max_accel_mm_s2: 9370}
+        2HUMP_EI: {freq_hz: 92.4, vibrations_pct: 0.0, smoothing: 0.065, max_accel_mm_s2: 9290}
+        3HUMP_EI: {freq_hz: 114.4, vibrations_pct: 0.0, smoothing: 0.065, max_accel_mm_s2: 9260}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-26, msg 1509555188963348632; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC3: upgraded from stock printed Trident 6 mm to Printed Monolith 2WD 9 mm EPDM (214 Hz @ 150 mm,
+      51.3 N) with Dr. Oof SLM A4T carriage (49 g) and LDO 2504AH S45R at 1.4 A. X MZV jumped 69.2 -> 93.4 Hz
+      (+35.0%) and Y MZV jumped 40.8 -> 60.0 Hz (+47.1%).
+
+  - id: komikaze_testbed_tc3a_printed_mono_25a
+    name: "Voron Trident 300 Testbed TC3a: Printed Monolith 9mm EPDM + Std X @ 2.5A (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Beacon_ADXL_axis_X_2.5At.png / Y2.5At.png, msg 1509555188963348632
+    firmware:
+      name: klipper
+      run_date: 2026-05-28
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T + Dr. Oof SLM carriage = 368 g off-rail + 54 g MGN12H = 422 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex Little Big Stepper (TMC5160 0.075 Ohm) 24V"
+      drive_mode: "2WD Printed Monolith Gantry (PP-GF30 + ezPC-CF)"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: rubber_feet
+      gantry:
+        hardware_kit: monolith_printed_2wd
+        bracket_material: abs_gf_printed
+        drive_mode: 2wd
+        x_beam_profile: extrusion_2020
+        rail_backer_material: titanium_grade5
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + Dr. Oof SLM + Beacon Rev H + NH36"
+        total_mass_g: 367.2
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: slm_aluminum
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 99.4
+      x_shaper: MZV
+      x_max_accel_mm_s2: 28890
+      x_recommended: MZV
+      x_peak_hz: 98.8
+      x_damping_ratio: 0.058
+      x_fits:
+        ZV: {freq_hz: 101.2, vibrations_pct: 5.8, smoothing: 0.020, max_accel_mm_s2: 39520}
+        MZV: {freq_hz: 99.4, vibrations_pct: 0.7, smoothing: 0.023, max_accel_mm_s2: 28890}
+        EI: {freq_hz: 120.4, vibrations_pct: 0.0, smoothing: 0.024, max_accel_mm_s2: 26670}
+        2HUMP_EI: {freq_hz: 154.8, vibrations_pct: 0.0, smoothing: 0.026, max_accel_mm_s2: 26130}
+        3HUMP_EI: {freq_hz: 190.4, vibrations_pct: 0.0, smoothing: 0.026, max_accel_mm_s2: 25730}
+      y_freq_hz: 64.0
+      y_shaper: MZV
+      y_max_accel_mm_s2: 11960
+      y_recommended: EI
+      y_peak_hz: 64.8
+      y_damping_ratio: 0.049
+      y_fits:
+        ZV: {freq_hz: 64.6, vibrations_pct: 6.3, smoothing: 0.042, max_accel_mm_s2: 16080}
+        MZV: {freq_hz: 64.0, vibrations_pct: 1.1, smoothing: 0.050, max_accel_mm_s2: 11960}
+        EI: {freq_hz: 77.0, vibrations_pct: 0.0, smoothing: 0.055, max_accel_mm_s2: 10890}
+        2HUMP_EI: {freq_hz: 100.0, vibrations_pct: 0.0, smoothing: 0.055, max_accel_mm_s2: 10870}
+        3HUMP_EI: {freq_hz: 123.4, vibrations_pct: 0.0, smoothing: 0.056, max_accel_mm_s2: 10760}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-28, msg 1509555188963348632; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC3a: isolated driver/current upgrade from TMC2209 1.4 A to Vex Little Big Stepper TMC5160 2.5 A (24 V)
+      on the identical Printed Monolith 2WD 9 mm gantry. X MZV lifted 93.4 -> 99.4 Hz (+6.4%) and Y MZV 60.0 -> 64.0 Hz (+6.7%).
+
+  - id: komikaze_testbed_tc4_printed_mono_lw_x
+    name: "Voron Trident 300 Testbed TC4: Printed Monolith 9mm EPDM + LW X @ 2.5A (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Beacon_ADXL_axis_Xt.png / Yt.png, msg 1509626277039178009
+    firmware:
+      name: klipper
+      run_date: 2026-05-28
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T + Dr. Oof SLM = 368 g off-rail + 50 g ULS LW block = 418 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Printed Monolith Gantry (PP-GF30 + ezPC-CF)"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: rubber_feet
+      gantry:
+        hardware_kit: monolith_printed_2wd
+        bracket_material: abs_gf_printed
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail  # Carbonara + ULS LW 362 g (-180 g vs std X)
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + Dr. Oof SLM + Beacon Rev H + NH36"
+        total_mass_g: 363.2
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: slm_aluminum
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 97.0
+      x_shaper: MZV
+      x_max_accel_mm_s2: 27580
+      x_recommended: MZV
+      x_peak_hz: 97.2
+      x_damping_ratio: 0.075
+      x_fits:
+        ZV: {freq_hz: 98.2, vibrations_pct: 5.9, smoothing: 0.022, max_accel_mm_s2: 37340}
+        MZV: {freq_hz: 97.0, vibrations_pct: 0.1, smoothing: 0.024, max_accel_mm_s2: 27580}
+        EI: {freq_hz: 118.2, vibrations_pct: 0.0, smoothing: 0.025, max_accel_mm_s2: 25820}
+        2HUMP_EI: {freq_hz: 149.0, vibrations_pct: 0.0, smoothing: 0.028, max_accel_mm_s2: 24370}
+        3HUMP_EI: {freq_hz: 182.4, vibrations_pct: 0.0, smoothing: 0.028, max_accel_mm_s2: 23870}
+      y_freq_hz: 67.0
+      y_shaper: MZV
+      y_max_accel_mm_s2: 13100
+      y_recommended: MZV
+      y_peak_hz: 66.4
+      y_damping_ratio: 0.041
+      y_fits:
+        ZV: {freq_hz: 70.2, vibrations_pct: 11.5, smoothing: 0.036, max_accel_mm_s2: 18970}
+        MZV: {freq_hz: 67.0, vibrations_pct: 1.0, smoothing: 0.046, max_accel_mm_s2: 13100}
+        EI: {freq_hz: 79.6, vibrations_pct: 0.0, smoothing: 0.052, max_accel_mm_s2: 11620}
+        2HUMP_EI: {freq_hz: 104.0, vibrations_pct: 0.0, smoothing: 0.051, max_accel_mm_s2: 11740}
+        3HUMP_EI: {freq_hz: 129.4, vibrations_pct: 0.0, smoothing: 0.051, max_accel_mm_s2: 11790}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-28, msg 1509626277039178009; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC4: swapped Std X (542 g) to Carbonara + ULS LW MGN12H (362 g, -180 g) on Printed Monolith 2WD 9 mm @ 2.5 A.
+      Y MZV lifted 64.0 -> 67.0 Hz (+4.7%, secondary peak at 102.1 Hz). Swapping steel M5 bolts (19 g) to Alu M5 (6 g, -13 g)
+      gave nearly identical X MZV 97.0 Hz / Y MZV 67.2 Hz.
+
+  - id: komikaze_testbed_tc5_hybrid_std_x
+    name: "Voron Trident 300 Testbed TC5: Hybrid CNC/Printed Monolith 9mm + Std X @ 2.5A (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Beacon_ADXL_axis_X_5SCVt.png / Y5SCVt.png, msg 1511913512971145227
+    firmware:
+      name: klipper
+      run_date: 2026-06-04
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T + Dr. Oof SLM = 368 g off-rail + 54 g MGN12H = 422 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC 6061 front/rear motor & idler mounts + PP-GF30 printed XY joints)"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: rubber_feet
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0  # Printed PP-GF30 XY joints (~26 g lighter than full CNC XY joints)
+        drive_mode: 2wd
+        x_beam_profile: extrusion_2020
+        rail_backer_material: titanium_grade5
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + Dr. Oof SLM + Beacon Rev H + NH36"
+        total_mass_g: 367.2
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: slm_aluminum
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 100.6
+      x_shaper: MZV
+      x_max_accel_mm_s2: 29580
+      x_recommended: MZV
+      x_peak_hz: 100.5
+      x_damping_ratio: 0.053
+      x_fits:
+        ZV: {freq_hz: 103.0, vibrations_pct: 5.8, smoothing: 0.020, max_accel_mm_s2: 40910}
+        MZV: {freq_hz: 100.6, vibrations_pct: 0.8, smoothing: 0.023, max_accel_mm_s2: 29580}
+        EI: {freq_hz: 121.6, vibrations_pct: 0.0, smoothing: 0.024, max_accel_mm_s2: 27180}
+        2HUMP_EI: {freq_hz: 156.8, vibrations_pct: 0.0, smoothing: 0.026, max_accel_mm_s2: 26770}
+        3HUMP_EI: {freq_hz: 193.2, vibrations_pct: 0.0, smoothing: 0.026, max_accel_mm_s2: 26430}
+      y_freq_hz: 66.0
+      y_shaper: MZV
+      y_max_accel_mm_s2: 12710
+      y_recommended: EI
+      y_peak_hz: 64.8
+      y_damping_ratio: 0.038
+      y_fits:
+        ZV: {freq_hz: 66.4, vibrations_pct: 6.4, smoothing: 0.040, max_accel_mm_s2: 16970}
+        MZV: {freq_hz: 66.0, vibrations_pct: 1.4, smoothing: 0.047, max_accel_mm_s2: 12710}
+        EI: {freq_hz: 77.2, vibrations_pct: 0.0, smoothing: 0.055, max_accel_mm_s2: 10930}
+        2HUMP_EI: {freq_hz: 101.0, vibrations_pct: 0.0, smoothing: 0.054, max_accel_mm_s2: 11060}
+        3HUMP_EI: {freq_hz: 126.6, vibrations_pct: 0.0, smoothing: 0.053, max_accel_mm_s2: 11280}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-04, msg 1511913512971145227; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC5 (SCV 5.0 follow-on): LDO CNC 6061 front/rear motor & idler blocks + PP-GF30 printed XY joints,
+      9 mm EPDM, standard 542 g X-axis. Companion native Klipper TEST_RESONANCES on the same day reported
+      X MZV 104.0 Hz (31,900) and Y MZV 67.8 Hz (13,500; rec ZV @ 65.6 Hz).
+
+  - id: komikaze_testbed_tc6_hybrid_lw_x
+    name: "Voron Trident 300 Testbed TC6: Hybrid CNC/Printed Monolith 9mm + LW X @ 2.5A (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Beacon_ADXL_axis_X_Fixed_SCVt.png / y_Fixed_SCVt.png, msg 1513381806659993672
+    firmware:
+      name: klipper
+      run_date: 2026-06-08
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T + Dr. Oof SLM = 368 g off-rail + 50 g ULS LW block = 418 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: rubber_feet
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + Dr. Oof SLM + Beacon Rev H + NH36"
+        total_mass_g: 363.2
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: slm_aluminum
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 99.6
+      x_shaper: MZV
+      x_max_accel_mm_s2: 29020
+      x_recommended: MZV
+      x_peak_hz: 100.4
+      x_damping_ratio: 0.061
+      x_fits:
+        ZV: {freq_hz: 99.8, vibrations_pct: 5.8, smoothing: 0.021, max_accel_mm_s2: 38460}
+        MZV: {freq_hz: 99.6, vibrations_pct: 0.6, smoothing: 0.023, max_accel_mm_s2: 29020}
+        EI: {freq_hz: 121.2, vibrations_pct: 0.0, smoothing: 0.024, max_accel_mm_s2: 27040}
+        2HUMP_EI: {freq_hz: 154.4, vibrations_pct: 0.0, smoothing: 0.026, max_accel_mm_s2: 26020}
+        3HUMP_EI: {freq_hz: 189.8, vibrations_pct: 0.0, smoothing: 0.026, max_accel_mm_s2: 25610}
+      y_freq_hz: 68.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 13580
+      y_recommended: MZV
+      y_peak_hz: 68.0
+      y_damping_ratio: 0.041
+      y_fits:
+        ZV: {freq_hz: 74.2, vibrations_pct: 13.3, smoothing: 0.033, max_accel_mm_s2: 21190}
+        MZV: {freq_hz: 68.2, vibrations_pct: 1.0, smoothing: 0.044, max_accel_mm_s2: 13580}
+        EI: {freq_hz: 81.4, vibrations_pct: 0.0, smoothing: 0.049, max_accel_mm_s2: 12150}
+        2HUMP_EI: {freq_hz: 105.8, vibrations_pct: 0.0, smoothing: 0.050, max_accel_mm_s2: 12140}
+        3HUMP_EI: {freq_hz: 131.8, vibrations_pct: 0.0, smoothing: 0.049, max_accel_mm_s2: 12230}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-08, msg 1513381806659993672; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC6 (SCV 5.0 follow-on): Hybrid Monolith 2WD 9 mm + Carbonara/ULS LW X-axis (-180 g). Companion
+      native Klipper TEST_RESONANCES on the same day gave X MZV 100.8 Hz (29,900) and Y MZV 70.0 Hz (14,400).
+
+  - id: komikaze_testbed_tc6_h2_feet
+    name: "Voron Trident 300 Testbed Side Quest: Hybrid Monolith 9mm + LW X + Bambu H2 Feet (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Shaketune_axis_Xt.png / Yt.png, msg 1514826451990483046
+    firmware:
+      name: klipper
+      run_date: 2026-06-12
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T + Dr. Oof SLM = 368 g off-rail + 50 g ULS LW block = 418 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads  # Bambu Lab H2 compliant rubber isolator feet + printed Trident adapters
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + Dr. Oof SLM + Beacon Rev H + NH36"
+        total_mass_g: 363.2
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: slm_aluminum
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 99.4
+      x_shaper: MZV
+      x_max_accel_mm_s2: 28930
+      x_recommended: MZV
+      x_peak_hz: 98.9
+      x_damping_ratio: 0.067
+      x_fits:
+        ZV: {freq_hz: 99.8, vibrations_pct: 5.7, smoothing: 0.021, max_accel_mm_s2: 38500}
+        MZV: {freq_hz: 99.4, vibrations_pct: 0.5, smoothing: 0.023, max_accel_mm_s2: 28930}
+        EI: {freq_hz: 120.4, vibrations_pct: 0.0, smoothing: 0.025, max_accel_mm_s2: 26730}
+        2HUMP_EI: {freq_hz: 152.8, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 25540}
+        3HUMP_EI: {freq_hz: 187.4, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 25060}
+      y_freq_hz: 68.4
+      y_shaper: MZV
+      y_max_accel_mm_s2: 13650
+      y_recommended: MZV
+      y_peak_hz: 68.1
+      y_damping_ratio: 0.036
+      y_fits:
+        ZV: {freq_hz: 76.4, vibrations_pct: 14.1, smoothing: 0.032, max_accel_mm_s2: 22460}
+        MZV: {freq_hz: 68.4, vibrations_pct: 1.0, smoothing: 0.044, max_accel_mm_s2: 13650}
+        EI: {freq_hz: 80.6, vibrations_pct: 0.0, smoothing: 0.050, max_accel_mm_s2: 11910}
+        2HUMP_EI: {freq_hz: 105.8, vibrations_pct: 0.0, smoothing: 0.050, max_accel_mm_s2: 12130}
+        3HUMP_EI: {freq_hz: 132.6, vibrations_pct: 0.0, smoothing: 0.049, max_accel_mm_s2: 12360}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-12, msg 1514826451990483046; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Side Quest: added Bambu Lab H2 rubber feet (with printed Trident adapters) on identical TC6 setup. Primary X/Y
+      peaks stayed invariant (99.4 / 68.4 Hz vs 99.6 / 68.2 Hz) while secondary 102.1 Hz Y peak doubled in PSD and
+      workbench vibration transmission dropped sharply. Native Klipper TR gave X MZV 101.2 Hz / Y MZV 69.4 Hz.
+
+  - id: komikaze_testbed_mock_9mm_368g
+    name: "Voron Trident 300 Testbed TC6M-9mm: 368g COM Mock + 9mm EPDM + LW X (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # X_Graphs.jpg / Y_Graphs.jpg (368g panel), msg 1517363246229749930
+    firmware:
+      name: klipper
+      run_date: 2026-06-18
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM-balanced MGN12 washer-stack mock + PIS + CNC belt clamp = 368 g off-rail (msg 1517362938393133099) + 50 g ULS LW block = 418 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "FYSETC PIS (Portable Input Shaper) bolted directly to carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (368g off-rail + 50g ULS block)"
+        total_mass_g: 413.0  # + 5.0 g hotend min = 418.0 g on-rail
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      x_freq_hz: 102.8
+      x_shaper: MZV
+      x_max_accel_mm_s2: 30820
+      x_recommended: EI
+      x_peak_hz: 101.6
+      x_damping_ratio: 0.031
+      x_fits:
+        ZV: {freq_hz: 105.4, vibrations_pct: 7.1, smoothing: 0.019, max_accel_mm_s2: 42720}
+        MZV: {freq_hz: 102.8, vibrations_pct: 1.7, smoothing: 0.022, max_accel_mm_s2: 30820}
+        EI: {freq_hz: 117.8, vibrations_pct: 0.0, smoothing: 0.025, max_accel_mm_s2: 25420}
+        2HUMP_EI: {freq_hz: 157.0, vibrations_pct: 0.0, smoothing: 0.026, max_accel_mm_s2: 26690}
+        3HUMP_EI: {freq_hz: 196.8, vibrations_pct: 0.0, smoothing: 0.025, max_accel_mm_s2: 27190}
+      y_freq_hz: 70.4
+      y_shaper: MZV
+      y_max_accel_mm_s2: 14460
+      y_recommended: EI
+      y_peak_hz: 69.3
+      y_damping_ratio: 0.031
+      y_fits:
+        ZV: {freq_hz: 71.2, vibrations_pct: 6.7, smoothing: 0.035, max_accel_mm_s2: 19490}
+        MZV: {freq_hz: 70.4, vibrations_pct: 1.5, smoothing: 0.042, max_accel_mm_s2: 14460}
+        EI: {freq_hz: 80.2, vibrations_pct: 0.0, smoothing: 0.051, max_accel_mm_s2: 11780}
+        2HUMP_EI: {freq_hz: 106.8, vibrations_pct: 0.0, smoothing: 0.049, max_accel_mm_s2: 12350}
+        3HUMP_EI: {freq_hz: 134.0, vibrations_pct: 0.0, smoothing: 0.048, max_accel_mm_s2: 12600}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-18, msgs 1517362938393133099 & 1517363246229749930; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC6M-9mm-368g: COM-balanced rigid mass mock toolhead weight-matched to the 368 g A4T assembly.
+      Eliminated the 102 Hz secondary Y hump completely and lifted X MZV 99.4 -> 102.8 Hz and Y MZV 68.4 -> 70.4 Hz.
+
+  - id: komikaze_testbed_mock_9mm_225g
+    name: "Voron Trident 300 Testbed TC6M-9mm: 225g COM Mock + 9mm EPDM + LW X (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # 225g_TR_vs_ST.png, msg 1517710517223952416
+    firmware:
+      name: klipper
+      run_date: 2026-06-19
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock at minimum washer count = 225 g off-rail (Complied_Graphs.xlsx) + 50 g ULS block = 275 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (225g off-rail + 50g ULS block)"
+        total_mass_g: 270.0  # + 5.0 g hotend min = 275.0 g on-rail
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      x_freq_hz: 125.2
+      x_shaper: MZV
+      x_max_accel_mm_s2: 45730
+      x_recommended: EI
+      x_peak_hz: 123.3
+      x_damping_ratio: 0.035
+      x_fits:
+        ZV: {freq_hz: 128.6, vibrations_pct: 6.4, smoothing: 0.014, max_accel_mm_s2: 63620}
+        MZV: {freq_hz: 125.2, vibrations_pct: 1.6, smoothing: 0.016, max_accel_mm_s2: 45730}
+        EI: {freq_hz: 144.6, vibrations_pct: 0.0, smoothing: 0.018, max_accel_mm_s2: 38320}
+        2HUMP_EI: {freq_hz: 190.0, vibrations_pct: 0.0, smoothing: 0.019, max_accel_mm_s2: 39120}
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.024, max_accel_mm_s2: 28050}
+      y_freq_hz: 76.6
+      y_shaper: MZV
+      y_max_accel_mm_s2: 17130
+      y_recommended: EI
+      y_peak_hz: 75.5
+      y_damping_ratio: 0.042
+      y_fits:
+        ZV: {freq_hz: 78.4, vibrations_pct: 6.0, smoothing: 0.030, max_accel_mm_s2: 23660}
+        MZV: {freq_hz: 76.6, vibrations_pct: 1.2, smoothing: 0.036, max_accel_mm_s2: 17130}
+        EI: {freq_hz: 90.6, vibrations_pct: 0.0, smoothing: 0.040, max_accel_mm_s2: 15060}
+        2HUMP_EI: {freq_hz: 118.2, vibrations_pct: 0.0, smoothing: 0.041, max_accel_mm_s2: 15160}
+        3HUMP_EI: {freq_hz: 147.2, vibrations_pct: 0.0, smoothing: 0.040, max_accel_mm_s2: 15260}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-19, msgs 1517363246229749930 & 1517710517223952416; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Lightest endpoint (225 g off-rail) of Komikaze's 14-point COM-balanced toolhead mass sweep on 9 mm EPDM.
+      Companion native Klipper TR on 2026-06-20 gave X MZV 128.4 Hz (48,600) and Y MZV 78.4 Hz (18,100).
+
+  - id: komikaze_testbed_mock_9mm_394g
+    name: "Voron Trident 300 Testbed TC6M-9mm: 394g COM Mock + 9mm EPDM + LW X (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # 394g_TR_vs_ST.png, msg 1517710517223952416
+    firmware:
+      name: klipper
+      run_date: 2026-06-17
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock at max washer stack = 394 g off-rail (Complied_Graphs.xlsx) + 50 g ULS block = 444 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (394g off-rail + 50g ULS block)"
+        total_mass_g: 439.0  # + 5.0 g hotend min = 444.0 g on-rail
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      x_freq_hz: 99.6
+      x_shaper: MZV
+      x_max_accel_mm_s2: 28930
+      x_recommended: EI
+      x_peak_hz: 98.6
+      x_damping_ratio: 0.029
+      x_fits:
+        ZV: {freq_hz: 102.2, vibrations_pct: 7.2, smoothing: 0.020, max_accel_mm_s2: 40160}
+        MZV: {freq_hz: 99.6, vibrations_pct: 1.6, smoothing: 0.023, max_accel_mm_s2: 28930}
+        EI: {freq_hz: 112.2, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 23060}
+        2HUMP_EI: {freq_hz: 150.6, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 24550}
+        3HUMP_EI: {freq_hz: 188.8, vibrations_pct: 0.0, smoothing: 0.026, max_accel_mm_s2: 25000}
+      y_freq_hz: 69.0
+      y_shaper: MZV
+      y_max_accel_mm_s2: 13890
+      y_recommended: EI
+      y_peak_hz: 67.8
+      y_damping_ratio: 0.032
+      y_fits:
+        ZV: {freq_hz: 70.4, vibrations_pct: 6.9, smoothing: 0.036, max_accel_mm_s2: 19060}
+        MZV: {freq_hz: 69.0, vibrations_pct: 1.7, smoothing: 0.043, max_accel_mm_s2: 13890}
+        EI: {freq_hz: 79.0, vibrations_pct: 0.0, smoothing: 0.052, max_accel_mm_s2: 11430}
+        2HUMP_EI: {freq_hz: 104.8, vibrations_pct: 0.0, smoothing: 0.051, max_accel_mm_s2: 11890}
+        3HUMP_EI: {freq_hz: 131.4, vibrations_pct: 0.0, smoothing: 0.049, max_accel_mm_s2: 12120}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-17, msgs 1517363246229749930 & 1517710517223952416; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Heaviest endpoint (394 g off-rail) of Komikaze's 14-point COM-balanced toolhead mass sweep on 9 mm EPDM.
+      Companion native Klipper TR on 2026-06-20 gave X MZV 104.0 Hz (31,900) and Y MZV 71.6 Hz (15,100).
+
+  - id: komikaze_testbed_mock_9mm_std_x_368g
+    name: "Voron Trident 300 Testbed TC6M-9mm: 368g COM Mock + 9mm EPDM + Std Alu/Ti X (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # LW_X_vs_AluExtrusionTiBacker.png, msg 1520246027955863735
+    firmware:
+      name: klipper
+      run_date: 2026-06-26
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock 368 g off-rail + 54 g Berserker MGN12H block = 422 g on-rail"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: extrusion_2020
+        rail_backer_material: titanium_grade5
+        x_rail_profile: mgn12_rail  # Std X 542 g (+180 g vs Carbonara + ULS LW)
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (368g off-rail + 54g Berserker block)"
+        total_mass_g: 417.0  # + 5.0 g hotend min = 422.0 g on-rail
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      y_freq_hz: 65.8
+      y_shaper: MZV
+      y_max_accel_mm_s2: 12630
+      y_recommended: EI
+      y_peak_hz: 64.7
+      y_damping_ratio: 0.036
+      y_fits:
+        ZV: {freq_hz: 66.6, vibrations_pct: 6.7, smoothing: 0.040, max_accel_mm_s2: 17060}
+        MZV: {freq_hz: 65.8, vibrations_pct: 1.6, smoothing: 0.047, max_accel_mm_s2: 12630}
+        EI: {freq_hz: 76.4, vibrations_pct: 0.0, smoothing: 0.056, max_accel_mm_s2: 10700}
+        2HUMP_EI: {freq_hz: 100.6, vibrations_pct: 0.0, smoothing: 0.055, max_accel_mm_s2: 10970}
+        3HUMP_EI: {freq_hz: 126.0, vibrations_pct: 0.0, smoothing: 0.054, max_accel_mm_s2: 11160}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-26, msg 1520246027955863735; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Controlled COM-mock A/B comparison of Std X (2020 + Ti backer + Berserker 542 g) vs LW X (Carbonara + ULS LW 362 g,
+      -180 g) on 9 mm EPDM: Y MZV lifted 65.8 -> 70.6 Hz (12,630 -> 14,540 mm/s^2, +15% accel; sweeping 64.4 -> 69.0 Hz).
+
+  - id: komikaze_testbed_mock_9mm_std_x_185g
+    name: "Voron Trident 300 Testbed TC6M-9mm: 185g Mock + Std Alu/Ti X (Mass vs Stiffness, komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Compositev3.png, msg 1522760502844068051
+    firmware:
+      name: klipper
+      run_date: 2026-07-03
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock reduced by 183 g to 185 g off-rail + 54 g Berserker block = 239 g on-rail (total X+TH = 727 g matched to 730 g LW X + 368 g TH)"
+      belt_tension: "9 mm Gates LL-2GT EPDM @ 214 Hz / 150 mm (51.3 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: extrusion_2020
+        rail_backer_material: titanium_grade5
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_9mm
+          pretension_n: 51.3
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (185g off-rail + 54g Berserker block)"
+        total_mass_g: 234.0  # + 5.0 g hotend min = 239.0 g on-rail
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      y_freq_hz: 71.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 14790
+      y_recommended: EI
+      y_peak_hz: 70.9
+      y_damping_ratio: 0.034
+      y_fits:
+        ZV: {freq_hz: 72.4, vibrations_pct: 6.7, smoothing: 0.034, max_accel_mm_s2: 20160}
+        MZV: {freq_hz: 71.2, vibrations_pct: 1.5, smoothing: 0.041, max_accel_mm_s2: 14790}
+        EI: {freq_hz: 83.2, vibrations_pct: 0.0, smoothing: 0.047, max_accel_mm_s2: 12680}
+        2HUMP_EI: {freq_hz: 109.2, vibrations_pct: 0.0, smoothing: 0.047, max_accel_mm_s2: 12920}
+        3HUMP_EI: {freq_hz: 136.8, vibrations_pct: 0.0, smoothing: 0.046, max_accel_mm_s2: 13150}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-07-03, msg 1522760502844068051; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Moving Mass vs Beam Stiffness test: equal total Y moving mass (185 g TH + 542 g Std X = 727 g vs 368 g TH +
+      362 g LW X = 730 g) yielded higher Y MZV (71.2 vs 70.4 Hz, w0 70.9 vs 69.2 Hz) when mass sits in the beam
+      rather than at midspan in the toolhead.
+
+  - id: komikaze_testbed_mock_6mm_368g
+    name: "Voron Trident 300 Testbed TC6M-6mm: 368g COM Mock + 6mm GT2 RF + LW X (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Composite_Y_Graphs.png (368g tile), msg 1522052127982227498
+    firmware:
+      name: klipper
+      run_date: 2026-06-30
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock 368 g off-rail + 50 g ULS block = 418 g on-rail"
+      belt_tension: "6 mm Gates GT2 RF @ 212 Hz / 150 mm span (~7.6 lbf = 33.6 N, msg 1522052127982227498)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_6mm
+          pretension_n: 33.6
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (368g off-rail + 50g ULS block)"
+        total_mass_g: 413.0
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      y_freq_hz: 58.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 9880
+      y_recommended: EI
+      y_peak_hz: 57.1
+      y_damping_ratio: 0.038
+      y_fits:
+        ZV: {freq_hz: 59.0, vibrations_pct: 6.7, smoothing: 0.049, max_accel_mm_s2: 13400}
+        MZV: {freq_hz: 58.2, vibrations_pct: 1.6, smoothing: 0.061, max_accel_mm_s2: 9880}
+        EI: {freq_hz: 67.8, vibrations_pct: 0.0, smoothing: 0.071, max_accel_mm_s2: 8430}
+        2HUMP_EI: {freq_hz: 89.0, vibrations_pct: 0.0, smoothing: 0.070, max_accel_mm_s2: 8590}
+        3HUMP_EI: {freq_hz: 111.6, vibrations_pct: 0.0, smoothing: 0.068, max_accel_mm_s2: 8760}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-30, msgs 1522052127982227498 & 1523526629010182367; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      6 mm Gates GT2 RF (212 Hz @ 150 mm, 33.6 N) on the identical Hybrid Monolith + LW X + 368 g COM mock setup
+      (Complied_Graphs.xlsx X MZV accel 21,970 mm/s^2). Direct belt-width baseline vs 9 mm EPDM (70.4 Hz) and 10 mm EPDM (70.8 Hz).
+
+  - id: komikaze_testbed_mock_6mm_225g
+    name: "Voron Trident 300 Testbed TC6M-6mm: 225g COM Mock + 6mm GT2 RF + LW X (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Composite_Y_Graphs.png (225g tile), msg 1522052127982227498
+    firmware:
+      name: klipper
+      run_date: 2026-07-01
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock 225 g off-rail + 50 g ULS block = 275 g on-rail"
+      belt_tension: "6 mm Gates GT2 RF @ 212 Hz / 150 mm span (~7.6 lbf = 33.6 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_6mm
+          pretension_n: 33.6
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (225g off-rail + 50g ULS block)"
+        total_mass_g: 270.0
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      y_freq_hz: 63.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 11660
+      y_recommended: EI
+      y_peak_hz: 63.1
+      y_damping_ratio: 0.038
+      y_fits:
+        ZV: {freq_hz: 64.8, vibrations_pct: 6.5, smoothing: 0.041, max_accel_mm_s2: 16160}
+        MZV: {freq_hz: 63.2, vibrations_pct: 1.3, smoothing: 0.051, max_accel_mm_s2: 11660}
+        EI: {freq_hz: 75.0, vibrations_pct: 0.0, smoothing: 0.058, max_accel_mm_s2: 10310}
+        2HUMP_EI: {freq_hz: 97.6, vibrations_pct: 0.0, smoothing: 0.058, max_accel_mm_s2: 10330}
+        3HUMP_EI: {freq_hz: 122.2, vibrations_pct: 0.0, smoothing: 0.057, max_accel_mm_s2: 10510}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-07-01, msgs 1522052127982227498 & 1523526629010182367; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Lightest endpoint (225 g off-rail) of the 6 mm GT2 RF mass sweep (Complied_Graphs.xlsx X MZV accel 32,650 mm/s^2).
+
+  - id: komikaze_testbed_mock_10mm_368g
+    name: "Voron Trident 300 Testbed TC6M-10mm: 368g COM Mock + 10mm EPDM + LW X (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Composite.png (368g tile), msg 1523522210822619246
+    firmware:
+      name: klipper
+      run_date: 2026-07-05
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock 368 g off-rail + 50 g ULS block = 418 g on-rail"
+      belt_tension: "10 mm closed-loop Gates LL-2GT EPDM @ 219 Hz / 150 mm span (~12.8 lbf = 56.9 N, msg 1523522210822619246)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_10mm
+          pretension_n: 56.9
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (368g off-rail + 50g ULS block)"
+        total_mass_g: 413.0
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      y_freq_hz: 70.8
+      y_shaper: MZV
+      y_max_accel_mm_s2: 14620
+      y_recommended: EI
+      y_peak_hz: 69.4
+      y_damping_ratio: 0.036
+      y_fits:
+        ZV: {freq_hz: 71.8, vibrations_pct: 6.6, smoothing: 0.035, max_accel_mm_s2: 19830}
+        MZV: {freq_hz: 70.8, vibrations_pct: 1.6, smoothing: 0.041, max_accel_mm_s2: 14620}
+        EI: {freq_hz: 82.0, vibrations_pct: 0.0, smoothing: 0.049, max_accel_mm_s2: 12320}
+        2HUMP_EI: {freq_hz: 107.8, vibrations_pct: 0.0, smoothing: 0.048, max_accel_mm_s2: 12590}
+        3HUMP_EI: {freq_hz: 135.2, vibrations_pct: 0.0, smoothing: 0.047, max_accel_mm_s2: 12850}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-07-05, msgs 1523522210822619246 & 1523526629010182367; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      10 mm closed-loop Gates EPDM (219 Hz @ 150 mm, 56.9 N) on Hybrid Monolith + LW X + 368 g COM mock
+      (Complied_Graphs.xlsx X MZV accel 32,180 mm/s^2). Only +0.4 Hz (+0.6%) over 9 mm EPDM on 2WD 2020 frame.
+
+  - id: komikaze_testbed_mock_10mm_225g
+    name: "Voron Trident 300 Testbed TC6M-10mm: 225g COM Mock + 10mm EPDM + LW X (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Composite.png (225g tile), msg 1523522210822619246
+    firmware:
+      name: klipper
+      run_date: 2026-07-06
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock 225 g off-rail + 50 g ULS block = 275 g on-rail"
+      belt_tension: "10 mm closed-loop Gates LL-2GT EPDM @ 219 Hz / 150 mm span (~12.8 lbf = 56.9 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Hybrid Monolith (LDO CNC front/rear + PP-GF30 printed XY joints)"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 170.0
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_10mm
+          pretension_n: 56.9
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (225g off-rail + 50g ULS block)"
+        total_mass_g: 270.0
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      y_freq_hz: 77.8
+      y_shaper: MZV
+      y_max_accel_mm_s2: 17680
+      y_recommended: EI
+      y_peak_hz: 76.9
+      y_damping_ratio: 0.048
+      y_fits:
+        ZV: {freq_hz: 79.4, vibrations_pct: 5.9, smoothing: 0.030, max_accel_mm_s2: 24290}
+        MZV: {freq_hz: 77.8, vibrations_pct: 1.1, smoothing: 0.035, max_accel_mm_s2: 17680}
+        EI: {freq_hz: 92.8, vibrations_pct: 0.0, smoothing: 0.038, max_accel_mm_s2: 15810}
+        2HUMP_EI: {freq_hz: 120.2, vibrations_pct: 0.0, smoothing: 0.040, max_accel_mm_s2: 15710}
+        3HUMP_EI: {freq_hz: 149.0, vibrations_pct: 0.0, smoothing: 0.040, max_accel_mm_s2: 15680}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-07-06, msgs 1523522210822619246 & 1523526629010182367; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Lightest endpoint (225 g off-rail) of the 10 mm closed-loop EPDM mass sweep (Complied_Graphs.xlsx X MZV accel 46,660 mm/s^2).
+
+  - id: komikaze_testbed_tc7_full_cnc_10mm_368g
+    name: "Voron Trident 300 Testbed TC7: Full LDO CNC Monolith 10mm + LW X + 368g Mock (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Basic_Setup.png (pulsed X/Y), msg 1524606719504814212
+    firmware:
+      name: klipper
+      run_date: 2026-07-09
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock 368 g off-rail + 50 g ULS block = 418 g on-rail"
+      belt_tension: "10 mm closed-loop Gates LL-2GT EPDM @ 219 Hz / 150 mm (~12.8 lbf = 56.9 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Full LDO CNC Monolith 6061 Gantry (CNC front, rear, and milled XY joints)"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_10mm
+          pretension_n: 56.9
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (368g off-rail + 50g ULS block)"
+        total_mass_g: 413.0
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      x_freq_hz: 105.4
+      x_shaper: MZV
+      x_max_accel_mm_s2: 32420
+      x_recommended: EI
+      x_peak_hz: 105.0
+      x_damping_ratio: 0.039
+      x_fits:
+        ZV: {freq_hz: 108.0, vibrations_pct: 6.5, smoothing: 0.018, max_accel_mm_s2: 44890}
+        MZV: {freq_hz: 105.4, vibrations_pct: 1.4, smoothing: 0.021, max_accel_mm_s2: 32420}
+        EI: {freq_hz: 123.6, vibrations_pct: 0.0, smoothing: 0.023, max_accel_mm_s2: 28010}
+        2HUMP_EI: {freq_hz: 161.8, vibrations_pct: 0.0, smoothing: 0.024, max_accel_mm_s2: 28390}
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.024, max_accel_mm_s2: 28090}
+      y_freq_hz: 70.4
+      y_shaper: MZV
+      y_max_accel_mm_s2: 14470
+      y_recommended: MZV
+      y_peak_hz: 71.0
+      y_damping_ratio: 0.045
+      y_fits:
+        ZV: {freq_hz: 72.4, vibrations_pct: 6.0, smoothing: 0.035, max_accel_mm_s2: 20190}
+        MZV: {freq_hz: 70.4, vibrations_pct: 1.0, smoothing: 0.041, max_accel_mm_s2: 14470}
+        EI: {freq_hz: 84.4, vibrations_pct: 0.0, smoothing: 0.046, max_accel_mm_s2: 13080}
+        2HUMP_EI: {freq_hz: 109.6, vibrations_pct: 0.0, smoothing: 0.047, max_accel_mm_s2: 13050}
+        3HUMP_EI: {freq_hz: 135.8, vibrations_pct: 0.0, smoothing: 0.046, max_accel_mm_s2: 13010}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-07-09, msg 1524606719504814212; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Stage TC7: installed milled LDO CNC XY joints completing the full LDO CNC Monolith 2WD 10 mm gantry.
+      Companion sweeping (1.2 s) run gave X MZV 103.0 Hz (30,960) and Y MZV 68.6 Hz (13,740).
+
+  - id: komikaze_testbed_tc7_mass_to_joints
+    name: "Voron Trident 300 Testbed TC7b: Full CNC 10mm + 185g TH + 182g on XY Joints (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Composite.png (pulsed Y), msg 1526657455738716281
+    firmware:
+      name: klipper
+      run_date: 2026-07-09
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "185 g COM mock off-rail + 50 g ULS block = 235 g on-rail; removed 182 g split evenly onto both CNC XY joints (+91 g each incl. longer bolts, msg 1526657455738716281)"
+      belt_tension: "10 mm closed-loop Gates LL-2GT EPDM @ 219 Hz / 150 mm (56.9 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 24V"
+      drive_mode: "2WD Full LDO CNC Monolith 6061 Gantry"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        carriage_mass_g: 378.0  # Base 196 g + 182 g washers/bolts bolted to XY joints
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_10mm
+          pretension_n: 56.9
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (185g off-rail + 50g ULS block; 182g on XY joints)"
+        total_mass_g: 230.0  # + 5.0 g hotend min = 235.0 g on-rail
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      y_freq_hz: 71.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 14810
+      y_recommended: MZV
+      y_peak_hz: 72.4
+      y_damping_ratio: 0.051
+      y_fits:
+        ZV: {freq_hz: 75.2, vibrations_pct: 6.9, smoothing: 0.033, max_accel_mm_s2: 21800}
+        MZV: {freq_hz: 71.2, vibrations_pct: 0.7, smoothing: 0.041, max_accel_mm_s2: 14810}
+        EI: {freq_hz: 86.6, vibrations_pct: 0.0, smoothing: 0.044, max_accel_mm_s2: 13780}
+        2HUMP_EI: {freq_hz: 111.6, vibrations_pct: 0.0, smoothing: 0.046, max_accel_mm_s2: 13550}
+        3HUMP_EI: {freq_hz: 137.6, vibrations_pct: 0.0, smoothing: 0.045, max_accel_mm_s2: 13390}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-07-09, msgs 1526657455738716281 & 1526782199200743544; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Mass-to-XY-Joints redistribution test (same total Y moving mass as TC7): shifting 182 g from toolhead
+      (368 -> 185 g) to the two XY joints (+91 g each) lifted Y MZV 70.4 -> 71.2 Hz (14,470 -> 14,810 mm/s^2,
+      w0 71.0 -> 72.4 Hz, EI accel 13,080 -> 13,780 mm/s^2; sweeping MZV 68.6 -> 70.6 Hz).
+
+  - id: komikaze_testbed_tc7_48v
+    name: "Voron Trident 300 Testbed TC7c: Full CNC 10mm + 368g Mock @ 48V 2.5A (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # Composite.png (48V pulsed Y), msg 1528938811684556964
+    firmware:
+      name: klipper
+      run_date: 2026-07-21
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed COM mock 368 g off-rail + 50 g ULS block = 418 g on-rail"
+      belt_tension: "10 mm closed-loop Gates LL-2GT EPDM @ 219 Hz / 150 mm (56.9 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160 48V PSU (same-day A/B vs 24V, msg 1528938811684556964)"
+      drive_mode: "2WD Full LDO CNC Monolith 6061 Gantry"
+      accelerometer: "FYSETC PIS on carriage centerline"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_ldo_cnc_2wd
+        bracket_material: aluminum_6061_t6
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_hollow_rail
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_10mm
+          pretension_n: 56.9
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "COM-Balanced MGN12 Mass Mock (368g off-rail + 50g ULS block)"
+        total_mass_g: 413.0
+        cog_offset_mm: [0.0, -15.0, 0.0]
+        nozzle_offset_mm: [0.0, -15.0, -20.0]
+        mount_material: aluminum_6061_t6
+        body_construction: cnc_monoblock
+        internal_stiffness_n_per_mm: 6000.0
+        umbilical_type: none
+        z_probe_type: static_eddy
+        accelerometer_source: x_carriage
+        toolhead_board:
+          preset_id: none
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+          mass_g: 5.0
+    measured:
+      y_freq_hz: 69.4
+      y_shaper: MZV
+      y_max_accel_mm_s2: 14070
+      y_recommended: MZV
+      y_peak_hz: 69.5
+      y_damping_ratio: 0.049
+      y_fits:
+        ZV: {freq_hz: 73.2, vibrations_pct: 6.6, smoothing: 0.034, max_accel_mm_s2: 20650}
+        MZV: {freq_hz: 69.4, vibrations_pct: 0.8, smoothing: 0.043, max_accel_mm_s2: 14070}
+        EI: {freq_hz: 83.4, vibrations_pct: 0.0, smoothing: 0.047, max_accel_mm_s2: 12770}
+        2HUMP_EI: {freq_hz: 108.0, vibrations_pct: 0.0, smoothing: 0.048, max_accel_mm_s2: 12680}
+        3HUMP_EI: {freq_hz: 133.2, vibrations_pct: 0.0, smoothing: 0.048, max_accel_mm_s2: 12540}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-07-21, msg 1528938811684556964; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Controlled same-day 24 V vs 48 V stepper supply test at fixed 2.5 A: 24 V re-baseline pulsed Y MZV 71.0 Hz
+      (sweeping 69.4 Hz) vs 48 V pulsed 69.4 Hz (sweeping 69.2 Hz, w0 69.4 vs 69.6 Hz). Confirms higher supply
+      voltage improves high-speed torque headroom without increasing near-zero-speed static shaper frequency.
+
+  - id: komikaze_testbed_tc8_ppscf_10mm_a4t
+    name: "Voron Trident 300 Testbed TC8: Annealed PPS-CF Monolith 10mm + Carbonara/Berserker + A4T (komikaze)"
+    tier: 1
+    gold: true
+    evidence: shaketune_graph  # inputshaper_20260905_022944_axis_X.png / Y.png, msg 1545614809628938300
+    firmware:
+      name: klipper
+      run_date: 2026-09-05
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+      shaper_ei_defs: polynomial
+      tool: shaketune
+    hardware_evidence:
+      toolhead_mass: "Scale-weighed A4T 368 g - 17 g (32 g CNC Xol Monolith carriage vs 49 g Dr. Oof SLM, msg 1555201341880672459) = 351 g off-rail + 54 g Berserker MGN12H block = 405 g on-rail"
+      belt_tension: "10 mm closed-loop Gates LL-2GT EPDM (2050 mm loop, photo msg 1545614489079259268; ~56.9 N)"
+      xy_motors: "LDO-42STH48-2504AH-S45R @ 2.5 A on Vex LBS TMC5160"
+      drive_mode: "2WD Annealed PPS-CF Printed Monolith Gantry (msg 1545434696727535686)"
+      accelerometer: "Beacon Rev H onboard ADXL"
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_mounting: clip_enclosure
+        feet_type: anti_vib_pads
+      gantry:
+        hardware_kit: monolith_printed_2wd
+        bracket_material: pps_cf_printed
+        drive_mode: 2wd
+        x_beam_profile: cf_tube_20x20_carbonara
+        rail_backer_material: none
+        x_rail_profile: mgn12_rail  # Swapped back from 206 g ULS LW to 274 g Berserker MGN12H (+68 g, msg 1545615544290513000)
+        y_rail_profile: mgn9_rail
+        belt:
+          type: gt2_10mm
+          pretension_n: 56.9
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          run_current_a: 2.5
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: a4t_beacon
+        name: "A4T + Dragon Ace Volcano + Crossbow + WW-BMG + CNC Xol Monolith (32g) + Beacon Rev H + NH36"
+        total_mass_g: 350.2  # + 45.0 g DAV + 9.8 g NH36 = 405.0 g on-rail
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -47.35, -54.52]
+        mount_material: aluminum_6061_t6
+        umbilical_type: can_umbilical
+        z_probe_type: beacon_revh
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36
+        hotend:
+          preset_id: trianglelab_dragon_ace_volcano
+    measured:
+      x_freq_hz: 101.6
+      x_shaper: MZV
+      x_max_accel_mm_s2: 30130
+      x_recommended: EI
+      x_peak_hz: 100.4
+      x_damping_ratio: 0.039
+      x_fits:
+        ZV: {freq_hz: 103.6, vibrations_pct: 6.4, smoothing: 0.019, max_accel_mm_s2: 41310}
+        MZV: {freq_hz: 101.6, vibrations_pct: 1.3, smoothing: 0.022, max_accel_mm_s2: 30130}
+        EI: {freq_hz: 119.8, vibrations_pct: 0.0, smoothing: 0.024, max_accel_mm_s2: 26320}
+        2HUMP_EI: {freq_hz: 156.2, vibrations_pct: 0.0, smoothing: 0.026, max_accel_mm_s2: 26460}
+        3HUMP_EI: {freq_hz: 195.4, vibrations_pct: 0.0, smoothing: 0.025, max_accel_mm_s2: 26870}
+      y_freq_hz: 66.0
+      y_shaper: MZV
+      y_max_accel_mm_s2: 12710
+      y_recommended: EI
+      y_peak_hz: 64.8
+      y_damping_ratio: 0.037
+      y_fits:
+        ZV: {freq_hz: 67.6, vibrations_pct: 7.5, smoothing: 0.039, max_accel_mm_s2: 17580}
+        MZV: {freq_hz: 66.0, vibrations_pct: 1.5, smoothing: 0.047, max_accel_mm_s2: 12710}
+        EI: {freq_hz: 76.8, vibrations_pct: 0.0, smoothing: 0.055, max_accel_mm_s2: 10810}
+        2HUMP_EI: {freq_hz: 100.8, vibrations_pct: 0.0, smoothing: 0.054, max_accel_mm_s2: 11010}
+        3HUMP_EI: {freq_hz: 126.4, vibrations_pct: 0.0, smoothing: 0.053, max_accel_mm_s2: 11230}
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-09-05, msgs 1545614489079259268, 1545614809628938300 & 1555201341880672459; 20261206_komikaze_testbed_trident_stages.json)"
+    notes: >-
+      Final production stage (TC8): annealed PPS-CF printed Monolith 2WD 10 mm gantry (CNC gantry moved to Silverback),
+      Carbonara CF tube + 274 g Berserker MGN12H rail (+68 g vs ULS LW), and A4T mounted on the new 32 g CNC Xol
+      Monolith carriage (-17 g vs 49 g Dr. Oof SLM carriage).
+
 # ===========================================================================
 # CONTROLLED SAME-MACHINE A/B SWEEPS (Physics Trend & Sensitivity Checks)
 # ===========================================================================
@@ -3975,3 +6230,123 @@ controlled_sweeps:
     axis: X
     measured_ratio: 1.105  # 175.4 / 158.8 MZV (exact same gantry, panels, Carbonara, Mono SLM TH)
     source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2026-02-15 -> 2026-05-15)"
+
+  - id: komikaze_trident_berzerker_to_uls_lw_y
+    name: "komikaze Trident 300: Berserker MGN12H (274 g) -> Fabreeko/ULS LW MGN12H (206 g) (Y-axis)"
+    baseline_machine: komikaze_trident_300_berzerker_rail
+    variant_machine: komikaze_trident_300_uls_lw_rail
+    axis: Y
+    measured_ratio: 1.037  # 39.2 / 37.8 MZV (+7.4% MZV accel; ZV: 41.0 / 39.4 = 1.041; w0: 38.8 / 37.1 = 1.046; X invariant 59.2 -> 58.6 Hz)
+    source: "Monolith Discord Silverback thread (komikaze, 2026-03-31 same-day rail swap, msgs 1488377885709308096 & 1488378592122503358)"
+
+  - id: komikaze_testbed_current_08_to_14_x
+    name: "komikaze Testbed Trident Stock 6mm: Stepper Current 0.8A -> 1.4A (X-axis)"
+    baseline_machine: komikaze_testbed_tc1a_stock_08a
+    variant_machine: komikaze_testbed_tc1b_stock_14a
+    axis: X
+    measured_ratio: 1.048  # 69.2 / 66.0 MZV (same day, 29 min apart)
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-08, msg 1509030079022502019)"
+
+  - id: komikaze_testbed_current_08_to_14_y
+    name: "komikaze Testbed Trident Stock 6mm: Stepper Current 0.8A -> 1.4A (Y-axis)"
+    baseline_machine: komikaze_testbed_tc1a_stock_08a
+    variant_machine: komikaze_testbed_tc1b_stock_14a
+    axis: Y
+    measured_ratio: 1.041  # 40.8 / 39.2 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-08, msg 1509030079022502019)"
+
+  - id: komikaze_testbed_stock_lw_x_y
+    name: "komikaze Testbed Trident Stock 6mm: Std X (542g) -> Carbonara/ULS LW X (362g, -180g) (Y-axis)"
+    baseline_machine: komikaze_testbed_tc1b_stock_14a
+    variant_machine: komikaze_testbed_tc2_stock_lw_x
+    axis: Y
+    measured_ratio: 1.103  # 45.0 / 40.8 MZV (w0 45.4 / 40.5 = 1.121)
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-08 -> 2026-05-10, msg 1509033568276582411)"
+
+  - id: komikaze_testbed_stock_to_monolith_9mm_x
+    name: "komikaze Testbed Trident 1.4A: Stock 6mm -> Printed Monolith 9mm EPDM (X-axis)"
+    baseline_machine: komikaze_testbed_tc1b_stock_14a
+    variant_machine: komikaze_testbed_tc3_printed_mono_14a
+    axis: X
+    measured_ratio: 1.350  # 93.4 / 69.2 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-08 -> 2026-05-26, msg 1509555188963348632)"
+
+  - id: komikaze_testbed_stock_to_monolith_9mm_y
+    name: "komikaze Testbed Trident 1.4A: Stock 6mm -> Printed Monolith 9mm EPDM (Y-axis)"
+    baseline_machine: komikaze_testbed_tc1b_stock_14a
+    variant_machine: komikaze_testbed_tc3_printed_mono_14a
+    axis: Y
+    measured_ratio: 1.471  # 60.0 / 40.8 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-08 -> 2026-05-26, msg 1509555188963348632)"
+
+  - id: komikaze_testbed_mono_current_14_to_25_x
+    name: "komikaze Testbed Trident Printed Monolith 9mm: Stepper Current 1.4A -> 2.5A (X-axis)"
+    baseline_machine: komikaze_testbed_tc3_printed_mono_14a
+    variant_machine: komikaze_testbed_tc3a_printed_mono_25a
+    axis: X
+    measured_ratio: 1.064  # 99.4 / 93.4 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-26 -> 2026-05-28, msg 1509555188963348632)"
+
+  - id: komikaze_testbed_mono_current_14_to_25_y
+    name: "komikaze Testbed Trident Printed Monolith 9mm: Stepper Current 1.4A -> 2.5A (Y-axis)"
+    baseline_machine: komikaze_testbed_tc3_printed_mono_14a
+    variant_machine: komikaze_testbed_tc3a_printed_mono_25a
+    axis: Y
+    measured_ratio: 1.067  # 64.0 / 60.0 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-26 -> 2026-05-28, msg 1509555188963348632)"
+
+  - id: komikaze_testbed_mono_lw_x_y
+    name: "komikaze Testbed Trident Printed Monolith 9mm: Std X (542g) -> LW X (362g, -180g) (Y-axis)"
+    baseline_machine: komikaze_testbed_tc3a_printed_mono_25a
+    variant_machine: komikaze_testbed_tc4_printed_mono_lw_x
+    axis: Y
+    measured_ratio: 1.047  # 67.0 / 64.0 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-05-28, msg 1509626277039178009)"
+
+  - id: komikaze_testbed_mock_mass_394_to_225_x
+    name: "komikaze Testbed Trident 9mm COM Mock: Toolhead Mass 394g -> 225g (-169g) (X-axis)"
+    baseline_machine: komikaze_testbed_mock_9mm_394g
+    variant_machine: komikaze_testbed_mock_9mm_225g
+    axis: X
+    measured_ratio: 1.257  # 125.2 / 99.6 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-17 -> 2026-06-19, msg 1517363246229749930)"
+
+  - id: komikaze_testbed_mock_mass_394_to_225_y
+    name: "komikaze Testbed Trident 9mm COM Mock: Toolhead Mass 394g -> 225g (-169g) (Y-axis)"
+    baseline_machine: komikaze_testbed_mock_9mm_394g
+    variant_machine: komikaze_testbed_mock_9mm_225g
+    axis: Y
+    measured_ratio: 1.110  # 76.6 / 69.0 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-17 -> 2026-06-19, msg 1517363246229749930)"
+
+  - id: komikaze_testbed_mock_9mm_std_to_lw_x_y
+    name: "komikaze Testbed Trident 9mm 368g Mock: Std Alu/Ti X (542g) -> LW Carbonara/ULS X (362g) (Y-axis)"
+    baseline_machine: komikaze_testbed_mock_9mm_std_x_368g
+    variant_machine: komikaze_testbed_mock_9mm_368g
+    axis: Y
+    measured_ratio: 1.070  # 70.4 / 65.8 MZV (+15% MZV accel)
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-18 vs 2026-06-26, msg 1520246027955863735)"
+
+  - id: komikaze_testbed_mock_6mm_to_9mm_368g_y
+    name: "komikaze Testbed Trident 368g Mock: 6mm GT2 RF (33.6N) -> 9mm EPDM (51.3N) (Y-axis)"
+    baseline_machine: komikaze_testbed_mock_6mm_368g
+    variant_machine: komikaze_testbed_mock_9mm_368g
+    axis: Y
+    measured_ratio: 1.210  # 70.4 / 58.2 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-06-18 vs 2026-06-30, msg 1522052127982227498)"
+
+  - id: komikaze_testbed_mock_6mm_to_10mm_225g_y
+    name: "komikaze Testbed Trident 225g Mock: 6mm GT2 RF (33.6N) -> 10mm EPDM (56.9N) (Y-axis)"
+    baseline_machine: komikaze_testbed_mock_6mm_225g
+    variant_machine: komikaze_testbed_mock_10mm_225g
+    axis: Y
+    measured_ratio: 1.231  # 77.8 / 63.2 MZV
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-07-01 vs 2026-07-06, msg 1523522210822619246)"
+
+  - id: komikaze_testbed_tc7_mass_to_joints_y
+    name: "komikaze Testbed Trident Full CNC 10mm: 368g TH -> 185g TH + 182g on XY Joints (Y-axis)"
+    baseline_machine: komikaze_testbed_tc7_full_cnc_10mm_368g
+    variant_machine: komikaze_testbed_tc7_mass_to_joints
+    axis: Y
+    measured_ratio: 1.011  # 71.2 / 70.4 MZV (w0 72.4 / 71.0 = 1.020; EI accel 13780 / 13080 = 1.054)
+    source: "Monolith Discord Komikaze's Testbed Trident (2026-07-09, msgs 1526657455738716281 & 1526782199200743544)"

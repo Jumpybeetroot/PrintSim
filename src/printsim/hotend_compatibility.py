@@ -110,6 +110,11 @@ TOOLHEAD_HOTEND_MOUNTS: dict[str, dict[str, str]] = {
         "trianglelab_dragon_ace_volcano": "Use the P4T Dragon Ace Volcano unibody with 4x M2.5x40 SHCS and M2.5 washers.",
         "chube_compact": "Use the P4T Chube Compact unibody with 4x M3x50 SHCS and M3 washers.",
     },
+    # Raidy RX Toolhead V5.5 (Printables #1779906, Bambu H2D / A1 / X1C hotend mounts on shared Z = -50.59 mm datum).
+    "rx_toolhead_v55": {
+        "bambu_h2d_hotend": "Use the RX V5.5 H2D Right Heating Assembly main body (recommended; supports H2D Standard and High-Flow nozzles).",
+        "bambu_x1_hotend": "Use the RX V5.5 printed adapter mount for old-style Bambu Lab X1C / P1S hotends.",
+    },
 }
 
 # Most interchangeable mounts place the tip at one datum. These two longer

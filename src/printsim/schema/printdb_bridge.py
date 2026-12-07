@@ -231,6 +231,7 @@ def hydrate_hotend_catalog(catalog: dict[str, dict[str, Any]]) -> None:
         "e3d_volcano": "components/hotends/e3d-volcano",
         "e3d_revo_voron": "components/hotends/e3d-revo-voron",
         "bambu_x1_hotend": "components/hotends/bambu-x1-hotend",
+        "bambu_h2d_hotend": "components/hotends/bambu-h2d-hotend",
         "phaetus_dragon_hf": "components/hotends/phaetus-dragon-hf",
         "phaetus_dragon_uhf": "components/hotends/phaetus-dragon-uhf",
         "phaetus_rapido_2_hf": "components/hotends/phaetus-rapido-2-hf",

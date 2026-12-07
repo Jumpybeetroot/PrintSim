@@ -95,6 +95,8 @@ _GL5_WEIGHTS: tuple[float, ...] = (
 # Extruder drive-gear & thermal-soak defaults (hydrated from PrintDB
 # references/dynamics/pressure-advance-compliance-benchmarks when available).
 _PA_BENCHMARK_REF_ID = "references/dynamics/pressure-advance-compliance-benchmarks"
+_DUAL_PA_REF_ID = "references/dynamics/dual-pressure-advance-and-loadcell-pa-calibration"
+_NONLINEAR_PA_REF_ID = "references/dynamics/nonlinear-pressure-advance-kalico"
 IDLER_PRELOAD_DEFAULT_N = 25.0
 GEAR_TOOTH_TIP_RADIUS_M = 0.15e-3
 GEAR_PITCH_RADIUS_M = 3.65e-3
@@ -107,6 +109,21 @@ _GEAR_TOOTH_WIDTH_RATIO = 0.45
 _GEAR_TOOTH_MAX_HALF_WIDTH_M = 0.35e-3
 _DD_ELASTOMER_NIP_GAP_M = 1.2e-3
 _T_REF_K = 298.15  # 25 C room-temperature catalog reference
+
+# Dual PA & PIRO load-cell pulse calibration defaults (hydrated from PrintDB
+# references/dynamics/dual-pressure-advance-and-loadcell-pa-calibration and
+# references/dynamics/nonlinear-pressure-advance-kalico when available).
+DUAL_PA_SETTLE_TIME_DEFAULT_S = 0.2
+PIRO_PULSE_SLOW_FLOW_DEFAULT_MM3_S = 1.8
+PIRO_PULSE_FAST_FLOW_DEFAULT_MM3_S = 12.0
+PIRO_PULSE_FAST_TIME_DEFAULT_S = 0.6
+PIRO_PULSE_SLOW_TIME_DEFAULT_S = 1.0
+PIRO_PULSE_ACCEL_DEFAULT_MM_S2 = 5000.0
+PIRO_AREA_WINDOW_DEFAULT_S = 0.15
+PIRO_EDGE_DIP_WINDOW_DEFAULT_S = 0.04
+PA_SMOOTH_TIME_DEFAULT_S = 0.04
+KALICO_LINEARIZATION_VELOCITY_DEFAULT_M_S = 1.0e-3
+_HYSTERESIS_SLIP_SPEED_M_S = 0.5e-3  # smooth Coulomb friction transition speed (0.5 mm/s)
 
 
 @dataclass(frozen=True)
@@ -218,6 +235,11 @@ def _hydrate_from_printdb() -> None:
     global STEPPER_MAGNETIC_STIFFNESS_NM_PER_RAD, GLASSY_TOOTH_ELASTOPLASTIC_FACTOR
     global ELASTOMER_TOOTH_ELASTOPLASTIC_FACTOR, DD_EXTRUDER_BODY_TEMP_RISE_K
     global BOWDEN_EXTRUDER_BODY_TEMP_RISE_K, PTFE_TUBE_MODULUS_PA
+    global DUAL_PA_SETTLE_TIME_DEFAULT_S, PIRO_PULSE_SLOW_FLOW_DEFAULT_MM3_S
+    global PIRO_PULSE_FAST_FLOW_DEFAULT_MM3_S, PIRO_PULSE_FAST_TIME_DEFAULT_S
+    global PIRO_PULSE_SLOW_TIME_DEFAULT_S, PIRO_PULSE_ACCEL_DEFAULT_MM_S2
+    global PIRO_AREA_WINDOW_DEFAULT_S, PIRO_EDGE_DIP_WINDOW_DEFAULT_S
+    global PA_SMOOTH_TIME_DEFAULT_S, KALICO_LINEARIZATION_VELOCITY_DEFAULT_M_S
 
     ptfe_si = get_record_specs("materials/ptfe-gasket-sheet", si=True)
     if ptfe_si and ptfe_si.get("tensile_modulus_pa"):
@@ -241,6 +263,34 @@ def _hydrate_from_printdb() -> None:
             DD_EXTRUDER_BODY_TEMP_RISE_K = float(ref_specs["dd_extruder_body_temp_rise_k"])
         if ref_specs.get("bowden_extruder_body_temp_rise_k") is not None:
             BOWDEN_EXTRUDER_BODY_TEMP_RISE_K = float(ref_specs["bowden_extruder_body_temp_rise_k"])
+
+    dual_specs = get_record_specs(_DUAL_PA_REF_ID, si=False)
+    if dual_specs:
+        if dual_specs.get("dual_pa_settle_time_default_s") is not None:
+            DUAL_PA_SETTLE_TIME_DEFAULT_S = float(dual_specs["dual_pa_settle_time_default_s"])
+        if dual_specs.get("piro_pulse_slow_flow_default_mm3_per_s") is not None:
+            PIRO_PULSE_SLOW_FLOW_DEFAULT_MM3_S = float(dual_specs["piro_pulse_slow_flow_default_mm3_per_s"])
+        if dual_specs.get("piro_pulse_fast_flow_default_mm3_per_s") is not None:
+            PIRO_PULSE_FAST_FLOW_DEFAULT_MM3_S = float(dual_specs["piro_pulse_fast_flow_default_mm3_per_s"])
+        if dual_specs.get("piro_pulse_fast_time_default_s") is not None:
+            PIRO_PULSE_FAST_TIME_DEFAULT_S = float(dual_specs["piro_pulse_fast_time_default_s"])
+        if dual_specs.get("piro_pulse_slow_time_default_s") is not None:
+            PIRO_PULSE_SLOW_TIME_DEFAULT_S = float(dual_specs["piro_pulse_slow_time_default_s"])
+        if dual_specs.get("piro_pulse_test_accel_default_mm_per_s2") is not None:
+            PIRO_PULSE_ACCEL_DEFAULT_MM_S2 = float(dual_specs["piro_pulse_test_accel_default_mm_per_s2"])
+        if dual_specs.get("piro_area_integration_window_s") is not None:
+            PIRO_AREA_WINDOW_DEFAULT_S = float(dual_specs["piro_area_integration_window_s"])
+        if dual_specs.get("piro_edge_dip_moving_mean_window_s") is not None:
+            PIRO_EDGE_DIP_WINDOW_DEFAULT_S = float(dual_specs["piro_edge_dip_moving_mean_window_s"])
+
+    nl_specs = get_record_specs(_NONLINEAR_PA_REF_ID, si=False)
+    if nl_specs:
+        if nl_specs.get("pressure_advance_smooth_time_default_s") is not None:
+            PA_SMOOTH_TIME_DEFAULT_S = float(nl_specs["pressure_advance_smooth_time_default_s"])
+        if nl_specs.get("tuning_start_linearization_velocity_mm_per_s") is not None:
+            KALICO_LINEARIZATION_VELOCITY_DEFAULT_M_S = (
+                float(nl_specs["tuning_start_linearization_velocity_mm_per_s"]) * 1e-3
+            )
 
     for key, rid in _TAIT_PRINTDB_MAP.items():
         si = get_record_specs(rid, si=True)
@@ -741,6 +791,7 @@ class ExtrusionTransientResult:
     commanded_speed_m_s: np.ndarray
     outflow_speed_m_s: np.ndarray
     compression_m: np.ndarray
+    nozzle_force_n: np.ndarray | None = None
 
     def volume_error_m3(self, filament_area_m2: float) -> np.ndarray:
         """Cumulative extruded-minus-nominal volume (negative = under-extruded so far)."""
@@ -759,6 +810,175 @@ def _triangular_smooth(values: np.ndarray, dt_s: float, smooth_time_s: float) ->
     return np.convolve(padded, kernel, mode="valid")
 
 
+def _kalico_velocity_smooth(values: np.ndarray, dt_s: float, smooth_time_s: float) -> np.ndarray:
+    """Kalico bleeding-edge-v2 C1 quintic velocity window ``30/T_s * (1/4 - (tau/T_s)^2)^2``."""
+    if smooth_time_s <= 0.0:
+        return values
+    half = int(math.ceil(0.5 * smooth_time_s / dt_s)) - 1
+    if half < 1:
+        return values
+    x = np.arange(-half, half + 1, dtype=float) * (dt_s / smooth_time_s)
+    kernel = np.maximum(0.25 - x * x, 0.0) ** 2
+    k_sum = float(kernel.sum())
+    if k_sum <= 0.0:
+        return values
+    kernel /= k_sum
+    padded = np.pad(values, half, mode="edge")
+    return np.convolve(padded, kernel, mode="valid")
+
+
+def _shift_time_series(time_s: np.ndarray, values: np.ndarray, time_offset_s: float) -> np.ndarray:
+    """Evaluate ``values(t + time_offset_s)``; positive ``time_offset_s`` acts earlier."""
+    if abs(time_offset_s) <= 1e-12:
+        return values
+    return np.interp(
+        time_s + time_offset_s,
+        time_s,
+        values,
+        left=float(values[0]),
+        right=float(values[-1]),
+    )
+
+
+def _synthesize_dual_pa_advance(
+    v_nom: np.ndarray,
+    dt: float,
+    k_push_s: float,
+    k_pull_s: float,
+    settle_time_s: float,
+) -> np.ndarray:
+    """Synthesize mass-conserving 3-phase Dual PA stored advance ``a(t)`` (m).
+
+    Phases (PrintDB ``references/dynamics/dual-pressure-advance-and-loadcell-pa-calibration``):
+    1. Acceleration (``dv > 0``): push slope ``da/dt = k_push * dv/dt``.
+    2. Cruise (``|dv| == 0``): linearly settle ``a(t)`` toward ``k_pull * v`` at rate
+       ``|k_push - k_pull| * v / settle_time_s`` (cruise hold once settled).
+    3. Deceleration (``dv < 0``): pull along ``a(t) = k_pull * v`` (releasing any unsettled
+       short-line remainder at deceleration onset so ``a -> 0`` whenever ``v -> 0``).
+
+    When ``k_pull_s == k_push_s``, reduces identically to ``k_push_s * v_nom``.
+    """
+    if abs(k_push_s - k_pull_s) <= 1e-15:
+        return k_push_s * v_nom
+
+    n = v_nom.size
+    a = np.empty(n, dtype=float)
+    a[0] = k_pull_s * float(v_nom[0])
+    t_settle = max(float(settle_time_s), 0.0)
+    dv_tol = 1e-12 * max(float(np.max(np.abs(v_nom))), 1e-6)
+    dk = abs(k_push_s - k_pull_s)
+
+    for i in range(1, n):
+        v_cur = float(v_nom[i])
+        v_prev = float(v_nom[i - 1])
+        dv = v_cur - v_prev
+        if dv > dv_tol:
+            # Phase 1: push on acceleration
+            a[i] = a[i - 1] + k_push_s * dv
+        elif dv < -dv_tol:
+            # Phase 4: pull on deceleration (also releases unsettled short-line remainder)
+            a[i] = k_pull_s * v_cur
+        else:
+            # Phase 2 & 3: cruise settle toward k_pull * v_cur, then hold
+            if abs(v_cur) <= 1e-12:
+                a[i] = 0.0
+            else:
+                a_target = k_pull_s * v_cur
+                diff = a_target - a[i - 1]
+                if t_settle <= 0.0 or abs(diff) <= 1e-15:
+                    a[i] = a_target
+                else:
+                    max_step = dk * abs(v_cur) * dt / t_settle
+                    if abs(diff) <= max_step:
+                        a[i] = a_target
+                    else:
+                        a[i] = a[i - 1] + math.copysign(max_step, diff)
+    return a
+
+
+def _synthesize_pa_commanded_speed(
+    t: np.ndarray,
+    v_nom: np.ndarray,
+    dt: float,
+    *,
+    pressure_advance_s: float = 0.0,
+    smooth_time_s: float = 0.0,
+    dual_pa_pull_s: float | None = None,
+    dual_pa_settle_time_s: float = DUAL_PA_SETTLE_TIME_DEFAULT_S,
+    pa_model: str = "linear",
+    nonlinear_offset_m: float = 0.0,
+    linearization_velocity_m_s: float = KALICO_LINEARIZATION_VELOCITY_DEFAULT_M_S,
+    time_offset_s: float = 0.0,
+) -> np.ndarray:
+    """Synthesize commanded filament velocity ``v_cmd(t)`` for linear, dual, tanh, or recipr PA."""
+    mode = pa_model.lower()
+    if mode not in ("linear", "dual", "tanh", "recipr"):
+        raise ValueError(f"Unsupported pa_model {pa_model!r}; expected 'linear', 'dual', 'tanh', or 'recipr'")
+
+    v_eff = _shift_time_series(t, v_nom, time_offset_s)
+
+    if mode == "linear":
+        if pressure_advance_s == 0.0:
+            return v_eff.copy()
+        v_cmd = v_eff + pressure_advance_s * np.gradient(v_eff, dt)
+        if smooth_time_s > 0.0:
+            v_cmd = _triangular_smooth(v_cmd, dt, smooth_time_s)
+        return v_cmd
+
+    if mode == "dual":
+        k_push = float(pressure_advance_s)
+        k_pull = k_push if dual_pa_pull_s is None else float(dual_pa_pull_s)
+        if k_push == 0.0 and k_pull == 0.0:
+            return v_eff.copy()
+        if abs(k_push - k_pull) <= 1e-15:
+            # Exact identity with linear PA when push == pull
+            v_cmd = v_eff + k_push * np.gradient(v_eff, dt)
+        else:
+            adv = _synthesize_dual_pa_advance(v_eff, dt, k_push, k_pull, dual_pa_settle_time_s)
+            v_cmd = v_eff + np.gradient(adv, dt)
+        if smooth_time_s > 0.0:
+            v_cmd = _triangular_smooth(v_cmd, dt, smooth_time_s)
+        return v_cmd
+
+    # Kalico nonlinear PA ("tanh" or "recipr"): smooth velocity only via quintic window,
+    # apply A(v_s) only where v_s > 0, and add dA/dt to unsmoothed nominal velocity.
+    a_lin = max(float(pressure_advance_s), 0.0)
+    b_off = max(float(nonlinear_offset_m), 0.0)
+    v_lin = max(float(linearization_velocity_m_s), 1e-9)
+    if a_lin == 0.0 and b_off == 0.0:
+        return v_eff.copy()
+    v_s = _kalico_velocity_smooth(v_eff, dt, smooth_time_s) if smooth_time_s > 0.0 else v_eff
+    v_pos = np.maximum(v_s, 0.0)
+    adv = a_lin * v_pos
+    if b_off > 0.0:
+        if mode == "tanh":
+            adv = adv + b_off * np.tanh(v_pos / v_lin)
+        else:
+            adv = adv + b_off * (v_pos / (v_pos + v_lin))
+    adv = np.where(v_s > 0.0, adv, 0.0)
+    return v_eff + np.gradient(adv, dt)
+
+
+def _steady_compression_for_force_m(
+    target_nozzle_force_n: float,
+    filament_speed_m_s: float,
+    compliance_m_per_n: float,
+    hysteresis_friction_n: float,
+) -> float:
+    """Inverse of the smooth directional-friction relation ``F_nozzle(F_el, v_in) = target``."""
+    f_targ = max(float(target_nozzle_force_n), 0.0)
+    if f_targ <= 0.0:
+        return 0.0
+    fh = max(float(hysteresis_friction_n), 0.0)
+    if fh <= 0.0:
+        return compliance_m_per_n * f_targ
+    f_fric = fh * math.tanh(filament_speed_m_s / _HYSTERESIS_SLIP_SPEED_M_S)
+    # Solve F_el - f_fric * F_el / (F_el + 0.25 * fh) = f_targ  (positive root)
+    b_q = 0.25 * fh - f_fric - f_targ
+    f_el = 0.5 * (-b_q + math.sqrt(max(b_q * b_q + fh * f_targ, 0.0)))
+    return compliance_m_per_n * max(f_el, 0.0)
+
+
 def simulate_extrusion_transient(
     time_s: np.ndarray,
     filament_speed_m_s: np.ndarray,
@@ -768,13 +988,26 @@ def simulate_extrusion_transient(
     pressure_advance_s: float = 0.0,
     smooth_time_s: float = 0.0,
     initial_compression_m: float = 0.0,
+    hysteresis_friction_n: float = 0.0,
+    dual_pa_pull_s: float | None = None,
+    dual_pa_settle_time_s: float = DUAL_PA_SETTLE_TIME_DEFAULT_S,
+    pa_model: str = "linear",
+    nonlinear_offset_m: float = 0.0,
+    linearization_velocity_m_s: float = KALICO_LINEARIZATION_VELOCITY_DEFAULT_M_S,
+    time_offset_s: float = 0.0,
 ) -> ExtrusionTransientResult:
-    """Integrate ``dx/dt = v_in - v_out(x / C)`` over a nominal filament-speed profile.
+    """Integrate ``dx/dt = v_in - v_out(F_nozzle)`` over a nominal filament-speed profile.
 
-    ``v_in = v + pressure_advance_s * dv/dt`` (Klipper linear advance), optionally smoothed with
-    Klipper's triangular kernel. Uses an exponential integrator on the locally linearised
-    nozzle, which is exact for a linear nozzle with piecewise-constant input and
-    unconditionally stable otherwise. ``time_s`` must be uniformly spaced.
+    Supports Klipper linear PA (``pa_model="linear"``), mass-conserving 3-phase Dual PA
+    (``pa_model="dual"`` with ``dual_pa_pull_s`` and ``dual_pa_settle_time_s``), and Kalico
+    nonlinear PA (``pa_model="tanh"`` or ``"recipr"`` with ``nonlinear_offset_m``,
+    ``linearization_velocity_m_s``, and ``time_offset_s``).
+
+    Optional ``hysteresis_friction_n`` adds directional guide/heatbreak Coulomb friction /
+    gear-bite deadband opposing filament motion and compression changes:
+    ``F_nozzle = max(x/C - f_h * tanh(v_in / v_slip) * F_el / (F_el + 0.25 * f_h), 0)``,
+    smoothly bounded so ``F_nozzle >= 0``, ``F_nozzle(0) = 0``, and exact volume/compression
+    stability holds. Defaults to ``0.0`` so existing callers remain bit-for-bit unchanged.
     """
     t = np.asarray(time_s, dtype=float)
     v_nom = np.asarray(filament_speed_m_s, dtype=float)
@@ -784,38 +1017,66 @@ def simulate_extrusion_transient(
     if dt <= 0.0 or not np.allclose(np.diff(t), dt, rtol=1e-6, atol=1e-12):
         raise ValueError("time_s must be uniformly spaced and increasing")
     c = max(compliance_m_per_n, 1e-15)
+    fh = max(float(hysteresis_friction_n), 0.0)
     v_tab = np.asarray(speed_table_m_s, dtype=float)
     f_tab = np.asarray(force_table_n, dtype=float)
 
-    v_cmd = v_nom.copy()
-    if pressure_advance_s != 0.0:
-        v_cmd = v_nom + pressure_advance_s * np.gradient(v_nom, dt)
-        if smooth_time_s > 0.0:
-            v_cmd = _triangular_smooth(v_cmd, dt, smooth_time_s)
+    v_cmd = _synthesize_pa_commanded_speed(
+        t,
+        v_nom,
+        dt,
+        pressure_advance_s=pressure_advance_s,
+        smooth_time_s=smooth_time_s,
+        dual_pa_pull_s=dual_pa_pull_s,
+        dual_pa_settle_time_s=dual_pa_settle_time_s,
+        pa_model=pa_model,
+        nonlinear_offset_m=nonlinear_offset_m,
+        linearization_velocity_m_s=linearization_velocity_m_s,
+        time_offset_s=time_offset_s,
+    )
 
     # Segment slopes dF/dv for the local time constant tau = C * dF/dv
     slopes = np.diff(f_tab) / np.maximum(np.diff(v_tab), 1e-18)
     last_slope = float(slopes[-1])
+    first_slope = float(slopes[0])
 
-    def outflow_and_slope(x_m: float) -> tuple[float, float]:
-        f_n = x_m / c
+    def outflow_and_slope_from_force(f_n: float) -> tuple[float, float]:
+        if f_n <= 0.0:
+            return 0.0, first_slope
         if f_n >= f_tab[-1]:
             return float(v_tab[-1] + (f_n - f_tab[-1]) / last_slope), last_slope
         idx = int(np.searchsorted(f_tab, f_n, side="right")) - 1
         idx = min(max(idx, 0), slopes.size - 1)
         return float(v_tab[idx] + (f_n - f_tab[idx]) / slopes[idx]), float(slopes[idx])
 
+    def effective_nozzle_force(x_m: float, v_drive: float) -> float:
+        if x_m <= 0.0:
+            return 0.0
+        f_el = x_m / c
+        if fh <= 0.0:
+            return f_el
+        f_fric = fh * math.tanh(v_drive / _HYSTERESIS_SLIP_SPEED_M_S)
+        taper = f_el / (f_el + 0.25 * fh)
+        return max(f_el - f_fric * taper, 0.0)
+
     x = np.empty_like(t)
     v_out = np.empty_like(t)
+    f_noz = np.empty_like(t)
     x[0] = max(initial_compression_m, 0.0)
-    v_out[0], _ = outflow_and_slope(float(x[0]))
+    f_noz[0] = effective_nozzle_force(float(x[0]), float(v_cmd[0]))
+    v_out[0], _ = outflow_and_slope_from_force(float(f_noz[0]))
     for i in range(1, t.size):
-        v_prev, slope = outflow_and_slope(float(x[i - 1]))
-        tau = max(c * slope, 1e-12)
-        v_in = 0.5 * (v_cmd[i - 1] + v_cmd[i])
+        v_in = 0.5 * (float(v_cmd[i - 1]) + float(v_cmd[i]))
+        fn_prev = effective_nozzle_force(float(x[i - 1]), v_in)
+        v_prev, slope = outflow_and_slope_from_force(fn_prev)
         # The melt cannot be pulled back out of the nozzle: compression floors at zero.
-        x[i] = max(x[i - 1] + (v_in - v_prev) * tau * (1.0 - math.exp(-dt / tau)), 0.0)
-        v_out[i], _ = outflow_and_slope(float(x[i]))
+        if fn_prev <= 0.0 and fh > 0.0:
+            x[i] = max(float(x[i - 1]) + v_in * dt, 0.0)
+        else:
+            tau = max(c * slope, 1e-12)
+            x[i] = max(float(x[i - 1]) + (v_in - v_prev) * tau * (1.0 - math.exp(-dt / tau)), 0.0)
+        f_noz[i] = effective_nozzle_force(float(x[i]), float(v_cmd[i]))
+        v_out[i], _ = outflow_and_slope_from_force(float(f_noz[i]))
 
     return ExtrusionTransientResult(
         time_s=t,
@@ -823,6 +1084,7 @@ def simulate_extrusion_transient(
         commanded_speed_m_s=v_cmd,
         outflow_speed_m_s=v_out,
         compression_m=x,
+        nozzle_force_n=f_noz,
     )
 
 
@@ -860,6 +1122,7 @@ class ExtrusionPressureModel:
     recommended_pressure_advance_s: float
     tangent_pressure_advance_s: float
     bowden_slack_m: float
+    nozzle_diameter_m: float = 0.4e-3
     _speed_tuple: tuple[float, ...] = field(init=False, repr=False, compare=False)
     _force_tuple: tuple[float, ...] = field(init=False, repr=False, compare=False)
     _slope_tuple: tuple[float, ...] = field(init=False, repr=False, compare=False)
@@ -971,6 +1234,7 @@ def build_extrusion_pressure_model(
         recommended_pressure_advance_s=k_secant,
         tangent_pressure_advance_s=k_tangent,
         bowden_slack_m=comp.bowden_slack_m,
+        nozzle_diameter_m=spec.toolhead.hotend.nozzle_diameter_mm * 1e-3,
     )
 
 
@@ -1856,4 +2120,751 @@ def simulate_pressure_advance(
         straight_column_valid=straight_ok,
         advance_curve=curve,
         warnings=warnings,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Virtual load-cell pulse PA calibration (PIRO-FALL / PIRO-AREA / PIRO-EDGE)
+# and PA controller comparison (none / linear / dual / Kalico nonlinear)
+# ---------------------------------------------------------------------------
+
+
+def _linear_zero_crossing(xs: np.ndarray, ys: np.ndarray) -> float:
+    """Return linearly interpolated first zero-crossing of ``ys(xs)`` (monotonic ``xs``)."""
+    for i in range(xs.size - 1):
+        y0 = float(ys[i])
+        y1 = float(ys[i + 1])
+        if y0 == 0.0:
+            return float(xs[i])
+        if (y0 < 0.0 <= y1) or (y0 > 0.0 >= y1):
+            denom = y1 - y0
+            if abs(denom) <= 1e-18:
+                return float(xs[i])
+            return float(xs[i] + (xs[i + 1] - xs[i]) * (-y0) / denom)
+    # Fallback when all samples lie on one side of zero
+    if float(ys[0]) > 0.0 and float(ys[-1]) > 0.0:
+        return float(xs[0])
+    return float(xs[-1])
+
+
+def _crossing_time_s(
+    t: np.ndarray,
+    values: np.ndarray,
+    threshold: float,
+    *,
+    rising: bool,
+) -> float | None:
+    """Sub-sample linearly interpolated first threshold crossing time in ``t``."""
+    for i in range(values.size - 1):
+        y0 = float(values[i])
+        y1 = float(values[i + 1])
+        if rising:
+            if y0 <= threshold <= y1 and y1 > y0:
+                return float(t[i] + (t[i + 1] - t[i]) * (threshold - y0) / (y1 - y0))
+        else:
+            if y0 >= threshold >= y1 and y0 > y1:
+                return float(t[i] + (t[i + 1] - t[i]) * (y0 - threshold) / (y0 - y1))
+    return None
+
+
+def _moving_mean(values: np.ndarray, dt_s: float, window_s: float) -> np.ndarray:
+    """Centered moving-mean filter of width ``window_s`` (edge-padded)."""
+    n_win = max(int(round(window_s / dt_s)), 1)
+    if n_win <= 1:
+        return values
+    kernel = np.full(n_win, 1.0 / n_win, dtype=float)
+    pad_left = n_win // 2
+    pad_right = n_win - 1 - pad_left
+    padded = np.pad(values, (pad_left, pad_right), mode="edge")
+    return np.convolve(padded, kernel, mode="valid")
+
+
+@dataclass
+class LoadCellPAPulseReport:
+    """Virtual load-cell / eddy-flexure pulse PA calibration report (PIRO protocol)."""
+
+    filament_id: str
+    slow_flow_mm3_s: float
+    fast_flow_mm3_s: float
+    accel_mm_s2: float
+    smooth_time_s: float
+    area_window_s: float
+    hysteresis_friction_n: float
+    sensor_delay_s: float
+    recommended_pressure_advance_s: float
+    piro_fall_pa_s: float
+    piro_rise_pa_s: float
+    piro_area_pa_s: float
+    piro_edge_pa_s: float
+    true_outflow_rise_pa_s: float
+    true_outflow_fall_pa_s: float
+    push_pull_asymmetry_pct: float
+    force_vs_outflow_bias_pct: float
+    estimated_time_offset_s: float
+    sweep_points: list[dict[str, float]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "filament_id": self.filament_id,
+            "slow_flow_mm3_s": round(self.slow_flow_mm3_s, 3),
+            "fast_flow_mm3_s": round(self.fast_flow_mm3_s, 3),
+            "accel_mm_s2": round(self.accel_mm_s2, 1),
+            "smooth_time_s": round(self.smooth_time_s, 4),
+            "area_window_s": round(self.area_window_s, 4),
+            "hysteresis_friction_n": round(self.hysteresis_friction_n, 3),
+            "sensor_delay_s": round(self.sensor_delay_s, 5),
+            "recommended_pressure_advance_s": round(self.recommended_pressure_advance_s, 5),
+            "piro_fall_pa_s": round(self.piro_fall_pa_s, 5),
+            "piro_rise_pa_s": round(self.piro_rise_pa_s, 5),
+            "piro_area_pa_s": round(self.piro_area_pa_s, 5),
+            "piro_edge_pa_s": round(self.piro_edge_pa_s, 5),
+            "true_outflow_rise_pa_s": round(self.true_outflow_rise_pa_s, 5),
+            "true_outflow_fall_pa_s": round(self.true_outflow_fall_pa_s, 5),
+            "push_pull_asymmetry_pct": round(self.push_pull_asymmetry_pct, 2),
+            "force_vs_outflow_bias_pct": round(self.force_vs_outflow_bias_pct, 2),
+            "estimated_time_offset_s": round(self.estimated_time_offset_s, 5),
+            "sweep_points": self.sweep_points,
+        }
+
+
+def simulate_pa_loadcell_pulse(
+    model: ExtrusionPressureModel,
+    slow_flow_mm3_s: float = PIRO_PULSE_SLOW_FLOW_DEFAULT_MM3_S,
+    fast_flow_mm3_s: float = PIRO_PULSE_FAST_FLOW_DEFAULT_MM3_S,
+    fast_time_s: float = PIRO_PULSE_FAST_TIME_DEFAULT_S,
+    slow_time_s: float = PIRO_PULSE_SLOW_TIME_DEFAULT_S,
+    accel_mm_s2: float = PIRO_PULSE_ACCEL_DEFAULT_MM_S2,
+    smooth_time_s: float = PA_SMOOTH_TIME_DEFAULT_S,
+    area_window_s: float = PIRO_AREA_WINDOW_DEFAULT_S,
+    hysteresis_friction_n: float = 0.0,
+    sensor_delay_s: float = 0.0,
+    n_sweep_points: int = 15,
+    dt_s: float = 5e-4,
+) -> LoadCellPAPulseReport:
+    """Simulate the PIRO-EDGE / PIRO-AREA / PIRO-FALL load-cell pulse PA calibration protocol.
+
+    Grounded in PrintDB ``references/dynamics/dual-pressure-advance-and-loadcell-pa-calibration``.
+    Sweeps candidate linear PA values around ``model.recommended_pressure_advance_s`` on a
+    slow -> fast -> slow extrusion pulse and solves for force-integral zero-crossings
+    (``piro_fall_pa_s``, ``piro_rise_pa_s``, ``piro_area_pa_s``), the 40 ms moving-mean
+    post-deceleration dip limit (``piro_edge_pa_s``), true nozzle outflow zero-crossings
+    (``true_outflow_rise_pa_s``, ``true_outflow_fall_pa_s``), push/pull asymmetry, force-vs-outflow
+    calibration bias, and 10%-crossing timing lag (``estimated_time_offset_s``).
+    """
+    if slow_flow_mm3_s <= 0.0 or fast_flow_mm3_s <= slow_flow_mm3_s:
+        raise ValueError("Require fast_flow_mm3_s > slow_flow_mm3_s > 0")
+    if fast_time_s <= area_window_s or slow_time_s <= area_window_s:
+        raise ValueError("fast_time_s and slow_time_s must exceed area_window_s")
+    if accel_mm_s2 <= 0.0 or dt_s <= 0.0:
+        raise ValueError("accel_mm_s2 and dt_s must be positive")
+
+    c = max(model.compliance_m_per_n, 1e-15)
+    a_fil_m2 = model.filament_area_m2
+    v_slow = (slow_flow_mm3_s * 1e-9) / a_fil_m2
+    v_fast = (fast_flow_mm3_s * 1e-9) / a_fil_m2
+    dv = v_fast - v_slow
+
+    bead_area_m2 = (_BEAD_WIDTH_RATIO * model.nozzle_diameter_m) * (_BEAD_HEIGHT_RATIO * model.nozzle_diameter_m)
+    a_fil_m_s2 = (accel_mm_s2 * 1e-3) * (bead_area_m2 / a_fil_m2)
+    t_ramp = dv / max(a_fil_m_s2, 1e-9)
+
+    t_pre = max(0.5, area_window_s + 0.25)
+    t_up_start = t_pre
+    t_up_end = t_up_start + t_ramp
+    t_dn_start = t_up_end + fast_time_s
+    t_dn_end = t_dn_start + t_ramp
+    t_total = t_dn_end + slow_time_s
+
+    t = np.arange(0.0, t_total, dt_s)
+    v_nom = np.full_like(t, v_slow)
+    m_up = (t >= t_up_start) & (t < t_up_end)
+    v_nom[m_up] = v_slow + dv * (t[m_up] - t_up_start) / max(t_ramp, 1e-12)
+    v_nom[(t >= t_up_end) & (t < t_dn_start)] = v_fast
+    m_dn = (t >= t_dn_start) & (t < t_dn_end)
+    v_nom[m_dn] = v_fast - dv * (t[m_dn] - t_dn_start) / max(t_ramp, 1e-12)
+
+    t_up_mid = 0.5 * (t_up_start + t_up_end)
+    t_dn_mid = 0.5 * (t_dn_start + t_dn_end)
+
+    f_slow_ss = float(np.interp(v_slow, model.speed_table_m_s, model.force_table_n))
+    f_fast_ss = float(np.interp(v_fast, model.speed_table_m_s, model.force_table_n))
+    x0 = _steady_compression_for_force_m(f_slow_ss, v_slow, c, hysteresis_friction_n)
+
+    # Ideal smoothed reference step for 10%-crossing timing offset baseline
+    f_ideal = np.interp(v_nom, model.speed_table_m_s, model.force_table_n)
+    f_ideal_smooth = _triangular_smooth(f_ideal, dt_s, smooth_time_s) if smooth_time_s > 0.0 else f_ideal
+    df_ideal = max(f_fast_ss - f_slow_ss, 1e-9)
+    m_rwin = (t >= t_up_start - 0.06) & (t <= t_up_start + 0.15)
+    m_fwin = (t >= t_dn_start - 0.06) & (t <= t_dn_start + 0.15)
+    t_ref_rise_10 = _crossing_time_s(t[m_rwin], f_ideal_smooth[m_rwin], f_slow_ss + 0.10 * df_ideal, rising=True)
+    t_ref_fall_10 = _crossing_time_s(t[m_fwin], f_ideal_smooth[m_fwin], f_fast_ss - 0.10 * df_ideal, rising=False)
+    if t_ref_rise_10 is None:
+        t_ref_rise_10 = t_up_start
+    if t_ref_fall_10 is None:
+        t_ref_fall_10 = t_dn_start
+
+    # Masks for baseline plateaus, post-step force integrals, outflow integrals, and dip window
+    m_pre = (t >= t_up_start - 0.15) & (t <= t_up_start - 0.05)
+    m_fast_plat = (t >= t_dn_start - 0.15) & (t <= t_dn_start - 0.05)
+    m_post = (t >= t_total - 0.25) & (t <= t_total - 0.05)
+    m_rise = (t >= t_up_mid) & (t <= t_up_mid + area_window_s)
+    m_fall = (t >= t_dn_mid) & (t <= t_dn_mid + area_window_s)
+    m_q_rise = (t >= t_up_start - 0.05) & (t <= t_up_mid + area_window_s)
+    m_q_fall = (t >= t_dn_start - 0.05) & (t <= t_dn_mid + area_window_s)
+    m_dip = (t >= t_dn_mid) & (t <= min(t_dn_mid + area_window_s + 0.10, t_total - 0.05))
+
+    k_chord = c * max(f_fast_ss - f_slow_ss, 1e-9) / max(dv, 1e-12)
+    k_center = max(k_chord, model.recommended_pressure_advance_s, 1e-3)
+    k_hi = max(2.0 * k_center, k_center + 2.0 * c * max(hysteresis_friction_n, 0.0) / max(dv, 1e-12))
+    n_pos = max(int(n_sweep_points) - 1, 6)
+    ks_list = [0.0, *np.linspace(0.25 * k_center, k_hi, n_pos).tolist()]
+
+    def eval_k(k_val: float) -> dict[str, float]:
+        res = simulate_extrusion_transient(
+            t,
+            v_nom,
+            c,
+            model.speed_table_m_s,
+            model.force_table_n,
+            pressure_advance_s=k_val,
+            smooth_time_s=smooth_time_s,
+            initial_compression_m=x0,
+            hysteresis_friction_n=hysteresis_friction_n,
+        )
+        f_raw = res.compression_m / c
+        f_meas = _shift_time_series(t, f_raw, -sensor_delay_s) if abs(sensor_delay_s) > 1e-12 else f_raw
+        f_slow_pre = float(np.mean(f_meas[m_pre]))
+        f_fast_p = float(np.mean(f_meas[m_fast_plat]))
+        f_slow_post = float(np.mean(f_meas[m_post]))
+        df_step = max(f_fast_p - 0.5 * (f_slow_pre + f_slow_post), 1e-9)
+
+        rise_ms = (1000.0 / df_step) * float(np.trapezoid(f_meas[m_rise] - f_fast_p, t[m_rise]))
+        fall_ms = -(1000.0 / df_step) * float(np.trapezoid(f_meas[m_fall] - f_slow_post, t[m_fall]))
+        q_rise_ms = (1000.0 / dv) * float(
+            np.trapezoid(res.outflow_speed_m_s[m_q_rise] - v_nom[m_q_rise], t[m_q_rise])
+        )
+        q_fall_ms = -(1000.0 / dv) * float(
+            np.trapezoid(res.outflow_speed_m_s[m_q_fall] - v_nom[m_q_fall], t[m_q_fall])
+        )
+
+        f_mm = _moving_mean(f_meas, dt_s, PIRO_EDGE_DIP_WINDOW_DEFAULT_S)
+        dip_frac = max(0.0, (f_slow_post - float(np.min(f_mm[m_dip]))) / df_step)
+
+        t10_r = _crossing_time_s(t[m_rwin], f_meas[m_rwin], f_slow_pre + 0.10 * df_step, rising=True)
+        t10_f = _crossing_time_s(t[m_fwin], f_meas[m_fwin], f_fast_p - 0.10 * df_step, rising=False)
+        lag_r = (t10_r - t_ref_rise_10) if t10_r is not None else float("nan")
+        lag_f = (t10_f - t_ref_fall_10) if t10_f is not None else float("nan")
+        return {
+            "pa_s": k_val,
+            "rise_area_ms": rise_ms,
+            "fall_area_ms": fall_ms,
+            "area_sum_ms": rise_ms + fall_ms,
+            "post_decel_dip_frac": dip_frac,
+            "outflow_rise_area_ms": q_rise_ms,
+            "outflow_fall_area_ms": q_fall_ms,
+            "lag_rise_s": lag_r,
+            "lag_fall_s": lag_f,
+        }
+
+    records = [eval_k(k_val) for k_val in ks_list]
+
+    # Ensure upper bound brackets all zero-crossings and PIRO-EDGE dip threshold
+    dip_thresh = max(0.03, 1.3 * abs(records[0]["post_decel_dip_frac"]) + 0.01)
+    last = records[-1]
+    if (
+        last["rise_area_ms"] <= 0.0
+        or last["fall_area_ms"] <= 0.0
+        or last["outflow_rise_area_ms"] <= 0.0
+        or last["outflow_fall_area_ms"] <= 0.0
+        or last["post_decel_dip_frac"] < dip_thresh
+    ):
+        for mult in (1.35, 1.80, 2.40):
+            records.append(eval_k(k_hi * mult))
+            last = records[-1]
+            if (
+                last["rise_area_ms"] > 0.0
+                and last["fall_area_ms"] > 0.0
+                and last["outflow_rise_area_ms"] > 0.0
+                and last["outflow_fall_area_ms"] > 0.0
+                and last["post_decel_dip_frac"] >= dip_thresh
+            ):
+                break
+
+    ks = np.array([r["pa_s"] for r in records], dtype=float)
+    rise_areas = np.array([r["rise_area_ms"] for r in records], dtype=float)
+    fall_areas = np.array([r["fall_area_ms"] for r in records], dtype=float)
+    area_sums = np.array([r["area_sum_ms"] for r in records], dtype=float)
+    dips = np.array([r["post_decel_dip_frac"] for r in records], dtype=float)
+    q_rise_areas = np.array([r["outflow_rise_area_ms"] for r in records], dtype=float)
+    q_fall_areas = np.array([r["outflow_fall_area_ms"] for r in records], dtype=float)
+
+    piro_fall = _linear_zero_crossing(ks, fall_areas)
+    piro_rise = _linear_zero_crossing(ks, rise_areas)
+    piro_area = _linear_zero_crossing(ks, area_sums)
+    piro_edge = _linear_zero_crossing(ks, dips - dip_thresh)
+    true_q_rise = _linear_zero_crossing(ks, q_rise_areas)
+    true_q_fall = _linear_zero_crossing(ks, q_fall_areas)
+
+    push_pull_asym_pct = 100.0 * (piro_rise / max(piro_fall, 1e-12) - 1.0)
+    force_vs_outflow_bias_pct = 100.0 * (piro_fall / max(true_q_fall, 1e-12) - 1.0)
+
+    # Estimated timing offset: median 10%-crossing lag across crispest third of k > 0 runs
+    pos_records = [r for r in records if r["pa_s"] > 0.0]
+    pos_records.sort(key=lambda r: abs(r["rise_area_ms"]) + abs(r["fall_area_ms"]))
+    n_crisp = max(3, len(pos_records) // 3)
+    lags: list[float] = []
+    for r in pos_records[:n_crisp]:
+        if math.isfinite(r["lag_rise_s"]):
+            lags.append(r["lag_rise_s"])
+        if math.isfinite(r["lag_fall_s"]):
+            lags.append(r["lag_fall_s"])
+    est_time_offset_s = float(np.median(lags)) if lags else 0.0
+
+    sweep_points = [
+        {
+            "pa_s": round(r["pa_s"], 5),
+            "rise_area_ms": round(r["rise_area_ms"], 3),
+            "fall_area_ms": round(r["fall_area_ms"], 3),
+            "area_sum_ms": round(r["area_sum_ms"], 3),
+            "post_decel_dip_pct": round(100.0 * r["post_decel_dip_frac"], 3),
+            "outflow_rise_area_ms": round(r["outflow_rise_area_ms"], 3),
+            "outflow_fall_area_ms": round(r["outflow_fall_area_ms"], 3),
+        }
+        for r in records
+    ]
+
+    return LoadCellPAPulseReport(
+        filament_id=model.filament_id,
+        slow_flow_mm3_s=float(slow_flow_mm3_s),
+        fast_flow_mm3_s=float(fast_flow_mm3_s),
+        accel_mm_s2=float(accel_mm_s2),
+        smooth_time_s=float(smooth_time_s),
+        area_window_s=float(area_window_s),
+        hysteresis_friction_n=float(hysteresis_friction_n),
+        sensor_delay_s=float(sensor_delay_s),
+        recommended_pressure_advance_s=float(model.recommended_pressure_advance_s),
+        piro_fall_pa_s=piro_fall,
+        piro_rise_pa_s=piro_rise,
+        piro_area_pa_s=piro_area,
+        piro_edge_pa_s=piro_edge,
+        true_outflow_rise_pa_s=true_q_rise,
+        true_outflow_fall_pa_s=true_q_fall,
+        push_pull_asymmetry_pct=push_pull_asym_pct,
+        force_vs_outflow_bias_pct=force_vs_outflow_bias_pct,
+        estimated_time_offset_s=est_time_offset_s,
+        sweep_points=sweep_points,
+    )
+
+
+def _solve_2x2_nnls(
+    x0: np.ndarray,
+    x1: np.ndarray,
+    y: np.ndarray,
+    weights: np.ndarray | None = None,
+) -> tuple[float, float, float]:
+    """Exact weighted non-negative least squares ``min_{a>=0, b>=0} sum w*(a*x0 + b*x1 - y)^2``."""
+    if weights is not None:
+        sw = np.sqrt(np.maximum(weights, 0.0))
+        x0 = x0 * sw
+        x1 = x1 * sw
+        y = y * sw
+    g00 = float(np.dot(x0, x0))
+    g01 = float(np.dot(x0, x1))
+    g11 = float(np.dot(x1, x1))
+    b0 = float(np.dot(x0, y))
+    b1 = float(np.dot(x1, y))
+
+    candidates: list[tuple[float, float]] = [(0.0, 0.0)]
+    if g00 > 1e-30:
+        candidates.append((max(b0 / g00, 0.0), 0.0))
+    if g11 > 1e-30:
+        candidates.append((0.0, max(b1 / g11, 0.0)))
+    det = g00 * g11 - g01 * g01
+    if abs(det) > 1e-30:
+        a_unc = (g11 * b0 - g01 * b1) / det
+        b_unc = (g00 * b1 - g01 * b0) / det
+        if a_unc >= 0.0 and b_unc >= 0.0:
+            candidates.append((a_unc, b_unc))
+
+    best_a, best_b, best_sse = 0.0, 0.0, float("inf")
+    for a_c, b_c in candidates:
+        resid = a_c * x0 + b_c * x1 - y
+        sse = float(np.dot(resid, resid))
+        if sse < best_sse:
+            best_a, best_b, best_sse = a_c, b_c, sse
+    return best_a, best_b, math.sqrt(best_sse / max(y.size, 1))
+
+
+def fit_kalico_nonlinear_pa(
+    model: ExtrusionPressureModel,
+    pa_model: str = "recipr",
+    max_filament_speed_m_s: float | None = None,
+) -> dict[str, float]:
+    """Fit Kalico nonlinear PA parameters ``(linear_advance_s, nonlinear_offset_m, linearization_velocity_m_s)``
+    to ``model``'s static compression curve ``A(v) = C * F(v)`` (strict SI).
+
+    Uses exact 2x2 non-negative least squares over a log-spaced grid of ``linearization_velocity_m_s``
+    so it stays deterministic, fast, and Pyodide WASM safe (zero ``scipy`` dependency).
+    """
+    mode = pa_model.lower()
+    if mode not in ("recipr", "tanh"):
+        raise ValueError(f"pa_model must be 'recipr' or 'tanh', got {pa_model!r}")
+
+    v_hi = (
+        float(max_filament_speed_m_s)
+        if max_filament_speed_m_s is not None and max_filament_speed_m_s > 0.0
+        else float(model.speed_table_m_s[-1])
+    )
+    v_grid = np.linspace(0.03 * v_hi, v_hi, 25)
+    f_grid = np.interp(v_grid, model.speed_table_m_s, model.force_table_n)
+    a_target = model.compliance_m_per_n * f_grid
+    # Upweight the operating cruise endpoint so steady-state cruise compression is tracked accurately
+    weights = np.ones_like(v_grid)
+    weights[-1] = 8.0
+
+    vl_min = max(0.08 * v_hi, 0.3e-3)
+    vl_max = max(2.5 * v_hi, 3.0e-3)
+    vl_candidates = np.geomspace(vl_min, vl_max, 40)
+
+    best_rmse = float("inf")
+    best_params = (model.recommended_pressure_advance_s, 0.0, KALICO_LINEARIZATION_VELOCITY_DEFAULT_M_S)
+    for vl in vl_candidates:
+        vl_f = float(vl)
+        phi = v_grid / (v_grid + vl_f) if mode == "recipr" else np.tanh(v_grid / vl_f)
+        a_lin, b_off, rmse = _solve_2x2_nnls(v_grid, phi, a_target, weights=weights)
+        if rmse < best_rmse:
+            best_rmse = rmse
+            best_params = (a_lin, b_off, vl_f)
+
+    # Compute unweighted curve RMSE across v_grid for clean reporting
+    vl_best = best_params[2]
+    phi_best = v_grid / (v_grid + vl_best) if mode == "recipr" else np.tanh(v_grid / vl_best)
+    a_pred = best_params[0] * v_grid + best_params[1] * phi_best
+    unweighted_rmse = float(np.sqrt(np.mean((a_pred - a_target) ** 2)))
+
+    return {
+        "linear_advance_s": best_params[0],
+        "nonlinear_offset_m": best_params[1],
+        "linearization_velocity_m_s": vl_best,
+        "fit_rmse_m": unweighted_rmse,
+    }
+
+
+@dataclass
+class PAControllerMetrics:
+    """Tracking, corner, cruise-settle, and mass-conservation metrics for one PA controller."""
+
+    controller: str
+    pa_model: str
+    params: dict[str, float]
+    rms_flow_error_pct: float
+    peak_corner_excess_mm3: float
+    peak_corner_missing_mm3: float
+    steady_cruise_flow_error_pct: float
+    cruise_settle_signed_error_pct: float
+    net_volume_conservation_error_mm3: float
+    net_outflow_volume_error_mm3: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "controller": self.controller,
+            "pa_model": self.pa_model,
+            "params": self.params,
+            "rms_flow_error_pct": round(self.rms_flow_error_pct, 3),
+            "peak_corner_excess_mm3": round(self.peak_corner_excess_mm3, 4),
+            "peak_corner_missing_mm3": round(self.peak_corner_missing_mm3, 4),
+            "steady_cruise_flow_error_pct": round(self.steady_cruise_flow_error_pct, 3),
+            "cruise_settle_signed_error_pct": round(self.cruise_settle_signed_error_pct, 3),
+            "net_volume_conservation_error_mm3": round(self.net_volume_conservation_error_mm3, 6),
+            "net_outflow_volume_error_mm3": round(self.net_outflow_volume_error_mm3, 5),
+        }
+
+
+@dataclass
+class PAControllerComparisonReport:
+    """Side-by-side comparison of none, linear, dual, and Kalico nonlinear PA controllers."""
+
+    filament_id: str
+    cruise_speed_mm_s: float
+    corner_speed_mm_s: float
+    accel_mm_s2: float
+    smooth_time_s: float
+    dual_settle_time_s: float
+    hysteresis_friction_n: float
+    time_offset_s: float
+    kalico_model: str
+    controllers: dict[str, PAControllerMetrics]
+    best_rms_controller: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "filament_id": self.filament_id,
+            "cruise_speed_mm_s": round(self.cruise_speed_mm_s, 1),
+            "corner_speed_mm_s": round(self.corner_speed_mm_s, 1),
+            "accel_mm_s2": round(self.accel_mm_s2, 1),
+            "smooth_time_s": round(self.smooth_time_s, 4),
+            "dual_settle_time_s": round(self.dual_settle_time_s, 4),
+            "hysteresis_friction_n": round(self.hysteresis_friction_n, 3),
+            "time_offset_s": round(self.time_offset_s, 5),
+            "kalico_model": self.kalico_model,
+            "best_rms_controller": self.best_rms_controller,
+            "controllers": {k: v.to_dict() for k, v in self.controllers.items()},
+        }
+
+
+def _build_pa_benchmark_profile(
+    cruise_speed_m_s: float,
+    corner_speed_m_s: float,
+    accel_m_s2: float,
+    dt_s: float,
+    *,
+    long_cruise_s: float = 0.35,
+    corner_hold_s: float = 0.10,
+    short_cruise_s: float = 0.06,
+    lead_in_s: float = 0.06,
+    gap_s: float = 0.15,
+    tail_s: float = 0.25,
+) -> tuple[np.ndarray, np.ndarray, list[tuple[float, float]], tuple[float, float]]:
+    """Build standardized ``0 -> cruise -> corner -> cruise -> 0`` + short-line pulse speed profile."""
+    t_r0 = cruise_speed_m_s / max(accel_m_s2, 1e-9)
+    t_rc = abs(cruise_speed_m_s - corner_speed_m_s) / max(accel_m_s2, 1e-9)
+
+    # Piecewise-linear segments: (duration_s, v_start, v_end, tag)
+    segs: list[tuple[float, float, float, str]] = [
+        (lead_in_s, 0.0, 0.0, "rest"),
+        (t_r0, 0.0, cruise_speed_m_s, "accel_start"),
+        (long_cruise_s, cruise_speed_m_s, cruise_speed_m_s, "cruise_1"),
+        (t_rc, cruise_speed_m_s, corner_speed_m_s, "corner_dec"),
+        (corner_hold_s, corner_speed_m_s, corner_speed_m_s, "corner_hold"),
+        (t_rc, corner_speed_m_s, cruise_speed_m_s, "corner_acc"),
+        (long_cruise_s, cruise_speed_m_s, cruise_speed_m_s, "cruise_2"),
+        (t_r0, cruise_speed_m_s, 0.0, "decel_stop"),
+        (gap_s, 0.0, 0.0, "gap"),
+        (t_r0, 0.0, cruise_speed_m_s, "short_acc"),
+        (short_cruise_s, cruise_speed_m_s, cruise_speed_m_s, "short_cruise"),
+        (t_r0, cruise_speed_m_s, 0.0, "short_dec"),
+        (tail_s, 0.0, 0.0, "tail"),
+    ]
+    t_total = sum(d for d, _, _, _ in segs)
+    t = np.arange(0.0, t_total, dt_s)
+    v = np.zeros_like(t)
+
+    transition_windows: list[tuple[float, float]] = []
+    cruise1_span = (0.0, 0.0)
+    cursor = 0.0
+    for dur, v0, v1, tag in segs:
+        t_end = cursor + dur
+        mask = (t >= cursor) & (t < t_end)
+        if dur > 0.0:
+            v[mask] = v0 + (v1 - v0) * ((t[mask] - cursor) / dur)
+        if tag == "cruise_1":
+            cruise1_span = (cursor, t_end)
+        elif tag in ("accel_start", "corner_dec", "corner_acc", "decel_stop", "short_acc", "short_dec"):
+            transition_windows.append((max(0.0, cursor - 0.03), min(t_total, t_end + 0.08)))
+        cursor = t_end
+
+    return t, v, transition_windows, cruise1_span
+
+
+def compare_pa_controllers(
+    model: ExtrusionPressureModel,
+    cruise_speed_mm_s: float = 200.0,
+    corner_speed_mm_s: float = 50.0,
+    accel_mm_s2: float = 5000.0,
+    smooth_time_s: float = PA_SMOOTH_TIME_DEFAULT_S,
+    dual_settle_time_s: float = DUAL_PA_SETTLE_TIME_DEFAULT_S,
+    hysteresis_friction_n: float = 0.0,
+    time_offset_s: float = 0.0,
+    kalico_model: str = "recipr",
+    linear_pa_s: float | None = None,
+    dual_push_pa_s: float | None = None,
+    dual_pull_pa_s: float | None = None,
+    dt_s: float = 5e-4,
+) -> PAControllerComparisonReport:
+    """Compare ``none``, ``linear``, ``dual``, and Kalico nonlinear PA (``recipr`` or ``tanh``)
+    on a standardized ``0 -> 200 -> 50 -> 200 -> 0 mm/s`` corner + short-line pulse benchmark.
+    """
+    nl_mode = kalico_model.lower()
+    if nl_mode not in ("recipr", "tanh"):
+        raise ValueError(f"kalico_model must be 'recipr' or 'tanh', got {kalico_model!r}")
+
+    a_fil_m2 = model.filament_area_m2
+    bead_area_m2 = (_BEAD_WIDTH_RATIO * model.nozzle_diameter_m) * (_BEAD_HEIGHT_RATIO * model.nozzle_diameter_m)
+    extrude_ratio = bead_area_m2 / a_fil_m2
+
+    v_cruise_fil = (cruise_speed_mm_s * 1e-3) * extrude_ratio
+    v_corner_fil = (corner_speed_mm_s * 1e-3) * extrude_ratio
+    a_fil = (accel_mm_s2 * 1e-3) * extrude_ratio
+
+    t, v_nom, transition_windows, cruise1_span = _build_pa_benchmark_profile(
+        v_cruise_fil, v_corner_fil, a_fil, dt_s
+    )
+
+    # Resolve controller parameters automatically at the benchmark's operating cruise flow
+    if linear_pa_s is not None:
+        k_lin = float(linear_pa_s)
+    else:
+        f_cruise = float(np.interp(v_cruise_fil, model.speed_table_m_s, model.force_table_n))
+        k_lin = model.compliance_m_per_n * f_cruise / max(v_cruise_fil, 1e-12)
+    if dual_push_pa_s is None or dual_pull_pa_s is None:
+        fast_flow_cal = min(
+            max(v_cruise_fil * a_fil_m2 * 1e9, 4.0),
+            max(float(model.speed_table_m_s[-1]) * a_fil_m2 * 1e9, 4.0),
+        )
+        slow_flow_cal = min(PIRO_PULSE_SLOW_FLOW_DEFAULT_MM3_S, 0.3 * fast_flow_cal)
+        pulse_cal = simulate_pa_loadcell_pulse(
+            model,
+            slow_flow_mm3_s=slow_flow_cal,
+            fast_flow_mm3_s=fast_flow_cal,
+            accel_mm_s2=accel_mm_s2,
+            smooth_time_s=smooth_time_s,
+            hysteresis_friction_n=hysteresis_friction_n,
+        )
+        k_push = float(dual_push_pa_s) if dual_push_pa_s is not None else pulse_cal.piro_rise_pa_s
+        k_pull = float(dual_pull_pa_s) if dual_pull_pa_s is not None else pulse_cal.piro_fall_pa_s
+    else:
+        k_push = float(dual_push_pa_s)
+        k_pull = float(dual_pull_pa_s)
+
+    nl_fit = fit_kalico_nonlinear_pa(model, pa_model=nl_mode, max_filament_speed_m_s=v_cruise_fil)
+
+    # Active extrusion mask (from first ramp onset through final ramp + 0.10 s settle)
+    active_idx = np.where(v_nom > 1e-9)[0]
+    t_act_start = float(t[active_idx[0]]) if active_idx.size else 0.0
+    t_act_end = min(float(t[active_idx[-1]]) + 0.10, float(t[-1])) if active_idx.size else float(t[-1])
+    m_active = (t >= t_act_start) & (t <= t_act_end)
+
+    # Steady-state cruise settle evaluation window (captures Dual PA settle perturbation cleanly)
+    c1_start, c1_end = cruise1_span
+    settle_win_start = c1_start + max(smooth_time_s + 0.02, 0.05)
+    settle_win_end = min(c1_start + max(dual_settle_time_s, 0.10), c1_end - max(0.5 * smooth_time_s + 0.01, 0.03))
+    if settle_win_end <= settle_win_start + 5.0 * dt_s:
+        settle_win_start = c1_start + 0.25 * (c1_end - c1_start)
+        settle_win_end = c1_start + 0.75 * (c1_end - c1_start)
+    m_cruise = (t >= settle_win_start) & (t <= settle_win_end)
+
+    configs: list[tuple[str, str, dict[str, Any], dict[str, float]]] = [
+        (
+            "none",
+            "none",
+            {"pa_model": "linear", "pressure_advance_s": 0.0, "smooth_time_s": 0.0},
+            {"pressure_advance_s": 0.0},
+        ),
+        (
+            "linear",
+            "linear",
+            {
+                "pa_model": "linear",
+                "pressure_advance_s": k_lin,
+                "smooth_time_s": smooth_time_s,
+                "time_offset_s": time_offset_s,
+            },
+            {
+                "pressure_advance_s": round(k_lin, 5),
+                "smooth_time_s": round(smooth_time_s, 4),
+                "time_offset_s": round(time_offset_s, 5),
+            },
+        ),
+        (
+            "dual",
+            "dual",
+            {
+                "pa_model": "dual",
+                "pressure_advance_s": k_push,
+                "dual_pa_pull_s": k_pull,
+                "dual_pa_settle_time_s": dual_settle_time_s,
+                "smooth_time_s": smooth_time_s,
+                "time_offset_s": time_offset_s,
+            },
+            {
+                "push_pa_s": round(k_push, 5),
+                "pull_pa_s": round(k_pull, 5),
+                "settle_time_s": round(dual_settle_time_s, 4),
+                "smooth_time_s": round(smooth_time_s, 4),
+                "time_offset_s": round(time_offset_s, 5),
+            },
+        ),
+        (
+            f"kalico_{nl_mode}",
+            nl_mode,
+            {
+                "pa_model": nl_mode,
+                "pressure_advance_s": nl_fit["linear_advance_s"],
+                "nonlinear_offset_m": nl_fit["nonlinear_offset_m"],
+                "linearization_velocity_m_s": nl_fit["linearization_velocity_m_s"],
+                "smooth_time_s": smooth_time_s,
+                "time_offset_s": time_offset_s,
+            },
+            {
+                "linear_advance_s": round(nl_fit["linear_advance_s"], 5),
+                "nonlinear_offset_mm": round(nl_fit["nonlinear_offset_m"] * 1e3, 4),
+                "linearization_velocity_mm_s": round(nl_fit["linearization_velocity_m_s"] * 1e3, 3),
+                "smooth_time_s": round(smooth_time_s, 4),
+                "time_offset_s": round(time_offset_s, 5),
+            },
+        ),
+    ]
+
+    results: dict[str, PAControllerMetrics] = {}
+    for name, pa_mode_label, kwargs, param_summary in configs:
+        sim = simulate_extrusion_transient(
+            t,
+            v_nom,
+            model.compliance_m_per_n,
+            model.speed_table_m_s,
+            model.force_table_n,
+            initial_compression_m=0.0,
+            hysteresis_friction_n=hysteresis_friction_n,
+            **kwargs,
+        )
+        flow_err = sim.outflow_speed_m_s - v_nom
+        rms_pct = 100.0 * float(np.sqrt(np.mean(flow_err[m_active] ** 2))) / max(v_cruise_fil, 1e-12)
+
+        cruise_rel_pct = 100.0 * flow_err[m_cruise] / max(v_cruise_fil, 1e-12)
+        steady_cruise_rms_pct = float(np.sqrt(np.mean(cruise_rel_pct**2)))
+        cruise_signed_pct = float(np.mean(cruise_rel_pct))
+
+        peak_exc_mm3 = 0.0
+        peak_miss_mm3 = 0.0
+        for tw0, tw1 in transition_windows:
+            mw = (t >= tw0) & (t <= tw1)
+            if int(np.count_nonzero(mw)) < 2:
+                continue
+            local_vol_mm3 = np.cumsum(flow_err[mw]) * dt_s * a_fil_m2 * 1e9
+            exc_w = float(np.max(local_vol_mm3))
+            miss_w = float(-np.min(local_vol_mm3))
+            if exc_w > peak_exc_mm3:
+                peak_exc_mm3 = exc_w
+            if miss_w > peak_miss_mm3:
+                peak_miss_mm3 = miss_w
+
+        net_cmd_err_mm3 = float(np.trapezoid(sim.commanded_speed_m_s - v_nom, t)) * a_fil_m2 * 1e9
+        net_out_err_mm3 = float(np.trapezoid(flow_err, t)) * a_fil_m2 * 1e9
+
+        results[name] = PAControllerMetrics(
+            controller=name,
+            pa_model=pa_mode_label,
+            params=param_summary,
+            rms_flow_error_pct=rms_pct,
+            peak_corner_excess_mm3=peak_exc_mm3,
+            peak_corner_missing_mm3=peak_miss_mm3,
+            steady_cruise_flow_error_pct=steady_cruise_rms_pct,
+            cruise_settle_signed_error_pct=cruise_signed_pct,
+            net_volume_conservation_error_mm3=net_cmd_err_mm3,
+            net_outflow_volume_error_mm3=net_out_err_mm3,
+        )
+
+    best_ctrl = min(results.values(), key=lambda m: m.rms_flow_error_pct).controller
+    return PAControllerComparisonReport(
+        filament_id=model.filament_id,
+        cruise_speed_mm_s=float(cruise_speed_mm_s),
+        corner_speed_mm_s=float(corner_speed_mm_s),
+        accel_mm_s2=float(accel_mm_s2),
+        smooth_time_s=float(smooth_time_s),
+        dual_settle_time_s=float(dual_settle_time_s),
+        hysteresis_friction_n=float(hysteresis_friction_n),
+        time_offset_s=float(time_offset_s),
+        kalico_model=nl_mode,
+        controllers=results,
+        best_rms_controller=best_ctrl,
     )

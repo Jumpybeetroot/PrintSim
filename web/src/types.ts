@@ -194,7 +194,7 @@ export interface CadGantryStationAsset {
   port1_mm?: [number, number, number];
 }
 
-export type ChamberHeaterType = "none" | "monolith_100w_ptc" | "monolith_500w_ptc";
+export type ChamberHeaterType = "none" | "monolith_100w_ptc" | "qidi_plus4_400w_ptc" | "monolith_500w_ptc";
 
 export type CpapBlowerType = "none" | "ws7040_24v" | "wm9290_24v" | "wm7575_220vac";
 
@@ -4193,6 +4193,7 @@ export type ExtruderPresetType =
   | "lgx_lite_v2"
   | "cw2_integrated"
   | "monolith_worm_integrated"
+  | "bambu_h2s_integrated"
   | "bowden_remote";
 
 export interface ExtruderCatalogItem {

@@ -97,6 +97,7 @@ export const BELT_LABELS: Record<PrinterSpecData["gantry"]["belt"]["type"], stri
 export const CHAMBER_HEATER_LABELS: Record<string, string> = {
   none: "None (Passive)",
   monolith_100w_ptc: "Monolith 100W 24V PTC",
+  qidi_plus4_400w_ptc: "Qidi Plus 4 400W AC PTC",
   monolith_500w_ptc: "Monolith 500W AC PTC",
 };
 

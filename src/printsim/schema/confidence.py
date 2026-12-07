@@ -300,6 +300,23 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "via manifest hotend_seat while reusing the V1.4 DAV unibody superelement."
             ),
         },
+        "rx_toolhead_v55": {
+            "trust_pct": 84,
+            "basis": (
+                "Official Raidy RX Toolhead V5.5 STEP (Printables #1779906, rx-h2sa1-gear-toolhead-5015-v552-4.step) "
+                "and designer OrcaSlicer 3MF profile (rx-toolhead-v553-orcas-slicer.3mf): author scale-weighed 312 g "
+                "off-rail dressed (366 g on-rail w/ 54 g HIWIN MGN12H; 328 g on-rail excl. 38 g Bambu H2D hotend; "
+                "confirmed 2 g heavier than 310 g Voron Downdraft in Monolith Discord thread #1485208399837794344). "
+                "71.8k-elem fused-with-print-structure Tet4 CMS across the 8 structural printed bodies (Main Body, "
+                "Back Electronics Housing, 2-piece MGN12H carriage + belt clamps, Extruder Gearbox) with exact 3MF "
+                "build directions (6 walls / 6 top-bottom / 50% infill, PA12-CF)."
+            ),
+            "caveat": (
+                "The V5.5.2 STEP omits the 4x M3 carriage-to-MGN12H screws and 3x M3 hotend screws (only clearance "
+                "holes and brass heat-set inserts are drawn), so bolted seam compliance uses PrintSim's multi-piece "
+                "bolted factor rather than explicit bolt contacts."
+            ),
+        },
         "dreadnaught_cpap": {
             "trust_pct": 80,
             "basis": (
@@ -721,6 +738,19 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "caveat": (
                 "Cantilever tip stiffness (280 N/mm estimated for 2-bolt M3 front flange + thin Ti throat) "
                 "is not yet backed by a baked Tet4 CAD superelement."
+            ),
+        },
+        "bambu_h2d_hotend": {
+            "trust_pct": 84,
+            "basis": (
+                "Bambu Lab H2D official specs & PrintDB components/hotends/bambu-h2d-hotend (350 C max, 49.5 mm OAL, "
+                "~7 Ohm / 82 W 24 V ceramic heater, 40-42 mm³/s standard / 58-65 mm³/s High-Flow) paired with a "
+                "47.6k-elem multi-material Tet4 Craig-Bampton superelement (Al 6061 heatsink/flange, Cu C110 heater "
+                "core, hardened steel nozzle; 34.2 g structural + silicone sock) baked from the RX V5.5.2 STEP."
+            ),
+            "caveat": (
+                "Quick-swap latch compliance between the H2D nozzle cartridge and the Right Heating Assembly cradle "
+                "is modeled as continuous metal across the STEP solid."
             ),
         },
         "e3d_revo_voron": {

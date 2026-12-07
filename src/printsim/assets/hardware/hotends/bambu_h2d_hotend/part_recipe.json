@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "category": "hotends",
+  "asset_id": "bambu_h2d_hotend",
+  "source_cad": "rx-h2sa1-gear-toolhead-5015-v552-4.step",
+  "source_url": "https://www.printables.com/model/1779906-rx-toolhead-v55-using-bambu-h2sa1-gear-h2d-hotend",
+  "regions": [
+    {
+      "label": "h2d_heatsink_and_base",
+      "material_id": "aluminum_6061_t6",
+      "fdm_anisotropic": null
+    },
+    {
+      "label": "h2d_heater_core",
+      "material_id": "copper_c110",
+      "fdm_anisotropic": null
+    },
+    {
+      "label": "h2d_hardened_nozzle",
+      "material_id": "hardened_steel",
+      "fdm_anisotropic": null
+    }
+  ],
+  "origin": "Bambu H2D heatsink top on nozzle axis (0,0,0)",
+  "nozzle_tip_mm": [
+    0.0,
+    0.0,
+    -49.5
+  ],
+  "overall_length_mm": 49.5,
+  "mount_pattern": "3-bolt M3 triangular rear flange on Y=+15.5 mm",
+  "source_author": "Raidy (Ray Lenses / raidycv)"
+}

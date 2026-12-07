@@ -119,7 +119,7 @@ GantryXYJointType = Literal[
     "dderg_milled_mgn9h_ti",
     "dderg_milled_mgn9h_ldo_shaft",
 ]
-ChamberHeaterType = Literal["none", "monolith_100w_ptc", "monolith_500w_ptc"]
+ChamberHeaterType = Literal["none", "monolith_100w_ptc", "qidi_plus4_400w_ptc", "monolith_500w_ptc"]
 CpapBlowerType = Literal["none", "ws7040_24v", "wm9290_24v", "wm7575_220vac"]
 StepperThermalGasketType = Literal["none", "ptfe_2mm"]
 IdlerAxialPreloadType = Literal["auto", "none", "disc_spring_m5"]
@@ -287,6 +287,7 @@ ExtruderPresetType = Literal[
     "lgx_lite_v2",
     "cw2_integrated",
     "monolith_worm_integrated",
+    "bambu_h2s_integrated",
     "bowden_remote",
 ]
 UmbilicalType = Literal[
@@ -1370,6 +1371,34 @@ HOTEND_CATALOG: dict[str, dict] = {
         "cost_usd": 35.0,
         "notes": "Monolithic press-fit hardened-steel nozzle & titanium throat with 48 W flat ceramic heater on compact Cu block (16.5 mm melt zone)",
     },
+    "bambu_h2d_hotend": {
+        "id": "bambu_h2d_hotend",
+        "preset_id": "bambu_h2d_hotend",
+        "name": "Bambu Lab H2D Complete Hotend & Heating Assembly (82W, 350 C)",
+        "short_name": "Bambu H2D",
+        "mount_style": "rigid_4bolt_m3",
+        "structural_stiffness_n_per_mm": 310.0,
+        "mass_g": 38.0,
+        "overall_length_mm": 49.5,
+        "melt_zone_length_mm": 24.0,
+        "heater_power_w": 82.0,
+        "block_material": "copper_c110",
+        "block_mass_g": 9.5,
+        "nozzle_material": "hardened_steel",
+        "nozzle_style": "bambu",
+        "melt_channel_geometry": "straight_bore",
+        "heater_type": "ceramic_ring",
+        "silicone_sock": "silicone_sock",
+        "thermal_compound": "boron_nitride",
+        "heatbreak_material": "titanium_grade5",
+        "heatbreak_wall_mm": 0.20,
+        "heatbreak_length_mm": 9.5,
+        "heatbreak_id_mm": 1.95,
+        "heatsink_thermal_resistance_k_w": 3.2,
+        "max_temp_c": 350.0,
+        "cost_usd": 55.0,
+        "notes": "Bambu Lab H2D Right Heating Assembly + quick-swap hardened-steel hotend (49.5 mm OAL, ~7 Ohm / 82 W 24 V ceramic heater, 350 C max, 40-42 mm^3/s standard / 58-65 mm^3/s High-Flow)",
+    },
     "phaetus_dragon_hf": {
         "id": "phaetus_dragon_hf",
         "preset_id": "phaetus_dragon_hf",
@@ -2099,6 +2128,7 @@ _EDDY_PROBE_COMPATIBLE_TOOLHEADS: list[str] = [
     "trinity_1_6_dav",
     "trinity_1_6_chube",
     "p4t",
+    "rx_toolhead_v55",
     "dreadnaught_cpap",
     "uap_v6",
     "fiberstream_cpap",
@@ -2420,6 +2450,24 @@ PROBE_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "nozzle_recess_z_mm": 2.6,
         "mount_mass_g": 0.0,
         "mount_stiffness_n_per_mm": 230.0,
+        "is_integrated_chassis": True,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "rx_toolhead_v55": {
+        "toolhead_preset_id": "rx_toolhead_v55",
+        "mount_asset_id": None,
+        "name": "Integrated RX V5.5 Rear Eddy / Probe Mount",
+        "y_offset_from_nozzle_mm": 38.3,
+        "nozzle_recess_z_mm": 2.84,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 210.0,
         "is_integrated_chassis": True,
         "is_polymer": True,
         "compatible_probes": [
@@ -4710,7 +4758,7 @@ class FrameSpec(BaseModel):
     )
     chamber_heater_id: ChamberHeaterType = Field(
         "none",
-        description="Active chamber PTC heater kit: none, monolith_100w_ptc (100W 24V + 2x 3628), or monolith_500w_ptc (500W AC + 2x 5032)",
+        description="Active chamber PTC heater kit: none, monolith_100w_ptc (100W 24V + 2x 3628), qidi_plus4_400w_ptc (Qidi Plus 4 400W AC drop-in PTC), or monolith_500w_ptc (500W AC + 2x 5032)",
     )
     chamber_insulation_mm: float = Field(
         0.0,
@@ -6717,6 +6765,24 @@ EXTRUDER_CATALOG: dict[str, dict[str, Any]] = {
             "~111 g w/ 20 mm integrated-worm LDO stepper; runs on 24 V)."
         ),
     },
+    "bambu_h2s_integrated": {
+        "id": "bambu_h2s_integrated",
+        "name": "Bambu Lab H2S / A1 Helical Extruder (Integrated)",
+        "short_name": "Bambu H2S / A1",
+        "asset_id": None,
+        "printdb_id": "components/extruders/bambu-h2s-a1-extruder",
+        "motor_id": None,
+        "mass_g": 92.0,
+        "gear_ratio": 5.89,
+        "max_push_force_n": 75.0,
+        "stepper_rear_face_local_mm": [0.85, 4.81, 37.68],
+        "filament_inlet_local_mm": [0.64, -34.33, 66.13],
+        "umbilical_tie_local_mm": [-0.40, 21.45, 93.74],
+        "notes": (
+            "Bambu Lab H2S / A1 hardened-steel 9:53 (5.89:1) helical dual-drive gearset + MR104ZZ bearing "
+            "driven by Bambu P1S/X1C helical extruder stepper (~92 g combined; Klipper rotation_distance 4.7979)."
+        ),
+    },
     "bowden_remote": {
         "id": "bowden_remote",
         "name": "Remote Bowden Extruder (No Toolhead Motor)",
@@ -6811,6 +6877,13 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "mount_pad_from_port0_mm": [0.0, -9.64, 24.5],
         "integrated_stepper_rear_from_port0_mm": [-6.31, 32.85, 37.67],
         "integrated_umbilical_tie_from_port0_mm": [-6.31, 34.0, 56.0],
+    },
+    "rx_toolhead_v55": {
+        "default_extruder_id": "bambu_h2s_integrated",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [0.28, -34.42, 22.0],
+        "integrated_stepper_rear_from_port0_mm": [0.85, 4.81, 37.68],
+        "integrated_umbilical_tie_from_port0_mm": [-0.40, 21.45, 93.74],
     },
     "xol_compact": {
         "default_extruder_id": "sherpa_mini",
@@ -6996,6 +7069,7 @@ _NEMA14_TOOLHEADS: list[str] = [
     "trinity_1_6_dav",
     "trinity_1_6_chube",
     "p4t",
+    "rx_toolhead_v55",
     "dreadnaught_cpap",
     "uap_v6",
     "fiberstream_cpap",
@@ -8050,6 +8124,16 @@ TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
         "strain_relief_stiffness_n_per_mm": 24.0,
         "notes": "P4T v1.4 rear-top umbilical strain relief behind the 10-deg-tilted Orbiter 2 motor.",
     },
+    "rx_toolhead_v55": {
+        "connection_style": "cw2_pg7_rear",
+        "connection_label": "RX V5.5 Rear-Top XT30 / PG7 Gland",
+        "exit_offset_mm": [-0.4, -6.2, 86.0],
+        "strain_relief_offset_mm": [-0.4, 0.0, 104.0],
+        "launch_elevation_deg": 55.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "RX Toolhead V5.5 rear-top XT30 / PG7 umbilical strain relief above the EBB36 housing.",
+    },
     "heavy_uhf_long": {
         "connection_style": "cw2_pg7_rear",
         "connection_label": "Heavy UHF Rear-Top PG7 Gland",
@@ -8284,6 +8368,16 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
         "launch_dir": [0.0, 0.20, 0.98],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 35.0,
+        "is_native_cpap": False,
+    },
+    "rx_toolhead_v55": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "RX V5.5 CPAP Front-Cover Duct Adapter",
+        "inlet_from_port0_mm": [0.3, -55.0, 48.0],
+        "inlet_offset_mm": [0.3, -78.0, 48.0],
+        "launch_dir": [0.0, 0.18, 0.98],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 32.0,
         "is_native_cpap": False,
     },
     "heavy_uhf_long": {
@@ -9143,6 +9237,35 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "4x M2.5x40 hotend w/ 6 mm washers + brace screws, no knockdown factor)."
         ),
     },
+    "rx_toolhead_v55": {
+        "preset_id": "rx_toolhead_v55",
+        "name": "RX Toolhead V5.5 (5015 Blower, Bambu H2S/H2D, PA12-CF)",
+        "total_mass_g": 328.0,
+        "cog_offset_mm": [1.4, -38.1, 14.5],
+        "nozzle_offset_mm": [0.28, -57.42, -50.59],
+        "mount_material": "pa12_cf_printed",
+        "body_construction": "compact_cage",
+        "internal_stiffness_n_per_mm": 578.0,
+        "z_probe_type": "static_eddy",
+        "belt_plane_z_offset_mm": 0.0,
+        "cpap_blower_id": "none",
+        "extruder_type": "direct_drive",
+        "extruder_gear_ratio": 5.89,
+        "extruder_max_push_force_n": 75.0,
+        "default_hotend_preset_id": "bambu_h2d_hotend",
+        "envelope_mm": [57.3, 93.2, 141.6],
+        "default_hardware_summary": (
+            "Official Raidy RX Toolhead V5.5 STEP (Printables #1779906, rx-h2sa1-gear-toolhead-5015-v552-4.step): "
+            "137.4 cm³ printed PA12-CF/ABS chassis (Main Body + Back Electronics Housing + 2-piece MGN12H carriage "
+            "+ Extruder Gearbox + magnetic Front Cover/duct + filament cutter arm + probe shield, ~115 g printed) "
+            "+ Bambu H2S/A1 9:53 helical dual-drive gearset & P1S/X1C helical motor (92 g, rotation_distance 4.7979) "
+            "+ single 5015 part-cooling blower (24.5 g) + side 2510 HEF (6.4 g) + rear BTT EBB36 CAN board (13 g) "
+            "+ BTT Eddy/Beacon/Cartographer probe (5.5 g, 38.3 mm behind nozzle) + fasteners/magnets (17.6 g) "
+            "+ HIWIN MGN12H (54 g) = 328 g on-rail excl. hotend (author scale-weighed 312 g off-rail dressed / "
+            "366 g on-rail dressed w/ 38 g Bambu H2D hotend; 2 g heavier than 310 g Voron Downdraft). "
+            "Fused-with-print-structure Tet4 CMS with per-part 3MF build directions (6 walls / 6 top-bottom / 50% infill)."
+        ),
+    },
     "uap_v6": {
         "preset_id": "uap_v6",
         "name": "UAP V6 CPAP (Smolboi, Sherpa 5:1 + SLM Clamp)",
@@ -9397,6 +9520,20 @@ CHAMBER_HEATER_CATALOG: dict[str, dict[str, Any]] = {
         "cost_usd": 58.0,
         "printdb_id": "assemblies/printers/monolith-chamber-heater-100w-slm",
         "notes": "Monolith Builder 100W 24V PTC (98x32 mm) + SLM duct + 2x 3628 fans + 4x M3x15 F-F standoffs (panel or extrusion mount).",
+    },
+    "qidi_plus4_400w_ptc": {
+        "id": "qidi_plus4_400w_ptc",
+        "name": "Qidi Plus 4 400W AC PTC Chamber Heater (Drop-In)",
+        "short_name": "Qidi Plus 4 400W PTC",
+        "power_w": 400.0,
+        "voltage_v": 120.0,
+        "fan_count": 1,
+        "fan_size": "6025",
+        "ptc_dims_mm": (130.0, 50.0),
+        "circulation_cfm": 18.0,
+        "cost_usd": 55.0,
+        "printdb_id": "assemblies/printers/qidi-plus4-400w-ptc-chamber-heater",
+        "notes": "Qidi Plus 4 2nd-gen 400W AC mains PTC chamber heater module with integrated 24V circulation fan; drop-in rear-panel retrofit (Mitsulith Trident 250).",
     },
     "monolith_500w_ptc": {
         "id": "monolith_500w_ptc",
