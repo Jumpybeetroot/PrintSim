@@ -1,0 +1,2128 @@
+"""PrintSim Digital Twin Calibrator from real Kalico telemetry.
+
+Closes the loop between real Kalico machine measurements and PrintSim YAML specs:
+  1. Ingests ``TEST_RESONANCES`` / ``SHAPER_CALIBRATE`` CSVs (auto-detecting
+     ``psd_power=1`` vs ``psd_power=2`` headers), extracting primary belt/locked-rotor
+     resonance (``f_x``, ``f_y``), half-power damping (``zeta_x``, ``zeta_y``), and
+     secondary rocking mode ``(f_2, share)``.
+  2. Ingests ``CORNER_RING_TEST`` / ``BELT_STRETCH_CALIBRATE`` JSON or console log
+     output (bed-grid frequencies, bed spread, and nulling stretch ratio).
+  3. Ingests ``tmc4671_iq_logger`` CSV traces (velocity, acceleration, ``I_q`` current)
+     to identify Coulomb friction, viscous damping, and effective rotor inertia.
+  4. Compares measured telemetry against a PrintSim ``evaluate_printer`` baseline and
+     fits calibrated spec overrides (belt stiffness/tension scaling, modal damping,
+     rail drag/friction, rotor inertia, and bed frequency map spread), emitting:
+       - Updated calibrated PrintSim YAML,
+       - Structured JSON + Markdown fit report with explicit unit suffixes,
+       - Ready-to-paste Kalico config snippet (``[input_shaper]``,
+         ``[belt_frequency_map]``, ``[tmc4671_sync]``).
+
+All internal physics calculations use strict SI units (m, kg, s, N, N*m, rad/s, A).
+All exported fields carry explicit unit suffixes (``_hz``, ``_um``, ``_ma``, ``_n_m``,
+``_n``, ``_kg_m2``, ``_pct``, ``_ratio``, ``_mm``, ``_mm_s2``).
+No top-level ``scipy`` imports are used so this module remains Pyodide WASM safe.
+"""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass, field
+import io
+import json
+import math
+from pathlib import Path
+import re
+from typing import Any
+
+import numpy as np
+
+from printsim.engine.evaluator import evaluate_printer
+from printsim.fea.modal import solve_modal_fea
+from printsim.geometry.builder import build_assembly
+from printsim.schema.overrides import (
+    gantry_bracket_catalog_damping_delta,
+    resolve_belt,
+    resolve_corner_joint,
+)
+from printsim.schema.printer import PrinterSpec
+
+_TWO_PI = 2.0 * math.pi
+_SQRT2 = math.sqrt(2.0)
+
+_FREQ_COL_NAMES = frozenset({"freq", "frequency", "freq_hz", "frequency_hz", "hz"})
+_TIME_COL_NAMES = frozenset({"time", "t", "t_s", "time_s", "timestamp"})
+
+_NUM = r"[0-9]+(?:\.[0-9]+)?"
+_SIGNED_NUM = r"[+-]?[0-9]+(?:\.[0-9]+)?"
+
+_STRETCH_LINE_RE = re.compile(
+    rf"(?i)\b([XY])\s+axis(?:\s+at\s+X({_SIGNED_NUM})\s+Y({_SIGNED_NUM}))?:\s+"
+    rf"belt\s+frequency\s+({_NUM})\s*Hz\s*\(was\s+({_NUM})\),\s*"
+    rf"damping\s+ratio\s+({_NUM}).*?"
+    rf"ringing\s+({_NUM})\s*um\s+before,\s*({_NUM})\s*um\s+left"
+)
+_CORNER_HEADER_RE = re.compile(
+    rf"(?i)corner\s+ring\s+test\s+on\s+([XY]).*?belt\s+frequency\s+about\s+({_NUM})\s*Hz"
+)
+_CORNER_RING_RE = re.compile(
+    rf"(?i)accel\s+({_NUM}),\s*speed\s+({_NUM}):\s*ringing\s+({_NUM})\s*um\s+at\s+"
+    rf"({_NUM})\s*Hz,\s*damping\s+ratio\s+({_NUM})"
+)
+_CORNER_NORING_RE = re.compile(
+    rf"(?i)accel\s+({_NUM}),\s*speed\s+({_NUM}):\s*no\s+ringing\s+found\s*"
+    rf"\(below\s+about\s+({_NUM})\s*um"
+)
+
+
+# ---------------------------------------------------------------------------
+# Exported Data Models (Explicit Unit Suffixes)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class SecondaryModeReading:
+    """Secondary rocking/racking mode extracted from a resonance PSD."""
+
+    found: bool = False
+    freq_hz: float | None = None
+    damping_ratio: float | None = None
+    share_ratio: float | None = None
+    peak_ratio: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "found": bool(self.found),
+            "freq_hz": round(self.freq_hz, 2) if self.freq_hz is not None else None,
+            "damping_ratio": (
+                round(self.damping_ratio, 4) if self.damping_ratio is not None else None
+            ),
+            "share_ratio": (
+                round(self.share_ratio, 4) if self.share_ratio is not None else None
+            ),
+            "peak_ratio": (
+                round(self.peak_ratio, 4) if self.peak_ratio is not None else None
+            ),
+        }
+
+
+@dataclass
+class ResonanceAxisReading:
+    """System-ID parameters extracted from a Kalico resonance CSV for one axis."""
+
+    axis: str
+    source_format: str
+    psd_power: float
+    selected_column: str
+    sample_count: int
+    peak_freq_hz: float
+    damping_ratio: float
+    secondary_mode: SecondaryModeReading = field(default_factory=SecondaryModeReading)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "axis": self.axis,
+            "source_format": self.source_format,
+            "psd_power": float(self.psd_power),
+            "selected_column": self.selected_column,
+            "sample_count": int(self.sample_count),
+            "peak_freq_hz": round(float(self.peak_freq_hz), 2),
+            "damping_ratio": round(float(self.damping_ratio), 4),
+            "secondary_mode": self.secondary_mode.to_dict(),
+        }
+
+
+@dataclass
+class RingTestReading:
+    """Parsed CORNER_RING_TEST / BELT_STRETCH_CALIBRATE telemetry."""
+
+    source_format: str
+    x_points_mm: list[float] = field(default_factory=list)
+    y_points_mm: list[float] = field(default_factory=list)
+    freq_x_grid_hz: list[list[float]] = field(default_factory=list)
+    freq_y_grid_hz: list[list[float]] = field(default_factory=list)
+    center_freq_x_hz: float | None = None
+    center_freq_y_hz: float | None = None
+    bed_spread_x_pct: float | None = None
+    bed_spread_y_pct: float | None = None
+    nulling_stretch_ratio_x: float | None = None
+    nulling_stretch_ratio_y: float | None = None
+    damping_x_ratio: float | None = None
+    damping_y_ratio: float | None = None
+    ringing_before_x_um: float | None = None
+    ringing_after_x_um: float | None = None
+    ringing_before_y_um: float | None = None
+    ringing_after_y_um: float | None = None
+    sample_count: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source_format": self.source_format,
+            "x_points_mm": [round(float(v), 2) for v in self.x_points_mm],
+            "y_points_mm": [round(float(v), 2) for v in self.y_points_mm],
+            "freq_x_grid_hz": [
+                [round(float(v), 2) for v in row] for row in self.freq_x_grid_hz
+            ],
+            "freq_y_grid_hz": [
+                [round(float(v), 2) for v in row] for row in self.freq_y_grid_hz
+            ],
+            "center_freq_x_hz": (
+                round(self.center_freq_x_hz, 2)
+                if self.center_freq_x_hz is not None
+                else None
+            ),
+            "center_freq_y_hz": (
+                round(self.center_freq_y_hz, 2)
+                if self.center_freq_y_hz is not None
+                else None
+            ),
+            "bed_spread_x_pct": (
+                round(self.bed_spread_x_pct, 2)
+                if self.bed_spread_x_pct is not None
+                else None
+            ),
+            "bed_spread_y_pct": (
+                round(self.bed_spread_y_pct, 2)
+                if self.bed_spread_y_pct is not None
+                else None
+            ),
+            "nulling_stretch_ratio_x": (
+                round(self.nulling_stretch_ratio_x, 4)
+                if self.nulling_stretch_ratio_x is not None
+                else None
+            ),
+            "nulling_stretch_ratio_y": (
+                round(self.nulling_stretch_ratio_y, 4)
+                if self.nulling_stretch_ratio_y is not None
+                else None
+            ),
+            "damping_x_ratio": (
+                round(self.damping_x_ratio, 4)
+                if self.damping_x_ratio is not None
+                else None
+            ),
+            "damping_y_ratio": (
+                round(self.damping_y_ratio, 4)
+                if self.damping_y_ratio is not None
+                else None
+            ),
+            "ringing_before_x_um": (
+                round(self.ringing_before_x_um, 2)
+                if self.ringing_before_x_um is not None
+                else None
+            ),
+            "ringing_after_x_um": (
+                round(self.ringing_after_x_um, 2)
+                if self.ringing_after_x_um is not None
+                else None
+            ),
+            "ringing_before_y_um": (
+                round(self.ringing_before_y_um, 2)
+                if self.ringing_before_y_um is not None
+                else None
+            ),
+            "ringing_after_y_um": (
+                round(self.ringing_after_y_um, 2)
+                if self.ringing_after_y_um is not None
+                else None
+            ),
+            "sample_count": int(self.sample_count),
+        }
+
+
+@dataclass
+class IqAxisFit:
+    """Per-axis Coulomb friction, viscous damping, and inertia fit from Iq logs."""
+
+    axis: str
+    sample_count: int
+    coulomb_current_ma: float
+    coulomb_torque_n_m: float
+    coulomb_friction_n: float
+    viscous_torque_n_m_s_per_rad: float
+    viscous_damping_n_s_per_m: float
+    effective_axis_mass_kg: float
+    effective_rotor_inertia_kg_m2: float
+    ff_accel_ma_per_m_s2: float
+    r_squared_ratio: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "axis": self.axis,
+            "sample_count": int(self.sample_count),
+            "coulomb_current_ma": round(float(self.coulomb_current_ma), 2),
+            "coulomb_torque_n_m": round(float(self.coulomb_torque_n_m), 5),
+            "coulomb_friction_n": round(float(self.coulomb_friction_n), 3),
+            "viscous_torque_n_m_s_per_rad": round(
+                float(self.viscous_torque_n_m_s_per_rad), 6
+            ),
+            "viscous_damping_n_s_per_m": round(
+                float(self.viscous_damping_n_s_per_m), 4
+            ),
+            "effective_axis_mass_kg": round(float(self.effective_axis_mass_kg), 4),
+            "effective_rotor_inertia_kg_m2": float(
+                f"{self.effective_rotor_inertia_kg_m2:.4e}"
+            ),
+            "ff_accel_ma_per_m_s2": round(float(self.ff_accel_ma_per_m_s2), 3),
+            "r_squared_ratio": round(float(self.r_squared_ratio), 4),
+        }
+
+
+@dataclass
+class IqTraceReading:
+    """Aggregated TMC4671 Iq trace friction and inertia identification."""
+
+    sample_count: int
+    motor_ids: list[str]
+    kt_n_m_per_a: float
+    pulley_radius_mm: float
+    motors_per_axis: int
+    axes: dict[str, IqAxisFit] = field(default_factory=dict)
+    mean_coulomb_friction_n: float = 0.0
+    mean_coulomb_torque_n_m: float = 0.0
+    mean_coulomb_current_ma: float = 0.0
+    mean_viscous_damping_n_s_per_m: float = 0.0
+    effective_rotor_inertia_kg_m2: float | None = None
+    recommended_ff_accel_ma_per_m_s2: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "sample_count": int(self.sample_count),
+            "motor_ids": list(self.motor_ids),
+            "kt_n_m_per_a": round(float(self.kt_n_m_per_a), 5),
+            "pulley_radius_mm": round(float(self.pulley_radius_mm), 4),
+            "motors_per_axis": int(self.motors_per_axis),
+            "axes": {k: v.to_dict() for k, v in self.axes.items()},
+            "mean_coulomb_friction_n": round(float(self.mean_coulomb_friction_n), 3),
+            "mean_coulomb_torque_n_m": round(float(self.mean_coulomb_torque_n_m), 5),
+            "mean_coulomb_current_ma": round(float(self.mean_coulomb_current_ma), 2),
+            "mean_viscous_damping_n_s_per_m": round(
+                float(self.mean_viscous_damping_n_s_per_m), 4
+            ),
+            "effective_rotor_inertia_kg_m2": (
+                float(f"{self.effective_rotor_inertia_kg_m2:.4e}")
+                if self.effective_rotor_inertia_kg_m2 is not None
+                else None
+            ),
+            "recommended_ff_accel_ma_per_m_s2": (
+                round(float(self.recommended_ff_accel_ma_per_m_s2), 3)
+                if self.recommended_ff_accel_ma_per_m_s2 is not None
+                else None
+            ),
+        }
+
+
+@dataclass
+class SpecOverrideChange:
+    """Single calibrated parameter change applied to a PrintSim PrinterSpec."""
+
+    field: str
+    label: str
+    before_value: float | str | bool | None
+    after_value: float | str | bool | None
+    unit: str
+    reason: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "field": self.field,
+            "label": self.label,
+            "before_value": self.before_value,
+            "after_value": self.after_value,
+            "unit": self.unit,
+            "reason": self.reason,
+        }
+
+
+@dataclass
+class AxisFitComparison:
+    """Before-vs-after modal frequency and damping comparison for one axis."""
+
+    axis: str
+    measured_freq_hz: float | None
+    baseline_sim_freq_hz: float
+    calibrated_sim_freq_hz: float
+    baseline_error_pct: float | None
+    calibrated_error_pct: float | None
+    measured_damping_ratio: float | None
+    baseline_sim_damping_ratio: float
+    calibrated_sim_damping_ratio: float
+    secondary_mode_freq_hz: float | None = None
+    secondary_mode_share_ratio: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "axis": self.axis,
+            "measured_freq_hz": (
+                round(self.measured_freq_hz, 2)
+                if self.measured_freq_hz is not None
+                else None
+            ),
+            "baseline_sim_freq_hz": round(float(self.baseline_sim_freq_hz), 2),
+            "calibrated_sim_freq_hz": round(float(self.calibrated_sim_freq_hz), 2),
+            "baseline_error_pct": (
+                round(self.baseline_error_pct, 2)
+                if self.baseline_error_pct is not None
+                else None
+            ),
+            "calibrated_error_pct": (
+                round(self.calibrated_error_pct, 2)
+                if self.calibrated_error_pct is not None
+                else None
+            ),
+            "measured_damping_ratio": (
+                round(self.measured_damping_ratio, 4)
+                if self.measured_damping_ratio is not None
+                else None
+            ),
+            "baseline_sim_damping_ratio": round(
+                float(self.baseline_sim_damping_ratio), 4
+            ),
+            "calibrated_sim_damping_ratio": round(
+                float(self.calibrated_sim_damping_ratio), 4
+            ),
+            "secondary_mode_freq_hz": (
+                round(self.secondary_mode_freq_hz, 2)
+                if self.secondary_mode_freq_hz is not None
+                else None
+            ),
+            "secondary_mode_share_ratio": (
+                round(self.secondary_mode_share_ratio, 4)
+                if self.secondary_mode_share_ratio is not None
+                else None
+            ),
+        }
+
+
+@dataclass
+class KalicoCalibrationReport:
+    """Complete Digital Twin calibration report from Kalico telemetry."""
+
+    printer_name: str
+    architecture: str
+    resonance_x: ResonanceAxisReading | None
+    resonance_y: ResonanceAxisReading | None
+    ring_test: RingTestReading | None
+    iq_trace: IqTraceReading | None
+    axis_comparisons: dict[str, AxisFitComparison]
+    changes: list[SpecOverrideChange]
+    compliance_notes: list[str]
+    baseline_fundamental_freq_hz: float
+    calibrated_fundamental_freq_hz: float
+    baseline_mean_abs_freq_error_pct: float | None
+    calibrated_mean_abs_freq_error_pct: float | None
+    calibrated_spec: PrinterSpec
+    calibrated_yaml: str
+    kalico_cfg_snippet: str
+    markdown_report: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "printer_name": self.printer_name,
+            "architecture": self.architecture,
+            "resonance_x": (
+                self.resonance_x.to_dict() if self.resonance_x is not None else None
+            ),
+            "resonance_y": (
+                self.resonance_y.to_dict() if self.resonance_y is not None else None
+            ),
+            "ring_test": (
+                self.ring_test.to_dict() if self.ring_test is not None else None
+            ),
+            "iq_trace": (
+                self.iq_trace.to_dict() if self.iq_trace is not None else None
+            ),
+            "axis_comparisons": {
+                k: v.to_dict() for k, v in self.axis_comparisons.items()
+            },
+            "changes": [c.to_dict() for c in self.changes],
+            "compliance_notes": list(self.compliance_notes),
+            "baseline_fundamental_freq_hz": round(
+                float(self.baseline_fundamental_freq_hz), 2
+            ),
+            "calibrated_fundamental_freq_hz": round(
+                float(self.calibrated_fundamental_freq_hz), 2
+            ),
+            "baseline_mean_abs_freq_error_pct": (
+                round(self.baseline_mean_abs_freq_error_pct, 2)
+                if self.baseline_mean_abs_freq_error_pct is not None
+                else None
+            ),
+            "calibrated_mean_abs_freq_error_pct": (
+                round(self.calibrated_mean_abs_freq_error_pct, 2)
+                if self.calibrated_mean_abs_freq_error_pct is not None
+                else None
+            ),
+            "kalico_cfg_snippet": self.kalico_cfg_snippet,
+        }
+
+
+# ---------------------------------------------------------------------------
+# 1. Resonance CSV Ingestion (TEST_RESONANCES / SHAPER_CALIBRATE / Raw ADXL)
+# ---------------------------------------------------------------------------
+
+
+def detect_resonance_csv_psd_power(csv_text: str) -> float:
+    """Auto-detect ``psd_power`` (1.0 for SHAPER_CALIBRATE, 2.0 for TEST_RESONANCES).
+
+    Kalico/Klipper ``SHAPER_CALIBRATE`` divides the PSD by frequency before writing
+    and appends fitted shaper columns like ``mzv(52.4)`` (header contains ``(``).
+    ``TEST_RESONANCES OUTPUT=resonances`` and raw accelerometer traces do not divide
+    by frequency (``psd_power = 2.0``).
+    """
+    reader = csv.reader(io.StringIO(csv_text))
+    for row in reader:
+        if not row or not row[0].strip() or row[0].strip().startswith("#"):
+            continue
+        return 1.0 if any("(" in cell for cell in row) else 2.0
+    return 2.0
+
+
+def _sdof_gain(freq_hz: float, f0_hz: float, zeta: float) -> complex:
+    r = freq_hz / max(f0_hz, 1e-6)
+    return 1.0 / complex(1.0 - r * r, 2.0 * zeta * r)
+
+
+def _two_mode_gain_mag(
+    freq_hz: float,
+    f1_hz: float,
+    zeta1: float,
+    f2_hz: float,
+    zeta2: float,
+    share: float,
+) -> float:
+    h1 = _sdof_gain(freq_hz, f1_hz, zeta1)
+    h2 = _sdof_gain(freq_hz, f2_hz, zeta2)
+    return abs((1.0 - share) * h1 + share * h2)
+
+
+def _welch_psd_numpy(
+    times_s: np.ndarray,
+    accel: np.ndarray,
+    min_freq_hz: float,
+    max_freq_hz: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute Welch one-sided PSD from raw accelerometer time series (pure NumPy)."""
+    n = int(times_s.size)
+    if n < 64:
+        raise ValueError("Raw accelerometer time series requires at least 64 samples.")
+    dt_s = float(times_s[-1] - times_s[0]) / float(n - 1)
+    if dt_s <= 0.0:
+        raise ValueError("Accelerometer timestamps must be strictly increasing.")
+    fs_hz = 1.0 / dt_s
+    nfft = 64
+    target = int(fs_hz * 0.5)
+    while (nfft << 1) <= n and nfft < target:
+        nfft <<= 1
+    step = max(1, nfft // 2)
+    window = np.hanning(nfft)
+    win_norm = float(np.sum(window * window))
+    acc_psd = np.zeros(nfft // 2 + 1, dtype=float)
+    n_seg = 0
+    for start in range(0, n - nfft + 1, step):
+        seg = accel[start : start + nfft]
+        seg = (seg - float(np.mean(seg))) * window
+        spec = np.fft.rfft(seg)
+        acc_psd += (spec.real * spec.real + spec.imag * spec.imag) / (fs_hz * win_norm)
+        n_seg += 1
+    if n_seg == 0:
+        raise ValueError("Insufficient samples for Welch PSD segmentation.")
+    acc_psd /= float(n_seg)
+    freqs_hz = np.fft.rfftfreq(nfft, d=dt_s)
+    mask = (freqs_hz >= min_freq_hz) & (freqs_hz <= max_freq_hz)
+    return freqs_hz[mask], acc_psd[mask]
+
+
+def _parabolic_peak(freqs_hz: np.ndarray, values: np.ndarray, idx: int) -> float:
+    """Sub-bin parabolic peak interpolation around index ``idx``."""
+    if 0 < idx < values.size - 1:
+        y0 = float(values[idx - 1])
+        y1 = float(values[idx])
+        y2 = float(values[idx + 1])
+        denom = y0 - 2.0 * y1 + y2
+        if abs(denom) > 1e-18:
+            delta = 0.5 * (y0 - y2) / denom
+            delta = max(-0.5, min(0.5, delta))
+            df = 0.5 * float(freqs_hz[idx + 1] - freqs_hz[idx - 1])
+            return float(freqs_hz[idx]) + delta * df
+    return float(freqs_hz[idx])
+
+
+def _half_power_damping(
+    freqs_hz: np.ndarray,
+    response_sq: np.ndarray,
+    peak_idx: int,
+    peak_freq_hz: float,
+) -> float:
+    """Estimate viscous damping ratio zeta = df / (2 * f_peak) from -3 dB width."""
+    half = 0.5 * float(response_sq[peak_idx])
+    if half <= 0.0:
+        return 0.05
+
+    f_lo = float(freqs_hz[0])
+    for i in range(peak_idx, 0, -1):
+        if response_sq[i - 1] <= half <= response_sq[i]:
+            dv = float(response_sq[i] - response_sq[i - 1])
+            frac = (half - float(response_sq[i - 1])) / dv if dv > 1e-18 else 0.5
+            f_lo = float(freqs_hz[i - 1]) + frac * float(freqs_hz[i] - freqs_hz[i - 1])
+            break
+
+    f_hi = float(freqs_hz[-1])
+    for i in range(peak_idx, response_sq.size - 1):
+        if response_sq[i + 1] <= half <= response_sq[i]:
+            dv = float(response_sq[i] - response_sq[i + 1])
+            frac = (float(response_sq[i]) - half) / dv if dv > 1e-18 else 0.5
+            f_hi = float(freqs_hz[i]) + frac * float(freqs_hz[i + 1] - freqs_hz[i])
+            break
+
+    zeta = (f_hi - f_lo) / (2.0 * max(peak_freq_hz, 1.0))
+    return float(max(0.005, min(0.35, zeta)))
+
+
+def _detect_secondary_mode(
+    freqs_hz: np.ndarray,
+    psds: np.ndarray,
+    f1_hz: float,
+    zeta1: float,
+    psd_power: float,
+) -> SecondaryModeReading:
+    """Detect a secondary rocking mode in [1.12 * f1, 2.2 * f1] and estimate its share."""
+    p1 = float(np.max(psds))
+    if p1 <= 0.0 or freqs_hz.size < 5:
+        return SecondaryModeReading(found=False)
+
+    g1_peak = abs(_sdof_gain(f1_hz, f1_hz, zeta1))
+    best_idx: int | None = None
+    for i in range(2, int(psds.size) - 2):
+        f = float(freqs_hz[i])
+        if not (1.12 * f1_hz <= f <= 2.2 * f1_hz):
+            continue
+        if psds[i] > psds[i - 1] and psds[i] >= psds[i + 1]:
+            g_ratio = abs(_sdof_gain(f, f1_hz, zeta1)) / max(g1_peak, 1e-9)
+            tail = p1 * ((f / f1_hz) ** psd_power) * (g_ratio * g_ratio)
+            if psds[i] >= 1.5 * tail and psds[i] >= 0.01 * p1:
+                if best_idx is None or psds[i] > psds[best_idx]:
+                    best_idx = i
+
+    if best_idx is None:
+        return SecondaryModeReading(found=False)
+
+    f2_hz = _parabolic_peak(freqs_hz, psds, best_idx)
+    peak_ratio = float(psds[best_idx]) / p1
+
+    # Estimate local half-power damping around the secondary peak on de-weighted PSD
+    resp_sq = psds / np.maximum(freqs_hz, 1.0) ** psd_power
+    zeta2 = _half_power_damping(freqs_hz, resp_sq, best_idx, f2_hz)
+    zeta2 = float(max(0.015, min(0.25, zeta2)))
+
+    # Solve for modal participation share s in (0, 0.90) matching observed peak_ratio
+    def _model_ratio(share: float) -> float:
+        g_at_1 = _two_mode_gain_mag(f1_hz, f1_hz, zeta1, f2_hz, zeta2, share)
+        g_at_2 = _two_mode_gain_mag(f2_hz, f1_hz, zeta1, f2_hz, zeta2, share)
+        num = (f2_hz**psd_power) * (g_at_2 * g_at_2)
+        den = max((f1_hz**psd_power) * (g_at_1 * g_at_1), 1e-18)
+        return num / den
+
+    lo, hi = 0.005, 0.90
+    for _ in range(32):
+        mid = 0.5 * (lo + hi)
+        if _model_ratio(mid) < peak_ratio:
+            lo = mid
+        else:
+            hi = mid
+    share = 0.5 * (lo + hi)
+
+    return SecondaryModeReading(
+        found=True,
+        freq_hz=f2_hz,
+        damping_ratio=zeta2,
+        share_ratio=share,
+        peak_ratio=peak_ratio,
+    )
+
+
+def parse_kalico_resonance_csv(
+    csv_text: str,
+    axis: str,
+    *,
+    min_freq_hz: float = 15.0,
+    max_freq_hz: float = 250.0,
+) -> ResonanceAxisReading:
+    """Parse a Kalico ``TEST_RESONANCES`` / ``SHAPER_CALIBRATE`` or raw ADXL CSV."""
+    ax = axis.strip().upper()
+    if ax not in ("X", "Y"):
+        raise ValueError(f"Axis must be 'X' or 'Y', got {axis!r}")
+
+    rows = [
+        r
+        for r in csv.reader(io.StringIO(csv_text))
+        if r and r[0].strip() and not r[0].strip().startswith("#")
+    ]
+    if len(rows) < 2:
+        raise ValueError(f"Resonance CSV for axis {ax} has insufficient rows.")
+
+    header = [c.strip() for c in rows[0]]
+    lower_header = [c.lower() for c in header]
+
+    freq_idx = next(
+        (i for i, name in enumerate(lower_header) if name in _FREQ_COL_NAMES),
+        None,
+    )
+    time_idx = next(
+        (i for i, name in enumerate(lower_header) if name in _TIME_COL_NAMES),
+        None,
+    )
+
+    if freq_idx is not None:
+        psd_power = detect_resonance_csv_psd_power(csv_text)
+        source_format = (
+            "shaper_calibrate_csv" if psd_power == 1.0 else "test_resonances_csv"
+        )
+        preferred_cols = (
+            f"psd_{ax.lower()}",
+            "psd_xyz",
+            "psd",
+            f"accel_{ax.lower()}",
+        )
+        psd_idx = None
+        selected_col = ""
+        for col_name in preferred_cols:
+            if col_name in lower_header:
+                idx = lower_header.index(col_name)
+                vals = []
+                for r in rows[1:]:
+                    if idx < len(r):
+                        try:
+                            vals.append(float(r[idx]))
+                        except ValueError:
+                            pass
+                if vals and max(vals) > 0.0:
+                    psd_idx = idx
+                    selected_col = header[idx]
+                    break
+        if psd_idx is None:
+            raise ValueError(
+                f"No non-zero PSD column found for axis {ax} in CSV header {header}."
+            )
+
+        freqs_list: list[float] = []
+        psds_list: list[float] = []
+        for r in rows[1:]:
+            if freq_idx < len(r) and psd_idx < len(r):
+                try:
+                    f_val = float(r[freq_idx])
+                    p_val = float(r[psd_idx])
+                except ValueError:
+                    continue
+                if min_freq_hz <= f_val <= max_freq_hz and math.isfinite(p_val):
+                    freqs_list.append(f_val)
+                    psds_list.append(max(0.0, p_val))
+        if len(freqs_list) < 5:
+            raise ValueError(
+                f"Resonance CSV for axis {ax} has fewer than 5 frequency bins in "
+                f"[{min_freq_hz}, {max_freq_hz}] Hz."
+            )
+        freqs_hz = np.asarray(freqs_list, dtype=float)
+        psds = np.asarray(psds_list, dtype=float)
+        order = np.argsort(freqs_hz)
+        freqs_hz = freqs_hz[order]
+        psds = psds[order]
+        sample_count = int(freqs_hz.size)
+    elif time_idx is not None:
+        psd_power = 2.0
+        source_format = "raw_accel_csv"
+        accel_candidates = (f"accel_{ax.lower()}", ax.lower(), f"a_{ax.lower()}")
+        acc_idx = next(
+            (lower_header.index(c) for c in accel_candidates if c in lower_header),
+            None,
+        )
+        if acc_idx is None:
+            raise ValueError(
+                f"No acceleration column for axis {ax} in raw CSV header {header}."
+            )
+        selected_col = header[acc_idx]
+        t_vals: list[float] = []
+        a_vals: list[float] = []
+        for r in rows[1:]:
+            if time_idx < len(r) and acc_idx < len(r):
+                try:
+                    t_vals.append(float(r[time_idx]))
+                    a_vals.append(float(r[acc_idx]))
+                except ValueError:
+                    continue
+        sample_count = len(t_vals)
+        freqs_hz, psds = _welch_psd_numpy(
+            np.asarray(t_vals, dtype=float),
+            np.asarray(a_vals, dtype=float),
+            min_freq_hz,
+            max_freq_hz,
+        )
+    else:
+        raise ValueError(
+            f"Unrecognized resonance CSV header {header}: expected 'freq' or 'time' column."
+        )
+
+    # Convert PSD = f^psd_power * |G(f)|^2 to |G(f)|^2 for psd_power-invariant f0 & zeta
+    resp_sq = psds / np.maximum(freqs_hz, 1.0) ** psd_power
+    peak_idx = int(np.argmax(resp_sq))
+    peak_freq_hz = _parabolic_peak(freqs_hz, resp_sq, peak_idx)
+    damping_ratio = _half_power_damping(freqs_hz, resp_sq, peak_idx, peak_freq_hz)
+    secondary = _detect_secondary_mode(
+        freqs_hz, psds, peak_freq_hz, damping_ratio, psd_power
+    )
+
+    return ResonanceAxisReading(
+        axis=ax,
+        source_format=source_format,
+        psd_power=psd_power,
+        selected_column=selected_col,
+        sample_count=sample_count,
+        peak_freq_hz=peak_freq_hz,
+        damping_ratio=damping_ratio,
+        secondary_mode=secondary,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2. CORNER_RING_TEST / BELT_STRETCH_CALIBRATE Log & JSON Ingestion
+# ---------------------------------------------------------------------------
+
+
+def _grid_stats(grid: list[list[float]]) -> tuple[float | None, float | None]:
+    """Return (center_freq_hz, half_spread_pct) for a 2D bed frequency grid."""
+    flat = [v for row in grid for v in row if v > 0.0]
+    if not flat:
+        return None, None
+    ny = len(grid)
+    nx = len(grid[0]) if ny else 0
+    center = float(grid[ny // 2][nx // 2]) if (ny and nx) else float(np.mean(flat))
+    mean_v = float(np.mean(flat))
+    spread_pct = (
+        100.0 * (max(flat) - min(flat)) / (2.0 * mean_v) if mean_v > 0.0 else 0.0
+    )
+    return center, spread_pct
+
+
+def _reshape_grid(
+    values: list[float] | list[list[float]],
+    nx: int,
+    ny: int,
+) -> list[list[float]]:
+    if not values:
+        return []
+    if isinstance(values[0], list):
+        return [[float(v) for v in row] for row in values]  # type: ignore[union-attr]
+    flat = [float(v) for v in values]  # type: ignore[arg-type]
+    if nx > 0 and ny > 0 and len(flat) == nx * ny:
+        return [flat[r * nx : (r + 1) * nx] for r in range(ny)]
+    return [flat]
+
+
+def _parse_belt_map_ini_block(text: str) -> dict[str, list[float]]:
+    """Extract x_points, y_points, freq_x, freq_y from a [belt_frequency_map] snippet."""
+    out: dict[str, list[float]] = {}
+    in_section = False
+    current_key: str | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_section = line[1:-1].strip().lower() == "belt_frequency_map"
+            current_key = None
+            continue
+        if not in_section:
+            continue
+        if ":" in line or "=" in line:
+            sep = ":" if ":" in line else "="
+            key, rest = line.split(sep, 1)
+            key = key.strip().lower()
+            if key in ("x_points", "y_points", "freq_x", "freq_y"):
+                current_key = key
+                nums = [
+                    float(tok)
+                    for tok in rest.replace(",", " ").split()
+                    if tok.strip()
+                ]
+                out.setdefault(key, []).extend(nums)
+            else:
+                current_key = None
+        elif current_key is not None:
+            nums = [
+                float(tok) for tok in line.replace(",", " ").split() if tok.strip()
+            ]
+            out.setdefault(current_key, []).extend(nums)
+    return out
+
+
+def parse_kalico_ring_log(text: str) -> RingTestReading:
+    """Parse ``CORNER_RING_TEST`` / ``BELT_STRETCH_CALIBRATE`` JSON or console output."""
+    stripped = text.strip()
+    if not stripped:
+        raise ValueError("Ring / belt-stretch log input is empty.")
+
+    # Attempt structured JSON first
+    if stripped[0] in ("{", "["):
+        try:
+            payload = json.loads(stripped)
+            return _parse_ring_json(payload)
+        except json.JSONDecodeError:
+            pass
+
+    return _parse_ring_console_log(text)
+
+
+def _parse_ring_json(payload: Any) -> RingTestReading:
+    reading = RingTestReading(source_format="json")
+    if isinstance(payload, list):
+        records = payload
+        meta: dict[str, Any] = {}
+    elif isinstance(payload, dict):
+        meta = payload
+        records = payload.get("results") or payload.get("calibrations") or []
+    else:
+        raise ValueError("Unsupported JSON payload for ring/stretch log.")
+
+    xs = [float(v) for v in (meta.get("x_points_mm") or meta.get("x_points") or [])]
+    ys = [float(v) for v in (meta.get("y_points_mm") or meta.get("y_points") or [])]
+    reading.x_points_mm = xs
+    reading.y_points_mm = ys
+
+    fx_raw = meta.get("freq_x_grid_hz") or meta.get("freq_x_hz") or meta.get("freq_x")
+    fy_raw = meta.get("freq_y_grid_hz") or meta.get("freq_y_hz") or meta.get("freq_y")
+    if fx_raw:
+        reading.freq_x_grid_hz = _reshape_grid(fx_raw, len(xs), len(ys))
+        reading.center_freq_x_hz, reading.bed_spread_x_pct = _grid_stats(
+            reading.freq_x_grid_hz
+        )
+        reading.sample_count += sum(len(r) for r in reading.freq_x_grid_hz)
+    if fy_raw:
+        reading.freq_y_grid_hz = _reshape_grid(fy_raw, len(xs), len(ys))
+        reading.center_freq_y_hz, reading.bed_spread_y_pct = _grid_stats(
+            reading.freq_y_grid_hz
+        )
+        reading.sample_count += sum(len(r) for r in reading.freq_y_grid_hz)
+
+    if meta.get("nulling_stretch_ratio_x") is not None:
+        reading.nulling_stretch_ratio_x = float(meta["nulling_stretch_ratio_x"])
+    elif meta.get("stretch_ratio_x") is not None:
+        reading.nulling_stretch_ratio_x = float(meta["stretch_ratio_x"])
+    if meta.get("nulling_stretch_ratio_y") is not None:
+        reading.nulling_stretch_ratio_y = float(meta["nulling_stretch_ratio_y"])
+    elif meta.get("stretch_ratio_y") is not None:
+        reading.nulling_stretch_ratio_y = float(meta["stretch_ratio_y"])
+
+    if meta.get("damping_x_ratio") is not None:
+        reading.damping_x_ratio = float(meta["damping_x_ratio"])
+    if meta.get("damping_y_ratio") is not None:
+        reading.damping_y_ratio = float(meta["damping_y_ratio"])
+
+    if isinstance(records, list) and records:
+        _ingest_ring_records(reading, records)
+
+    if reading.sample_count == 0 and (
+        reading.center_freq_x_hz is None and reading.center_freq_y_hz is None
+    ):
+        raise ValueError("No valid ring test or belt stretch entries found in JSON.")
+    return reading
+
+
+def _ingest_ring_records(
+    reading: RingTestReading,
+    records: list[dict[str, Any]],
+) -> None:
+    pts_by_axis: dict[str, dict[tuple[float, float], float]] = {"X": {}, "Y": {}}
+    freqs_by_axis: dict[str, list[float]] = {"X": [], "Y": []}
+    zetas_by_axis: dict[str, list[float]] = {"X": [], "Y": []}
+    stretch_by_axis: dict[str, list[float]] = {"X": [], "Y": []}
+    before_by_axis: dict[str, list[float]] = {"X": [], "Y": []}
+    after_by_axis: dict[str, list[float]] = {"X": [], "Y": []}
+
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        ax = str(rec.get("axis", "X")).strip().upper()
+        if ax not in ("X", "Y"):
+            continue
+        freq = rec.get("freq") or rec.get("freq_hz")
+        if freq is not None:
+            f_val = float(freq)
+            freqs_by_axis[ax].append(f_val)
+            reading.sample_count += 1
+            pt = rec.get("point")
+            if isinstance(pt, (list, tuple)) and len(pt) == 2:
+                pts_by_axis[ax][(float(pt[0]), float(pt[1]))] = f_val
+            start_f = rec.get("start_freq") or rec.get("start_freq_hz")
+            if start_f is not None and float(start_f) > 0.0 and f_val > 0.0:
+                stretch_by_axis[ax].append((float(start_f) / f_val) ** 2)
+        zeta = rec.get("zeta") or rec.get("damping_ratio")
+        if zeta is not None:
+            zetas_by_axis[ax].append(float(zeta))
+        if rec.get("start_um") is not None:
+            before_by_axis[ax].append(float(rec["start_um"]))
+        if rec.get("final_main_um") is not None:
+            after_by_axis[ax].append(float(rec["final_main_um"]))
+        elif rec.get("ring_um") is not None:
+            after_by_axis[ax].append(float(rec["ring_um"]))
+
+    # Reconstruct 2D bed grids from per-point records if not already populated
+    all_xs = sorted({pt[0] for m in pts_by_axis.values() for pt in m})
+    all_ys = sorted({pt[1] for m in pts_by_axis.values() for pt in m})
+    if all_xs and all_ys and not reading.x_points_mm:
+        reading.x_points_mm = all_xs
+        reading.y_points_mm = all_ys
+
+    for ax in ("X", "Y"):
+        grid_attr = "freq_x_grid_hz" if ax == "X" else "freq_y_grid_hz"
+        center_attr = "center_freq_x_hz" if ax == "X" else "center_freq_y_hz"
+        spread_attr = "bed_spread_x_pct" if ax == "X" else "bed_spread_y_pct"
+        stretch_attr = (
+            "nulling_stretch_ratio_x" if ax == "X" else "nulling_stretch_ratio_y"
+        )
+        damp_attr = "damping_x_ratio" if ax == "X" else "damping_y_ratio"
+        before_attr = "ringing_before_x_um" if ax == "X" else "ringing_before_y_um"
+        after_attr = "ringing_after_x_um" if ax == "X" else "ringing_after_y_um"
+
+        if pts_by_axis[ax] and all_xs and all_ys and not getattr(reading, grid_attr):
+            grid = [
+                [pts_by_axis[ax].get((x, y), 0.0) for x in all_xs] for y in all_ys
+            ]
+            setattr(reading, grid_attr, grid)
+            c_hz, sp_pct = _grid_stats(grid)
+            if getattr(reading, center_attr) is None:
+                setattr(reading, center_attr, c_hz)
+            if getattr(reading, spread_attr) is None:
+                setattr(reading, spread_attr, sp_pct)
+        elif freqs_by_axis[ax] and getattr(reading, center_attr) is None:
+            vals = freqs_by_axis[ax]
+            mean_f = float(np.mean(vals))
+            setattr(reading, center_attr, mean_f)
+            if len(vals) >= 2 and getattr(reading, spread_attr) is None:
+                setattr(
+                    reading,
+                    spread_attr,
+                    100.0 * (max(vals) - min(vals)) / (2.0 * mean_f),
+                )
+
+        if stretch_by_axis[ax] and getattr(reading, stretch_attr) is None:
+            setattr(reading, stretch_attr, float(np.mean(stretch_by_axis[ax])))
+        if zetas_by_axis[ax] and getattr(reading, damp_attr) is None:
+            setattr(reading, damp_attr, float(np.mean(zetas_by_axis[ax])))
+        if before_by_axis[ax] and getattr(reading, before_attr) is None:
+            setattr(reading, before_attr, float(np.mean(before_by_axis[ax])))
+        if after_by_axis[ax] and getattr(reading, after_attr) is None:
+            setattr(reading, after_attr, float(np.mean(after_by_axis[ax])))
+
+
+def _parse_ring_console_log(text: str) -> RingTestReading:
+    reading = RingTestReading(source_format="console_log")
+    ini_map = _parse_belt_map_ini_block(text)
+    if ini_map:
+        xs = ini_map.get("x_points", [])
+        ys = ini_map.get("y_points", [])
+        reading.x_points_mm = xs
+        reading.y_points_mm = ys
+        if "freq_x" in ini_map:
+            reading.freq_x_grid_hz = _reshape_grid(ini_map["freq_x"], len(xs), len(ys))
+            reading.center_freq_x_hz, reading.bed_spread_x_pct = _grid_stats(
+                reading.freq_x_grid_hz
+            )
+            reading.sample_count += len(ini_map["freq_x"])
+        if "freq_y" in ini_map:
+            reading.freq_y_grid_hz = _reshape_grid(ini_map["freq_y"], len(xs), len(ys))
+            reading.center_freq_y_hz, reading.bed_spread_y_pct = _grid_stats(
+                reading.freq_y_grid_hz
+            )
+            reading.sample_count += len(ini_map["freq_y"])
+
+    records: list[dict[str, Any]] = []
+    active_corner_axis: str | None = None
+    for line in text.splitlines():
+        m_stretch = _STRETCH_LINE_RE.search(line)
+        if m_stretch:
+            rec: dict[str, Any] = {
+                "axis": m_stretch.group(1).upper(),
+                "freq": float(m_stretch.group(4)),
+                "start_freq": float(m_stretch.group(5)),
+                "zeta": float(m_stretch.group(6)),
+                "start_um": float(m_stretch.group(7)),
+                "final_main_um": float(m_stretch.group(8)),
+            }
+            if m_stretch.group(2) is not None and m_stretch.group(3) is not None:
+                rec["point"] = [float(m_stretch.group(2)), float(m_stretch.group(3))]
+            records.append(rec)
+            continue
+
+        m_hdr = _CORNER_HEADER_RE.search(line)
+        if m_hdr:
+            active_corner_axis = m_hdr.group(1).upper()
+            continue
+
+        m_ring = _CORNER_RING_RE.search(line)
+        if m_ring and active_corner_axis is not None:
+            records.append(
+                {
+                    "axis": active_corner_axis,
+                    "ring_um": float(m_ring.group(3)),
+                    "freq": float(m_ring.group(4)),
+                    "zeta": float(m_ring.group(5)),
+                }
+            )
+            continue
+
+        m_noring = _CORNER_NORING_RE.search(line)
+        if m_noring and active_corner_axis is not None:
+            records.append(
+                {
+                    "axis": active_corner_axis,
+                    "ring_um": float(m_noring.group(3)),
+                }
+            )
+
+    if records:
+        _ingest_ring_records(reading, records)
+
+    if reading.sample_count == 0 and (
+        reading.center_freq_x_hz is None and reading.center_freq_y_hz is None
+    ):
+        raise ValueError(
+            "No CORNER_RING_TEST, BELT_STRETCH_CALIBRATE, or [belt_frequency_map] "
+            "entries found in ring log."
+        )
+    return reading
+
+
+# ---------------------------------------------------------------------------
+# 3. TMC4671 Iq Logger CSV System-ID (Coulomb/Viscous Friction & Inertia)
+# ---------------------------------------------------------------------------
+
+
+def _derive_spec_kt_n_m_per_a(spec: PrinterSpec) -> float:
+    """Derive peak FOC torque constant K_t (N*m / A_peak) from PrinterSpec."""
+    stepper = spec.kinematics.xy_stepper
+    return float(stepper.holding_torque_nm) / (float(stepper.rated_current_a) * _SQRT2)
+
+
+def _motors_per_axis_for_spec(spec: PrinterSpec) -> int:
+    if spec.architecture == "corexy":
+        return 4 if spec.gantry.drive_mode == "awd" else 2
+    return 1
+
+
+def _estimate_moving_mass_kg(spec: PrinterSpec, axis: str) -> float:
+    """Approximate linear moving mass (kg) along X or Y for rotor inertia separation."""
+    toolhead_kg = float(spec.toolhead.total_mass_g) * 1e-3
+    carriage_kg = float(spec.gantry.carriage_mass_g) * 1e-3
+    if axis == "X":
+        return toolhead_kg + 0.5 * carriage_kg
+    # Y axis moves toolhead + X-beam + carriage assembly
+    return toolhead_kg + carriage_kg + 0.35
+
+
+def parse_tmc4671_iq_csv(
+    csv_text: str,
+    spec: PrinterSpec,
+    *,
+    kt_n_m_per_a: float | None = None,
+) -> IqTraceReading:
+    """Identify Coulomb friction, viscous damping, and effective rotor inertia from Iq CSV.
+
+    Matches Kalico ``[tmc4671_iq_logger]`` CSV schema:
+    ``t,x,y,vx,vy,iq_meas_ma,iq_ff_ma,iq_resid_ma,motor_id`` (optional ``ax,ay``).
+    Internal regression runs in pure SI:
+      ``tau_m(t) = bias + tau_c * sign(omega_m) + b_v * omega_m + J_tot * alpha_m``
+    """
+    reader = csv.DictReader(io.StringIO(csv_text))
+    if not reader.fieldnames:
+        raise ValueError("TMC4671 Iq CSV has no header row.")
+
+    by_motor: dict[str, list[dict[str, float]]] = {}
+    total_rows = 0
+    for row in reader:
+        if not row or not row.get("t"):
+            continue
+        try:
+            t_s = float(row["t"])
+            vx_m_s = float(row["vx"]) * 1e-3
+            vy_m_s = float(row["vy"]) * 1e-3
+            iq_meas_a = float(row["iq_meas_ma"]) * 1e-3
+            ax_m_s2 = float(row["ax"]) * 1e-3 if row.get("ax") not in (None, "") else math.nan
+            ay_m_s2 = float(row["ay"]) * 1e-3 if row.get("ay") not in (None, "") else math.nan
+        except (KeyError, ValueError):
+            continue
+        mid = str(row.get("motor_id") or "motor_0").strip()
+        by_motor.setdefault(mid, []).append(
+            {
+                "t_s": t_s,
+                "vx_m_s": vx_m_s,
+                "vy_m_s": vy_m_s,
+                "ax_m_s2": ax_m_s2,
+                "ay_m_s2": ay_m_s2,
+                "iq_a": iq_meas_a,
+            }
+        )
+        total_rows += 1
+
+    if total_rows < 8:
+        raise ValueError("TMC4671 Iq CSV requires at least 8 valid telemetry rows.")
+
+    belt = spec.gantry.belt
+    rot_dist_m = float(belt.pulley_teeth) * float(belt.pitch_mm) * 1e-3
+    r_pulley_m = rot_dist_m / _TWO_PI
+    kt = float(kt_n_m_per_a) if kt_n_m_per_a is not None else _derive_spec_kt_n_m_per_a(spec)
+    motors_per_axis = _motors_per_axis_for_spec(spec)
+
+    # Sort each motor trace and compute central-difference acceleration if not provided
+    for mid, samples in by_motor.items():
+        samples.sort(key=lambda s: s["t_s"])
+        n = len(samples)
+        for i in range(n):
+            if math.isnan(samples[i]["ax_m_s2"]) or math.isnan(samples[i]["ay_m_s2"]):
+                if i == 0 and n > 1:
+                    dt = samples[1]["t_s"] - samples[0]["t_s"]
+                    if dt > 1e-6:
+                        samples[i]["ax_m_s2"] = (samples[1]["vx_m_s"] - samples[0]["vx_m_s"]) / dt
+                        samples[i]["ay_m_s2"] = (samples[1]["vy_m_s"] - samples[0]["vy_m_s"]) / dt
+                    else:
+                        samples[i]["ax_m_s2"] = 0.0
+                        samples[i]["ay_m_s2"] = 0.0
+                elif i == n - 1 and n > 1:
+                    dt = samples[i]["t_s"] - samples[i - 1]["t_s"]
+                    if dt > 1e-6:
+                        samples[i]["ax_m_s2"] = (samples[i]["vx_m_s"] - samples[i - 1]["vx_m_s"]) / dt
+                        samples[i]["ay_m_s2"] = (samples[i]["vy_m_s"] - samples[i - 1]["vy_m_s"]) / dt
+                    else:
+                        samples[i]["ax_m_s2"] = 0.0
+                        samples[i]["ay_m_s2"] = 0.0
+                elif 0 < i < n - 1:
+                    dt = samples[i + 1]["t_s"] - samples[i - 1]["t_s"]
+                    if dt > 1e-6:
+                        samples[i]["ax_m_s2"] = (samples[i + 1]["vx_m_s"] - samples[i - 1]["vx_m_s"]) / dt
+                        samples[i]["ay_m_s2"] = (samples[i + 1]["vy_m_s"] - samples[i - 1]["vy_m_s"]) / dt
+                    else:
+                        samples[i]["ax_m_s2"] = 0.0
+                        samples[i]["ay_m_s2"] = 0.0
+
+    axes_out: dict[str, IqAxisFit] = {}
+    for axis in ("X", "Y"):
+        tau_c_list: list[float] = []
+        bv_list: list[float] = []
+        j_tot_list: list[float] = []
+        r2_list: list[float] = []
+        ax_samples = 0
+
+        for mid, samples in by_motor.items():
+            design_rows: list[list[float]] = []
+            tau_vals: list[float] = []
+            for s in samples:
+                v_main = s["vx_m_s"] if axis == "X" else s["vy_m_s"]
+                v_cross = s["vy_m_s"] if axis == "X" else s["vx_m_s"]
+                a_main = s["ax_m_s2"] if axis == "X" else s["ay_m_s2"]
+                a_cross = s["ay_m_s2"] if axis == "X" else s["ax_m_s2"]
+
+                if abs(v_main) < 0.01 and abs(a_main) < 0.25:
+                    continue
+                if abs(v_cross) > 0.20 * max(abs(v_main), 0.02):
+                    continue
+                if abs(a_cross) > 0.25 * max(abs(a_main), 1.0):
+                    continue
+
+                omega = v_main / r_pulley_m
+                alpha = a_main / r_pulley_m
+                sgn = 1.0 if omega > 1e-3 else (-1.0 if omega < -1e-3 else 0.0)
+                design_rows.append([1.0, sgn, omega, alpha])
+                tau_vals.append(kt * s["iq_a"])
+
+            if len(design_rows) < 6:
+                continue
+
+            X_mat = np.asarray(design_rows, dtype=float)
+            y_vec = np.asarray(tau_vals, dtype=float)
+            # Ridge-stabilized least squares (tiny regularization avoids singular matrices
+            # when a trace has constant speed or unidirectional motion)
+            xtx = X_mat.T @ X_mat + np.diag([1e-9, 1e-9, 1e-12, 1e-12])
+            beta = np.linalg.solve(xtx, X_mat.T @ y_vec)
+            y_pred = X_mat @ beta
+            ss_res = float(np.sum((y_vec - y_pred) ** 2))
+            ss_tot = float(np.sum((y_vec - float(np.mean(y_vec))) ** 2))
+            r2 = max(0.0, 1.0 - ss_res / ss_tot) if ss_tot > 1e-15 else 0.0
+
+            tau_c_list.append(abs(float(beta[1])))
+            bv_list.append(abs(float(beta[2])))
+            j_tot_list.append(abs(float(beta[3])))
+            r2_list.append(r2)
+            ax_samples += len(design_rows)
+
+        if not tau_c_list:
+            continue
+
+        tau_c = float(np.mean(tau_c_list))
+        bv = float(np.mean(bv_list))
+        j_tot = float(np.mean(j_tot_list))
+        r2_mean = float(np.mean(r2_list))
+
+        coulomb_current_ma = (tau_c / max(kt, 1e-9)) * 1e3
+        coulomb_friction_n = float(motors_per_axis) * (tau_c / r_pulley_m)
+        viscous_damping_n_s_per_m = float(motors_per_axis) * (bv / (r_pulley_m * r_pulley_m))
+        eff_axis_mass_kg = float(motors_per_axis) * (j_tot / (r_pulley_m * r_pulley_m))
+        moving_mass_kg = _estimate_moving_mass_kg(spec, axis)
+        reflected_load_j = (moving_mass_kg * r_pulley_m * r_pulley_m) / float(motors_per_axis)
+        eff_rotor_j = max(0.0, j_tot - reflected_load_j)
+        if eff_rotor_j <= 1e-8:
+            eff_rotor_j = j_tot
+        ff_accel_ma_per_m_s2 = ((j_tot / r_pulley_m) / max(kt, 1e-9)) * 1e3
+
+        axes_out[axis] = IqAxisFit(
+            axis=axis,
+            sample_count=ax_samples,
+            coulomb_current_ma=coulomb_current_ma,
+            coulomb_torque_n_m=tau_c,
+            coulomb_friction_n=coulomb_friction_n,
+            viscous_torque_n_m_s_per_rad=bv,
+            viscous_damping_n_s_per_m=viscous_damping_n_s_per_m,
+            effective_axis_mass_kg=eff_axis_mass_kg,
+            effective_rotor_inertia_kg_m2=eff_rotor_j,
+            ff_accel_ma_per_m_s2=ff_accel_ma_per_m_s2,
+            r_squared_ratio=r2_mean,
+        )
+
+    if not axes_out:
+        raise ValueError(
+            "TMC4671 Iq CSV had no isolated X or Y motion segments suitable for fitting."
+        )
+
+    mean_fric = float(np.mean([a.coulomb_friction_n for a in axes_out.values()]))
+    mean_tau = float(np.mean([a.coulomb_torque_n_m for a in axes_out.values()]))
+    mean_curr = float(np.mean([a.coulomb_current_ma for a in axes_out.values()]))
+    mean_visc = float(np.mean([a.viscous_damping_n_s_per_m for a in axes_out.values()]))
+    good_j = [
+        a.effective_rotor_inertia_kg_m2
+        for a in axes_out.values()
+        if a.r_squared_ratio >= 0.4 and a.effective_rotor_inertia_kg_m2 > 0.0
+    ]
+    eff_j = float(np.mean(good_j)) if good_j else None
+    rec_ff = float(np.mean([a.ff_accel_ma_per_m_s2 for a in axes_out.values()]))
+
+    return IqTraceReading(
+        sample_count=total_rows,
+        motor_ids=sorted(by_motor.keys()),
+        kt_n_m_per_a=kt,
+        pulley_radius_mm=r_pulley_m * 1e3,
+        motors_per_axis=motors_per_axis,
+        axes=axes_out,
+        mean_coulomb_friction_n=mean_fric,
+        mean_coulomb_torque_n_m=mean_tau,
+        mean_coulomb_current_ma=mean_curr,
+        mean_viscous_damping_n_s_per_m=mean_visc,
+        effective_rotor_inertia_kg_m2=eff_j,
+        recommended_ff_accel_ma_per_m_s2=rec_ff,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 4. PrintSim Spec Calibration & Kalico Config / Report Generation
+# ---------------------------------------------------------------------------
+
+
+def _sim_axis_metrics(report: Any) -> dict[str, tuple[float, float]]:
+    """Extract (peak_freq_hz, damping_ratio) for X and Y from a SimulationReport."""
+    modal = report.modal_fea
+    fx = (
+        float(modal.shaper_graph_x.peak_freq_hz)
+        if modal.shaper_graph_x is not None
+        else float(modal.fundamental_freq_hz)
+    )
+    fy = (
+        float(modal.shaper_graph_y.peak_freq_hz)
+        if modal.shaper_graph_y is not None
+        else float(modal.fundamental_freq_hz)
+    )
+    zx = (
+        float(modal.structural_damping_x_ratio)
+        if modal.structural_damping_x_ratio > 0.0
+        else float(modal.frame_damping_ratio)
+    )
+    zy = (
+        float(modal.structural_damping_y_ratio)
+        if modal.structural_damping_y_ratio > 0.0
+        else float(modal.frame_damping_ratio)
+    )
+    return {"X": (fx, zx), "Y": (fy, zy)}
+
+
+def _modal_peak_freqs_fast(spec: PrinterSpec) -> dict[str, float]:
+    """Fast modal solve returning X and Y peak frequencies (Hz) for 1D parameter fitting."""
+    asm = build_assembly(spec, panel_mesh_n=2)
+    modal = solve_modal_fea(asm, include_adxl_diagnostic=False, part_fields=False)
+    fx = (
+        float(modal.shaper_graph_x.peak_freq_hz)
+        if modal.shaper_graph_x is not None
+        else float(modal.fundamental_freq_hz)
+    )
+    fy = (
+        float(modal.shaper_graph_y.peak_freq_hz)
+        if modal.shaper_graph_y is not None
+        else float(modal.fundamental_freq_hz)
+    )
+    return {"X": fx, "Y": fy}
+
+
+def _update_spec_belt_ea(spec: PrinterSpec, ea_n: float) -> PrinterSpec:
+    belt_ov = spec.model_overrides.belt.model_copy(update={"stiffness_ea_n": float(ea_n)})
+    ov = spec.model_overrides.model_copy(update={"belt": belt_ov})
+    return spec.model_copy(update={"model_overrides": ov})
+
+
+def _update_spec_pretension(spec: PrinterSpec, tension_n: float) -> PrinterSpec:
+    belt = spec.gantry.belt.model_copy(update={"pretension_n": float(tension_n)})
+    gantry = spec.gantry.model_copy(update={"belt": belt})
+    return spec.model_copy(update={"gantry": gantry})
+
+
+def _freq_loss(sim_freqs: dict[str, float], target_freqs: dict[str, float]) -> float:
+    errs = [
+        ((sim_freqs[ax] - f_t) / max(f_t, 1.0)) ** 2
+        for ax, f_t in target_freqs.items()
+    ]
+    return float(np.mean(errs))
+
+
+def _fit_belt_stiffness_and_tension(
+    spec: PrinterSpec,
+    baseline_freqs: dict[str, float],
+    target_freqs: dict[str, float],
+    changes: list[SpecOverrideChange],
+) -> PrinterSpec:
+    """Fit ``model_overrides.belt.stiffness_ea_n`` (and pretension if needed) to target freqs."""
+    if not target_freqs:
+        return spec
+
+    ratios = [
+        target_freqs[ax] / max(baseline_freqs[ax], 1.0) for ax in target_freqs
+    ]
+    geom_ratio = float(math.exp(sum(math.log(max(r, 0.1)) for r in ratios) / len(ratios)))
+    if abs(geom_ratio - 1.0) < 0.005:
+        return spec
+
+    belt_info = resolve_belt(spec, "X")
+    base_ea_n = float(belt_info["stiffness_ea_n"])
+    ea_lo = max(1000.0, 0.25 * base_ea_n)
+    ea_hi = min(2.0e6, 3.5 * base_ea_n)
+
+    # Golden-section search on log(EA) (6 iterations -> ~5% bracket width, fast)
+    best_ea = max(ea_lo, min(ea_hi, base_ea_n * (geom_ratio**2)))
+    best_spec = _update_spec_belt_ea(spec, best_ea)
+    best_loss = _freq_loss(_modal_peak_freqs_fast(best_spec), target_freqs)
+    base_loss = _freq_loss(baseline_freqs, target_freqs)
+
+    log_lo = math.log(max(ea_lo, best_ea * 0.55))
+    log_hi = math.log(min(ea_hi, best_ea * 1.80))
+    if log_hi > log_lo + 1e-4:
+        phi = 0.6180339887498949
+        a, b = log_lo, log_hi
+        c = b - phi * (b - a)
+        d = a + phi * (b - a)
+        fc = _freq_loss(_modal_peak_freqs_fast(_update_spec_belt_ea(spec, math.exp(c))), target_freqs)
+        fd = _freq_loss(_modal_peak_freqs_fast(_update_spec_belt_ea(spec, math.exp(d))), target_freqs)
+        for _ in range(4):
+            if fc < fd:
+                b, d, fd = d, c, fc
+                c = b - phi * (b - a)
+                fc = _freq_loss(_modal_peak_freqs_fast(_update_spec_belt_ea(spec, math.exp(c))), target_freqs)
+            else:
+                a, c, fc = c, d, fd
+                d = a + phi * (b - a)
+                fd = _freq_loss(_modal_peak_freqs_fast(_update_spec_belt_ea(spec, math.exp(d))), target_freqs)
+        cand_ea = math.exp(0.5 * (a + b))
+        cand_spec = _update_spec_belt_ea(spec, cand_ea)
+        cand_loss = _freq_loss(_modal_peak_freqs_fast(cand_spec), target_freqs)
+        if cand_loss < best_loss:
+            best_ea, best_spec, best_loss = cand_ea, cand_spec, cand_loss
+
+    working_spec = spec
+    if best_loss < base_loss * 0.95:
+        working_spec = best_spec
+        changes.append(
+            SpecOverrideChange(
+                field="model_overrides.belt.stiffness_ea_n",
+                label="Belt Axial Stiffness (EA)",
+                before_value=round(base_ea_n, 1),
+                after_value=round(best_ea, 1),
+                unit="N",
+                reason=(
+                    f"Scaled belt EA ({best_ea / base_ea_n:.2f}x) to align simulated "
+                    f"primary resonance with measured Kalico peak frequency"
+                ),
+            )
+        )
+
+    # If residual frequency error still exceeds 6%, also nudge belt pretension_n
+    if math.sqrt(best_loss) > 0.06:
+        orig_t = float(working_spec.gantry.belt.pretension_n)
+        max_t = min(float(working_spec.gantry.belt.max_working_tension_n) * 0.92, 200.0)
+        cur_freqs = _modal_peak_freqs_fast(working_spec)
+        rem_ratio = float(
+            np.mean([target_freqs[ax] / max(cur_freqs[ax], 1.0) for ax in target_freqs])
+        )
+        cand_t = max(8.0, min(max_t, orig_t * (rem_ratio**1.5)))
+        if abs(cand_t - orig_t) >= 1.0:
+            cand_spec = _update_spec_pretension(working_spec, cand_t)
+            cand_loss = _freq_loss(_modal_peak_freqs_fast(cand_spec), target_freqs)
+            if cand_loss < best_loss * 0.95:
+                working_spec = cand_spec
+                changes.append(
+                    SpecOverrideChange(
+                        field="gantry.belt.pretension_n",
+                        label="Belt Pretension",
+                        before_value=round(orig_t, 1),
+                        after_value=round(cand_t, 1),
+                        unit="N",
+                        reason="Adjusted belt pretension to reduce residual resonance frequency error",
+                    )
+                )
+
+    return working_spec
+
+
+def _build_kalico_cfg_snippet(
+    spec: PrinterSpec,
+    *,
+    fx_hz: float | None,
+    fy_hz: float | None,
+    zx: float | None,
+    zy: float | None,
+    sec_x: SecondaryModeReading | None,
+    sec_y: SecondaryModeReading | None,
+    ring_test: RingTestReading | None,
+    iq_trace: IqTraceReading | None,
+) -> str:
+    """Render ready-to-paste Kalico [input_shaper], [belt_frequency_map], [tmc4671_sync] snippet."""
+    lines: list[str] = [
+        f"# PrintSim -> Kalico calibrated override snippet for {spec.name}",
+        "# Review values before saving to printer.cfg.",
+        "",
+    ]
+
+    # Choose smoother per axis based on bed spread and secondary rocking mode
+    def _pick_shaper(spread_pct: float | None, sec: SecondaryModeReading | None, has_map: bool) -> str:
+        if sec is not None and sec.found and (sec.share_ratio or 0.0) >= 0.15:
+            return "smooth_flatness_ei"
+        if has_map:
+            return "smooth_flatness"
+        if spread_pct is not None and spread_pct > 12.0:
+            return "smooth_flatness_ei"
+        if spread_pct is not None and spread_pct > 5.0:
+            return "smooth_flatness_zvd"
+        return "smooth_flatness"
+
+    has_map = bool(
+        ring_test is not None
+        and ring_test.x_points_mm
+        and ring_test.y_points_mm
+        and (ring_test.freq_x_grid_hz or ring_test.freq_y_grid_hz)
+    )
+    shaper_x = _pick_shaper(
+        ring_test.bed_spread_x_pct if ring_test else None, sec_x, has_map
+    )
+    shaper_y = _pick_shaper(
+        ring_test.bed_spread_y_pct if ring_test else None, sec_y, has_map
+    )
+
+    lines.append("[input_shaper]")
+    if fx_hz is not None:
+        lines.append(f"shaper_type_x: {shaper_x}")
+        lines.append(f"smoother_freq_x: {fx_hz:.2f}")
+        lines.append(f"damping_ratio_x: {(zx if zx is not None else 0.05):.4f}")
+    if fy_hz is not None:
+        lines.append(f"shaper_type_y: {shaper_y}")
+        lines.append(f"smoother_freq_y: {fy_hz:.2f}")
+        lines.append(f"damping_ratio_y: {(zy if zy is not None else 0.05):.4f}")
+    lines.append("")
+
+    # [belt_frequency_map]
+    if has_map and ring_test is not None:
+        lines.append("[belt_frequency_map]")
+        lines.append(
+            "x_points: " + ", ".join(f"{v:.1f}" for v in ring_test.x_points_mm)
+        )
+        lines.append(
+            "y_points: " + ", ".join(f"{v:.1f}" for v in ring_test.y_points_mm)
+        )
+        if ring_test.freq_x_grid_hz:
+            rows_txt = [
+                ", ".join(f"{v:.1f}" for v in row)
+                for row in ring_test.freq_x_grid_hz
+            ]
+            lines.append("freq_x: " + ",\n        ".join(rows_txt))
+        if ring_test.freq_y_grid_hz:
+            rows_txt = [
+                ", ".join(f"{v:.1f}" for v in row)
+                for row in ring_test.freq_y_grid_hz
+            ]
+            lines.append("freq_y: " + ",\n        ".join(rows_txt))
+        lines.append(
+            f"residual_spread: {spec.kinematics.belt_freq_map_residual_spread_pct / 100.0:.3f}"
+        )
+        lines.append("")
+    else:
+        lines.append("# [belt_frequency_map]  # Run BELT_STRETCH_CALIBRATE MAP=1 to populate grid")
+        lines.append(f"# x_points: 30.0, {spec.kinematics.build_volume_mm[0] * 0.5:.1f}, {spec.kinematics.build_volume_mm[0] - 30.0:.1f}")
+        lines.append(f"# y_points: 30.0, {spec.kinematics.build_volume_mm[1] * 0.5:.1f}, {spec.kinematics.build_volume_mm[1] - 30.0:.1f}")
+        lines.append("")
+
+    # [tmc4671_sync] recommendations
+    sync_mode = (
+        spec.kinematics.awd_sync_mode
+        if spec.kinematics.awd_sync_mode != "none"
+        else ("position_equalizer" if spec.gantry.drive_mode == "awd" else "feedforward")
+    )
+    lines.append("[tmc4671_sync stepper_x]")
+    lines.append(f"sync_mode: {sync_mode}")
+    lines.append("ff_velocity_gain: 0.90")
+    if iq_trace is not None and iq_trace.recommended_ff_accel_ma_per_m_s2 is not None:
+        lines.append(
+            f"ff_accel_ma_per_m_s2: {iq_trace.recommended_ff_accel_ma_per_m_s2:.2f}"
+        )
+        lines.append(
+            f"# Measured Coulomb rail friction: {iq_trace.mean_coulomb_friction_n:.2f} N "
+            f"({iq_trace.mean_coulomb_current_ma:.1f} mA/motor)"
+        )
+        lines.append(f"# rail_friction_ff_n: {iq_trace.mean_coulomb_friction_n:.2f}")
+    else:
+        lines.append("# ff_accel_ma_per_m_s2: 10.0  # Supply --iq-log to identify from Iq trace")
+    if fx_hz is not None:
+        lines.append(f"ff_pin_rotor_freq_hz: {fx_hz:.2f}")
+        lines.append(f"ff_pin_rotor_damping_ratio: {(zx if zx is not None else 0.05):.4f}")
+    if fy_hz is not None:
+        lines.append("")
+        lines.append("[tmc4671_sync stepper_y]")
+        lines.append(f"sync_mode: {sync_mode}")
+        lines.append("ff_velocity_gain: 0.90")
+        if iq_trace is not None and iq_trace.recommended_ff_accel_ma_per_m_s2 is not None:
+            lines.append(
+                f"ff_accel_ma_per_m_s2: {iq_trace.recommended_ff_accel_ma_per_m_s2:.2f}"
+            )
+        lines.append(f"ff_pin_rotor_freq_hz: {fy_hz:.2f}")
+        lines.append(f"ff_pin_rotor_damping_ratio: {(zy if zy is not None else 0.05):.4f}")
+
+    return "\n".join(lines).strip() + "\n"
+
+
+def _build_markdown_report(
+    printer_name: str,
+    architecture: str,
+    axis_comparisons: dict[str, AxisFitComparison],
+    changes: list[SpecOverrideChange],
+    compliance_notes: list[str],
+    ring_test: RingTestReading | None,
+    iq_trace: IqTraceReading | None,
+    baseline_err: float | None,
+    calibrated_err: float | None,
+    kalico_cfg_snippet: str,
+) -> str:
+    lines: list[str] = [
+        f"# PrintSim Digital Twin Calibration Report — {printer_name}",
+        "",
+        f"- **Architecture:** `{architecture}`",
+    ]
+    if baseline_err is not None and calibrated_err is not None:
+        lines.append(
+            f"- **Mean |Frequency Error|:** `{baseline_err:.2f}%` -> **`{calibrated_err:.2f}%`**"
+        )
+    lines.append("")
+
+    lines.append("## 1. Axis Resonance & Damping Fit")
+    lines.append("")
+    lines.append(
+        "| Axis | Measured (`_hz`) | Baseline Sim (`_hz`) | Calibrated Sim (`_hz`) | "
+        "Before Err (`_pct`) | After Err (`_pct`) | Meas Damping | Cal Sim Damping | Secondary Mode (`_hz`, share) |"
+    )
+    lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |")
+    for ax, cmp in axis_comparisons.items():
+        m_f = f"{cmp.measured_freq_hz:.2f}" if cmp.measured_freq_hz is not None else "—"
+        b_e = f"{cmp.baseline_error_pct:+.2f}%" if cmp.baseline_error_pct is not None else "—"
+        a_e = f"{cmp.calibrated_error_pct:+.2f}%" if cmp.calibrated_error_pct is not None else "—"
+        m_z = (
+            f"{cmp.measured_damping_ratio:.4f}"
+            if cmp.measured_damping_ratio is not None
+            else "—"
+        )
+        sec_str = (
+            f"{cmp.secondary_mode_freq_hz:.1f} Hz ({cmp.secondary_mode_share_ratio:.2f})"
+            if cmp.secondary_mode_freq_hz is not None
+            and cmp.secondary_mode_share_ratio is not None
+            else "None"
+        )
+        lines.append(
+            f"| {ax} | {m_f} | {cmp.baseline_sim_freq_hz:.2f} | "
+            f"{cmp.calibrated_sim_freq_hz:.2f} | {b_e} | {a_e} | {m_z} | "
+            f"{cmp.calibrated_sim_damping_ratio:.4f} | {sec_str} |"
+        )
+    lines.append("")
+
+    if ring_test is not None:
+        lines.append("## 2. Bed Grid & Belt Stretch Telemetry (`CORNER_RING_TEST` / `BELT_STRETCH_CALIBRATE`)")
+        lines.append("")
+        if ring_test.center_freq_x_hz is not None:
+            lines.append(f"- **X Center Frequency:** `{ring_test.center_freq_x_hz:.2f}` Hz (`bed_spread_x_pct`: `{ring_test.bed_spread_x_pct or 0.0:.2f}%`)")
+        if ring_test.center_freq_y_hz is not None:
+            lines.append(f"- **Y Center Frequency:** `{ring_test.center_freq_y_hz:.2f}` Hz (`bed_spread_y_pct`: `{ring_test.bed_spread_y_pct or 0.0:.2f}%`)")
+        if ring_test.nulling_stretch_ratio_x is not None:
+            lines.append(f"- **X Nulling Stretch Ratio:** `{ring_test.nulling_stretch_ratio_x:.4f}`")
+        if ring_test.nulling_stretch_ratio_y is not None:
+            lines.append(f"- **Y Nulling Stretch Ratio:** `{ring_test.nulling_stretch_ratio_y:.4f}`")
+        if ring_test.ringing_before_x_um is not None or ring_test.ringing_after_x_um is not None:
+            lines.append(
+                f"- **X Ringing (`_um`):** `{ring_test.ringing_before_x_um or 0.0:.1f} um` -> `{ring_test.ringing_after_x_um or 0.0:.1f} um`"
+            )
+        if ring_test.ringing_before_y_um is not None or ring_test.ringing_after_y_um is not None:
+            lines.append(
+                f"- **Y Ringing (`_um`):** `{ring_test.ringing_before_y_um or 0.0:.1f} um` -> `{ring_test.ringing_after_y_um or 0.0:.1f} um`"
+            )
+        lines.append("")
+
+    if iq_trace is not None:
+        lines.append("## 3. Motor Friction & Rotor Inertia System-ID (`tmc4671_iq_logger`)")
+        lines.append("")
+        lines.append(
+            "| Axis | Coulomb (`_ma`) | Coulomb Torque (`_n_m`) | Coulomb Force (`_n`) | "
+            "Viscous (`_n_s_per_m`) | Eff. Rotor Inertia (`_kg_m2`) | FF Accel (`_ma_per_m_s2`) | R² |"
+        )
+        lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for ax, fit in iq_trace.axes.items():
+            lines.append(
+                f"| {ax} | {fit.coulomb_current_ma:.2f} | {fit.coulomb_torque_n_m:.5f} | "
+                f"{fit.coulomb_friction_n:.3f} | {fit.viscous_damping_n_s_per_m:.4f} | "
+                f"{fit.effective_rotor_inertia_kg_m2:.3e} | {fit.ff_accel_ma_per_m_s2:.2f} | "
+                f"{fit.r_squared_ratio:.3f} |"
+            )
+        lines.append("")
+
+    lines.append("## 4. Calibrated PrintSim Spec Overrides")
+    lines.append("")
+    if changes:
+        lines.append("| Field | Parameter | Before | After | Unit | Reason |")
+        lines.append("| :--- | :--- | ---: | ---: | :--- | :--- |")
+        for chg in changes:
+            lines.append(
+                f"| `{chg.field}` | {chg.label} | `{chg.before_value}` | "
+                f"`{chg.after_value}` | {chg.unit} | {chg.reason} |"
+            )
+    else:
+        lines.append("No spec overrides were required (baseline matched measured telemetry).")
+    lines.append("")
+
+    if compliance_notes:
+        lines.append("## 5. Gantry & Toolhead Mount Compliance Notes")
+        lines.append("")
+        for note in compliance_notes:
+            lines.append(f"- {note}")
+        lines.append("")
+
+    lines.append("## 6. Ready-to-Paste Kalico Override Snippet")
+    lines.append("")
+    lines.append("```ini")
+    lines.append(kalico_cfg_snippet.rstrip())
+    lines.append("```")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def calibrate_printer_from_kalico(
+    spec: PrinterSpec,
+    *,
+    res_x_csv: str | None = None,
+    res_y_csv: str | None = None,
+    ring_log_text: str | None = None,
+    iq_csv_text: str | None = None,
+    kt_n_m_per_a: float | None = None,
+) -> KalicoCalibrationReport:
+    """Calibrate a PrintSim ``PrinterSpec`` against real Kalico telemetry outputs."""
+    if not any((res_x_csv, res_y_csv, ring_log_text, iq_csv_text)):
+        raise ValueError(
+            "Provide at least one Kalico telemetry source "
+            "(res_x_csv, res_y_csv, ring_log_text, or iq_csv_text)."
+        )
+
+    res_x = parse_kalico_resonance_csv(res_x_csv, "X") if res_x_csv else None
+    res_y = parse_kalico_resonance_csv(res_y_csv, "Y") if res_y_csv else None
+    ring_test = parse_kalico_ring_log(ring_log_text) if ring_log_text else None
+    iq_trace = (
+        parse_tmc4671_iq_csv(iq_csv_text, spec, kt_n_m_per_a=kt_n_m_per_a)
+        if iq_csv_text
+        else None
+    )
+
+    baseline_report = evaluate_printer(
+        spec, include_advanced_analysis=False, part_fields=False
+    )
+    baseline_metrics = _sim_axis_metrics(baseline_report)
+    baseline_freqs = {ax: baseline_metrics[ax][0] for ax in ("X", "Y")}
+    baseline_damping = {ax: baseline_metrics[ax][1] for ax in ("X", "Y")}
+
+    # Resolve target frequencies & damping (prefer resonance CSV, fall back to ring log)
+    target_freqs: dict[str, float] = {}
+    target_damping: dict[str, float] = {}
+    if res_x is not None:
+        target_freqs["X"] = res_x.peak_freq_hz
+        target_damping["X"] = res_x.damping_ratio
+    elif ring_test is not None and ring_test.center_freq_x_hz is not None:
+        target_freqs["X"] = ring_test.center_freq_x_hz
+        if ring_test.damping_x_ratio is not None:
+            target_damping["X"] = ring_test.damping_x_ratio
+
+    if res_y is not None:
+        target_freqs["Y"] = res_y.peak_freq_hz
+        target_damping["Y"] = res_y.damping_ratio
+    elif ring_test is not None and ring_test.center_freq_y_hz is not None:
+        target_freqs["Y"] = ring_test.center_freq_y_hz
+        if ring_test.damping_y_ratio is not None:
+            target_damping["Y"] = ring_test.damping_y_ratio
+
+    changes: list[SpecOverrideChange] = []
+    compliance_notes: list[str] = []
+    cal_spec = spec.model_copy(deep=True)
+
+    # 1. Fit belt stiffness / tension scaling
+    cal_spec = _fit_belt_stiffness_and_tension(
+        cal_spec, baseline_freqs, target_freqs, changes
+    )
+
+    # 2. Fit modal damping delta via gantry_bracket (and corner_joint overflow)
+    if target_damping:
+        meas_zeta = float(np.mean(list(target_damping.values())))
+        sim_zeta = float(
+            np.mean([baseline_damping[ax] for ax in target_damping])
+        )
+        delta_zeta = meas_zeta - sim_zeta
+        if abs(delta_zeta) >= 0.002:
+            cat_bkt = float(gantry_bracket_catalog_damping_delta(cal_spec))
+            prev_bkt = (
+                cal_spec.model_overrides.gantry_bracket.damping_delta
+                if cal_spec.model_overrides.gantry_bracket.damping_delta is not None
+                else cat_bkt
+            )
+            new_bkt = max(-0.03, min(0.05, prev_bkt + delta_zeta))
+            applied = new_bkt - prev_bkt
+            if abs(applied) >= 0.001:
+                bkt_ov = cal_spec.model_overrides.gantry_bracket.model_copy(
+                    update={"damping_delta": round(new_bkt, 4)}
+                )
+                ov = cal_spec.model_overrides.model_copy(
+                    update={"gantry_bracket": bkt_ov}
+                )
+                cal_spec = cal_spec.model_copy(update={"model_overrides": ov})
+                changes.append(
+                    SpecOverrideChange(
+                        field="model_overrides.gantry_bracket.damping_delta",
+                        label="Modal Damping Delta (Gantry Bracket)",
+                        before_value=round(prev_bkt, 4),
+                        after_value=round(new_bkt, 4),
+                        unit="ratio",
+                        reason=(
+                            f"Matched measured half-power damping ({meas_zeta:.4f}) "
+                            f"vs baseline ({sim_zeta:.4f})"
+                        ),
+                    )
+                )
+            rem = delta_zeta - applied
+            if rem > 0.002:
+                base_cj = float(resolve_corner_joint(cal_spec).get("damping_delta", 0.0))
+                new_cj = max(0.0, min(0.05, base_cj + rem))
+                if abs(new_cj - base_cj) >= 0.001:
+                    cj_ov = cal_spec.model_overrides.corner_joint.model_copy(
+                        update={"damping_delta": round(new_cj, 4)}
+                    )
+                    ov = cal_spec.model_overrides.model_copy(
+                        update={"corner_joint": cj_ov}
+                    )
+                    cal_spec = cal_spec.model_copy(update={"model_overrides": ov})
+                    changes.append(
+                        SpecOverrideChange(
+                            field="model_overrides.corner_joint.damping_delta",
+                            label="Modal Damping Delta (Corner Joint)",
+                            before_value=round(base_cj, 4),
+                            after_value=round(new_cj, 4),
+                            unit="ratio",
+                            reason="Applied remaining positive damping delta beyond gantry bracket bound",
+                        )
+                    )
+
+    # 3. Apply bed-grid belt frequency map spread from ring log
+    if ring_test is not None:
+        spreads = [
+            s
+            for s in (ring_test.bed_spread_x_pct, ring_test.bed_spread_y_pct)
+            if s is not None
+        ]
+        if spreads:
+            max_spread = max(0.5, min(50.0, float(max(spreads))))
+            prev_spread = float(cal_spec.kinematics.belt_freq_bed_spread_pct)
+            prev_map = bool(cal_spec.kinematics.belt_freq_map)
+            kin_upd: dict[str, Any] = {"belt_freq_bed_spread_pct": round(max_spread, 2)}
+            if ring_test.freq_x_grid_hz or ring_test.freq_y_grid_hz:
+                kin_upd["belt_freq_map"] = True
+            cal_spec = cal_spec.model_copy(
+                update={"kinematics": cal_spec.kinematics.model_copy(update=kin_upd)}
+            )
+            if abs(max_spread - prev_spread) >= 0.2:
+                changes.append(
+                    SpecOverrideChange(
+                        field="kinematics.belt_freq_bed_spread_pct",
+                        label="Unmapped Bed Belt-Frequency Spread",
+                        before_value=round(prev_spread, 2),
+                        after_value=round(max_spread, 2),
+                        unit="%",
+                        reason="Measured from Kalico bed-grid belt frequency map",
+                    )
+                )
+            if kin_upd.get("belt_freq_map") and not prev_map:
+                changes.append(
+                    SpecOverrideChange(
+                        field="kinematics.belt_freq_map",
+                        label="Kalico Belt Frequency Map Active",
+                        before_value=False,
+                        after_value=True,
+                        unit="bool",
+                        reason="Enabled because bed-grid frequencies were measured",
+                    )
+                )
+
+    # 4. Apply motor/rail friction and effective rotor inertia from Iq log
+    if iq_trace is not None:
+        nominal_rail_drag_n = 1.5
+        new_drag_mult = max(0.1, min(5.0, iq_trace.mean_coulomb_friction_n / nominal_rail_drag_n))
+        prev_drag = cal_spec.model_overrides.rail_quality.drag_mult
+        if prev_drag is None or abs(new_drag_mult - prev_drag) >= 0.05:
+            rq_ov = cal_spec.model_overrides.rail_quality.model_copy(
+                update={"drag_mult": round(new_drag_mult, 3)}
+            )
+            ov = cal_spec.model_overrides.model_copy(update={"rail_quality": rq_ov})
+            cal_spec = cal_spec.model_copy(update={"model_overrides": ov})
+            changes.append(
+                SpecOverrideChange(
+                    field="model_overrides.rail_quality.drag_mult",
+                    label="Linear Rail Drag Multiplier",
+                    before_value=round(prev_drag, 3) if prev_drag is not None else 1.0,
+                    after_value=round(new_drag_mult, 3),
+                    unit="x",
+                    reason=(
+                        f"Scaled from measured Coulomb friction "
+                        f"({iq_trace.mean_coulomb_friction_n:.2f} N vs {nominal_rail_drag_n:.1f} N nominal)"
+                    ),
+                )
+            )
+        if iq_trace.mean_coulomb_friction_n > 6.0:
+            bind_n = min(25.0, round(iq_trace.mean_coulomb_friction_n - 3.0, 2))
+            prev_bind = float(cal_spec.issues.binding_rail_n)
+            cal_spec = cal_spec.model_copy(
+                update={"issues": cal_spec.issues.model_copy(update={"binding_rail_n": bind_n})}
+            )
+            changes.append(
+                SpecOverrideChange(
+                    field="issues.binding_rail_n",
+                    label="Binding Rail Excess Drag",
+                    before_value=round(prev_bind, 2),
+                    after_value=bind_n,
+                    unit="N",
+                    reason="High Coulomb drag (> 6 N) detected in TMC4671 Iq trace",
+                )
+            )
+            compliance_notes.append(
+                f"Elevated rail Coulomb friction ({iq_trace.mean_coulomb_friction_n:.2f} N) "
+                "detected in Iq trace; inspect rail parallelism, carriage preload, and lubrication."
+            )
+
+        if iq_trace.effective_rotor_inertia_kg_m2 is not None:
+            orig_j = float(cal_spec.kinematics.xy_stepper.rotor_inertia_kg_m2)
+            meas_j = float(iq_trace.effective_rotor_inertia_kg_m2)
+            if 0.25 * orig_j <= meas_j <= 4.0 * orig_j and abs(meas_j - orig_j) / orig_j >= 0.08:
+                new_stepper = cal_spec.kinematics.xy_stepper.model_copy(
+                    update={"rotor_inertia_kg_m2": float(f"{meas_j:.4e}")}
+                )
+                cal_spec = cal_spec.model_copy(
+                    update={
+                        "kinematics": cal_spec.kinematics.model_copy(
+                            update={"xy_stepper": new_stepper}
+                        )
+                    }
+                )
+                changes.append(
+                    SpecOverrideChange(
+                        field="kinematics.xy_stepper.rotor_inertia_kg_m2",
+                        label="Effective XY Motor Rotor Inertia",
+                        before_value=float(f"{orig_j:.4e}"),
+                        after_value=float(f"{meas_j:.4e}"),
+                        unit="kg*m^2",
+                        reason="Identified from TMC4671 Iq acceleration slope",
+                    )
+                )
+
+    # 5. Re-evaluate calibrated spec
+    calibrated_report = evaluate_printer(
+        cal_spec, include_advanced_analysis=False, part_fields=False
+    )
+    cal_metrics = _sim_axis_metrics(calibrated_report)
+
+    # 6. Build axis comparisons & gantry/toolhead mount compliance notes
+    axis_comparisons: dict[str, AxisFitComparison] = {}
+    before_errs: list[float] = []
+    after_errs: list[float] = []
+    nozzle_tilt_hz = float(calibrated_report.modal_fea.nozzle_pitch_twist_freq_hz)
+
+    for ax, res_obj in (("X", res_x), ("Y", res_y)):
+        meas_f = target_freqs.get(ax)
+        meas_z = target_damping.get(ax)
+        b_f, b_z = baseline_metrics[ax]
+        c_f, c_z = cal_metrics[ax]
+        b_err = (100.0 * (b_f - meas_f) / meas_f) if meas_f is not None else None
+        c_err = (100.0 * (c_f - meas_f) / meas_f) if meas_f is not None else None
+        if b_err is not None:
+            before_errs.append(abs(b_err))
+        if c_err is not None:
+            after_errs.append(abs(c_err))
+
+        sec = res_obj.secondary_mode if res_obj is not None else None
+        if sec is not None and sec.found and sec.freq_hz is not None and sec.share_ratio is not None:
+            if sec.share_ratio >= 0.08:
+                tilt_note = (
+                    f" (PrintSim toolhead pitch/twist mode is {nozzle_tilt_hz:.1f} Hz)"
+                    if nozzle_tilt_hz > 0.0
+                    else ""
+                )
+                compliance_notes.append(
+                    f"{ax}-axis secondary rocking mode detected at {sec.freq_hz:.1f} Hz "
+                    f"(modal share {sec.share_ratio:.2f}){tilt_note}: inspect gantry bracket, "
+                    "XY-joint, and toolhead mount compliance."
+                )
+
+        axis_comparisons[ax] = AxisFitComparison(
+            axis=ax,
+            measured_freq_hz=meas_f,
+            baseline_sim_freq_hz=b_f,
+            calibrated_sim_freq_hz=c_f,
+            baseline_error_pct=b_err,
+            calibrated_error_pct=c_err,
+            measured_damping_ratio=meas_z,
+            baseline_sim_damping_ratio=b_z,
+            calibrated_sim_damping_ratio=c_z,
+            secondary_mode_freq_hz=sec.freq_hz if (sec and sec.found) else None,
+            secondary_mode_share_ratio=sec.share_ratio if (sec and sec.found) else None,
+        )
+
+    if (
+        axis_comparisons["X"].calibrated_error_pct is not None
+        and axis_comparisons["Y"].calibrated_error_pct is not None
+    ):
+        asym = abs(
+            axis_comparisons["X"].calibrated_error_pct
+            - axis_comparisons["Y"].calibrated_error_pct
+        )
+        if asym > 5.0:
+            compliance_notes.append(
+                f"X/Y residual frequency asymmetry of {asym:.1f}% persists after uniform "
+                "belt scaling; check X-beam/XY-joint bracket compliance or toolhead carriage mount."
+            )
+
+    baseline_mean_err = float(np.mean(before_errs)) if before_errs else None
+    calibrated_mean_err = float(np.mean(after_errs)) if after_errs else None
+    calibrated_yaml = cal_spec.to_yaml()
+    kalico_cfg_snippet = _build_kalico_cfg_snippet(
+        cal_spec,
+        fx_hz=target_freqs.get("X"),
+        fy_hz=target_freqs.get("Y"),
+        zx=target_damping.get("X"),
+        zy=target_damping.get("Y"),
+        sec_x=res_x.secondary_mode if res_x else None,
+        sec_y=res_y.secondary_mode if res_y else None,
+        ring_test=ring_test,
+        iq_trace=iq_trace,
+    )
+    markdown_report = _build_markdown_report(
+        printer_name=cal_spec.name,
+        architecture=cal_spec.architecture,
+        axis_comparisons=axis_comparisons,
+        changes=changes,
+        compliance_notes=compliance_notes,
+        ring_test=ring_test,
+        iq_trace=iq_trace,
+        baseline_err=baseline_mean_err,
+        calibrated_err=calibrated_mean_err,
+        kalico_cfg_snippet=kalico_cfg_snippet,
+    )
+
+    return KalicoCalibrationReport(
+        printer_name=cal_spec.name,
+        architecture=cal_spec.architecture,
+        resonance_x=res_x,
+        resonance_y=res_y,
+        ring_test=ring_test,
+        iq_trace=iq_trace,
+        axis_comparisons=axis_comparisons,
+        changes=changes,
+        compliance_notes=compliance_notes,
+        baseline_fundamental_freq_hz=float(baseline_report.modal_fea.fundamental_freq_hz),
+        calibrated_fundamental_freq_hz=float(calibrated_report.modal_fea.fundamental_freq_hz),
+        baseline_mean_abs_freq_error_pct=baseline_mean_err,
+        calibrated_mean_abs_freq_error_pct=calibrated_mean_err,
+        calibrated_spec=cal_spec,
+        calibrated_yaml=calibrated_yaml,
+        kalico_cfg_snippet=kalico_cfg_snippet,
+        markdown_report=markdown_report,
+    )
+
+
+def calibrate_printer_files_from_kalico(
+    spec_path: Path,
+    *,
+    res_x_path: Path | None = None,
+    res_y_path: Path | None = None,
+    ring_log_path: Path | None = None,
+    iq_log_path: Path | None = None,
+    out_spec_path: Path | None = None,
+    out_kalico_cfg_path: Path | None = None,
+    report_path: Path | None = None,
+    kt_n_m_per_a: float | None = None,
+) -> KalicoCalibrationReport:
+    """File-based wrapper around ``calibrate_printer_from_kalico`` for CLI and scripts."""
+    spec = PrinterSpec.from_yaml(spec_path)
+    report = calibrate_printer_from_kalico(
+        spec,
+        res_x_csv=(
+            res_x_path.read_text(encoding="utf-8", errors="replace")
+            if res_x_path is not None
+            else None
+        ),
+        res_y_csv=(
+            res_y_path.read_text(encoding="utf-8", errors="replace")
+            if res_y_path is not None
+            else None
+        ),
+        ring_log_text=(
+            ring_log_path.read_text(encoding="utf-8", errors="replace")
+            if ring_log_path is not None
+            else None
+        ),
+        iq_csv_text=(
+            iq_log_path.read_text(encoding="utf-8", errors="replace")
+            if iq_log_path is not None
+            else None
+        ),
+        kt_n_m_per_a=kt_n_m_per_a,
+    )
+
+    if out_spec_path is not None:
+        out_spec_path.parent.mkdir(parents=True, exist_ok=True)
+        out_spec_path.write_text(report.calibrated_yaml, encoding="utf-8")
+    if out_kalico_cfg_path is not None:
+        out_kalico_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        out_kalico_cfg_path.write_text(report.kalico_cfg_snippet, encoding="utf-8")
+    if report_path is not None:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        if report_path.suffix.lower() == ".json":
+            report_path.write_text(
+                json.dumps(report.to_dict(), indent=2), encoding="utf-8"
+            )
+        else:
+            report_path.write_text(report.markdown_report, encoding="utf-8")
+
+    return report

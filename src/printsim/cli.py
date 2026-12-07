@@ -541,6 +541,127 @@ def calibrate_adxl_cmd(
         console.print(f"  • {adj}")
 
 
+@app.command("calibrate-from-kalico")
+def calibrate_from_kalico_cmd(
+    spec_path: Path = typer.Argument(..., exists=True, help="Path to baseline PrintSim printer YAML spec"),
+    res_x: Optional[Path] = typer.Option(
+        None, "--res-x", exists=True, help="Kalico TEST_RESONANCES / SHAPER_CALIBRATE CSV for X axis"
+    ),
+    res_y: Optional[Path] = typer.Option(
+        None, "--res-y", exists=True, help="Kalico TEST_RESONANCES / SHAPER_CALIBRATE CSV for Y axis"
+    ),
+    ring_log: Optional[Path] = typer.Option(
+        None, "--ring-log", exists=True, help="CORNER_RING_TEST / BELT_STRETCH_CALIBRATE JSON or console log"
+    ),
+    iq_log: Optional[Path] = typer.Option(
+        None, "--iq-log", exists=True, help="tmc4671_iq_logger CSV trace (velocity, accel, Iq current)"
+    ),
+    out_spec: Optional[Path] = typer.Option(
+        None, "--out-spec", help="Write calibrated PrintSim YAML spec to this path"
+    ),
+    out_kalico_cfg: Optional[Path] = typer.Option(
+        None, "--out-kalico-cfg", help="Write ready-to-paste Kalico override snippet to this path"
+    ),
+    report: Optional[Path] = typer.Option(
+        None, "--report", help="Write Markdown (or .json) calibration fit report to this path"
+    ),
+    json_out: bool = typer.Option(
+        False, "--json", help="Emit machine-readable JSON calibration report to stdout"
+    ),
+) -> None:
+    """Calibrate a PrintSim digital twin from real Kalico telemetry outputs."""
+    if res_x is None and res_y is None and ring_log is None and iq_log is None:
+        raise typer.BadParameter(
+            "Provide at least one telemetry input (--res-x, --res-y, --ring-log, or --iq-log)."
+        )
+
+    from printsim.engine.kalico_calibrator import calibrate_printer_files_from_kalico
+
+    cal_report = calibrate_printer_files_from_kalico(
+        spec_path,
+        res_x_path=res_x,
+        res_y_path=res_y,
+        ring_log_path=ring_log,
+        iq_log_path=iq_log,
+        out_spec_path=out_spec,
+        out_kalico_cfg_path=out_kalico_cfg,
+        report_path=report,
+    )
+
+    if json_out:
+        print(json.dumps(cal_report.to_dict(), indent=2))
+        return
+
+    err_line = ""
+    if (
+        cal_report.baseline_mean_abs_freq_error_pct is not None
+        and cal_report.calibrated_mean_abs_freq_error_pct is not None
+    ):
+        err_line = (
+            f"\nMean |Freq Error|: {cal_report.baseline_mean_abs_freq_error_pct:.2f}% -> "
+            f"[bold green]{cal_report.calibrated_mean_abs_freq_error_pct:.2f}%[/bold green]"
+        )
+
+    console.print(
+        Panel.fit(
+            f"[bold cyan]{cal_report.printer_name}[/bold cyan] ({cal_report.architecture})"
+            f"{err_line}\n"
+            f"Fundamental Mode: {cal_report.baseline_fundamental_freq_hz:.1f} Hz -> "
+            f"{cal_report.calibrated_fundamental_freq_hz:.1f} Hz",
+            title="PrintSim Digital Twin Calibrator (Kalico)",
+        )
+    )
+
+    ax_tbl = Table(show_header=True, header_style="bold magenta")
+    ax_tbl.add_column("Axis")
+    ax_tbl.add_column("Measured (Hz)", justify="right")
+    ax_tbl.add_column("Before Sim (Hz / Err%)", justify="right")
+    ax_tbl.add_column("After Sim (Hz / Err%)", justify="right")
+    ax_tbl.add_column("Damping (Meas / Cal)", justify="right")
+    for ax_key, cmp in cal_report.axis_comparisons.items():
+        meas_s = f"{cmp.measured_freq_hz:.2f}" if cmp.measured_freq_hz is not None else "—"
+        b_err = f" ({cmp.baseline_error_pct:+.1f}%)" if cmp.baseline_error_pct is not None else ""
+        a_err = f" ({cmp.calibrated_error_pct:+.1f}%)" if cmp.calibrated_error_pct is not None else ""
+        z_meas = f"{cmp.measured_damping_ratio:.3f}" if cmp.measured_damping_ratio is not None else "—"
+        ax_tbl.add_row(
+            ax_key,
+            meas_s,
+            f"{cmp.baseline_sim_freq_hz:.1f}{b_err}",
+            f"{cmp.calibrated_sim_freq_hz:.1f}{a_err}",
+            f"{z_meas} / {cmp.calibrated_sim_damping_ratio:.3f}",
+        )
+    console.print(ax_tbl)
+
+    if cal_report.changes:
+        chg_tbl = Table(title="Calibrated Spec Overrides", show_header=True, header_style="bold cyan")
+        chg_tbl.add_column("Field")
+        chg_tbl.add_column("Before", justify="right")
+        chg_tbl.add_column("After", justify="right")
+        chg_tbl.add_column("Unit")
+        chg_tbl.add_column("Reason")
+        for chg in cal_report.changes:
+            chg_tbl.add_row(
+                chg.field,
+                str(chg.before_value),
+                str(chg.after_value),
+                chg.unit,
+                chg.reason,
+            )
+        console.print(chg_tbl)
+
+    if cal_report.compliance_notes:
+        console.print("\n[bold yellow]Compliance Notes:[/bold yellow]")
+        for note in cal_report.compliance_notes:
+            console.print(f"  • {note}")
+
+    if out_spec is not None:
+        console.print(f"\n[green]Wrote calibrated spec:[/green] {out_spec}")
+    if out_kalico_cfg is not None:
+        console.print(f"[green]Wrote Kalico config snippet:[/green] {out_kalico_cfg}")
+    if report is not None:
+        console.print(f"[green]Wrote calibration report:[/green] {report}")
+
+
 def _guess_csv_axis(path: Path) -> str:
     stem = path.stem.lower()
     for token in ("_y", "-y", "resonances_y", "y_"):
