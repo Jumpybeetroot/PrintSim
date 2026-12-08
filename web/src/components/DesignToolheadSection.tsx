@@ -2411,6 +2411,7 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                     { id: "cpap_15mm" as UmbilicalType, name: "15 mm HT CPAP Hose + Umbilical (38 g)", short_name: "15mm CPAP", mass_g: 38 },
                     { id: "standard" as UmbilicalType, name: "Standard Wire Loom (40 g)", short_name: "Standard Loom", mass_g: 40 },
                     { id: "cpap_18mm" as UmbilicalType, name: "18 mm CPAP Hose + Umbilical (55 g)", short_name: "18mm CPAP", mass_g: 55 },
+                    { id: "water_cooled" as UmbilicalType, name: "Water-Cooled Silicone Lines + CAN (58 g)", short_name: "Water-Cooled", mass_g: 58 },
                     { id: "custom" as UmbilicalType, name: "Custom Umbilical Mass", short_name: "Custom", mass_g: 40 },
                   ];
                   const umbilicalSupports = catalog?.umbilical_supports ?? [

@@ -259,6 +259,7 @@ export const GUIDED_UMBILICAL_TYPES: Array<{ id: UmbilicalType; label: string }>
   { id: "usb_umbilical", label: "USB Umbilical" },
   { id: "cpap_15mm", label: "15 mm CPAP + Umbilical" },
   { id: "cpap_18mm", label: "18–19 mm CPAP + Umbilical" },
+  { id: "water_cooled", label: "Water-Cooled Silicone Lines + CAN" },
   { id: "none", label: "Minimal / Unmodeled" },
 ];
 

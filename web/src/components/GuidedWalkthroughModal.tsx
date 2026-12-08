@@ -632,6 +632,8 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
               {(
                 [
                   { id: "none", title: "No Extra Bracing (Stock)", sub: "Bare corner joints only" },
+                  { id: "corner_anchors_and_x_bars", title: "Corner Anchor Plates + 1-Bolt X-Bars", sub: "12 full-width anchor plates (120mm box) + local 25×4mm Al bar" },
+                  { id: "big_corner_gussets_150", title: "16× Big 150mm Corner L-Gussets", sub: "Zero diagonals, 10-minute bolt-on into real T-slots" },
                   { id: "cast_corner_brackets", title: "Cast Corner Brackets", sub: "Standard die-cast aluminum corner brackets" },
                   { id: "cnc_corner_gussets", title: "CNC Corner Gussets", sub: "5–6 mm CNC 5-hole aluminum gussets" },
                   { id: "rear_and_side_flat_bars", title: "Rear + Side Flat-Bar X-Braces", sub: "Bolted 25×5 mm diagonal bars" },

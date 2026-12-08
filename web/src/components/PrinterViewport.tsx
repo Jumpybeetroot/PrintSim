@@ -4356,18 +4356,26 @@ const PrinterViewportInner: React.FC<Props> = ({
             }
           }
         }
+        const isFlatpackBarChain = chain.members.every((cm) =>
+          cm.id.startsWith("brace_flat_fp_")
+        );
+        const fpBarEndExt = isFlatpackBarChain ? 15 * SCALE : 0;
         const startExt =
           xBeamEndExt > 0
             ? xBeamEndExt
-            : rearBarSpec
-              ? rearStartTrim
-              : (cornerAdj?.startExt ?? 0);
+            : fpBarEndExt > 0
+              ? fpBarEndExt
+              : rearBarSpec
+                ? rearStartTrim
+                : (cornerAdj?.startExt ?? 0);
         const endExt =
           xBeamEndExt > 0
             ? xBeamEndExt
-            : rearBarSpec
-              ? rearEndTrim
-              : (cornerAdj?.endExt ?? 0);
+            : fpBarEndExt > 0
+              ? fpBarEndExt
+              : rearBarSpec
+                ? rearEndTrim
+                : (cornerAdj?.endExt ?? 0);
         if (rearBarOffsetThree) {
           for (const pt of controlPts) {
             pt.add(rearBarOffsetThree);
@@ -4855,14 +4863,18 @@ const PrinterViewportInner: React.FC<Props> = ({
     }
 
     // TRUE 2D MITC4 Shell Panel 3D Stress Heatmaps (fea_stress), Live 3D Panel Modes (modal),
-    // and Adjoint Sensitivity ROI Bay Heatmaps (sensitivity)
+    // Adjoint Sensitivity ROI Bay Heatmaps (sensitivity), and Flat-Pack Bracing Plates (assembly)
     if (
-      (viewMode === "fea_stress" || viewMode === "modal" || viewMode === "sensitivity") &&
+      (viewMode === "assembly" ||
+        viewMode === "fea_stress" ||
+        viewMode === "modal" ||
+        viewMode === "sensitivity") &&
       geom.shell_panels &&
       geom.shell_panels.length > 0
     ) {
       const validPanels = geom.shell_panels.filter(
         (p) =>
+          (viewMode !== "assembly" || p.bay.startsWith("flatpack_")) &&
           p.node_ids.length === 4 &&
           Boolean(basePos[p.node_ids[0]]) &&
           Boolean(basePos[p.node_ids[1]]) &&
@@ -5029,7 +5041,10 @@ const PrinterViewportInner: React.FC<Props> = ({
             wirePositions[oOuter + 1] = pt.y + ny * wireHalfT;
             wirePositions[oOuter + 2] = pt.z + nz * wireHalfT;
 
-            if (viewMode === "sensitivity") {
+            if (viewMode === "assembly") {
+              const fpMatId = panels[0]?.material_id ?? "";
+              _shellCol.setHex(fpMatId.includes("steel") ? 0x64748b : 0xcbd5e1);
+            } else if (viewMode === "sensitivity") {
               const bayScore = getLensScore(
                 sim.sensitivity?.panel_bay_sensitivities?.[bay],
                 adjointLens
@@ -5144,12 +5159,14 @@ const PrinterViewportInner: React.FC<Props> = ({
           const isBackboneBay = bayName === "backbone";
           const isTopBraceBay = bayName === "top_brace";
           const isFrontBraceBay = bayName === "front_brace";
-          const isPlateBraceBay = isBackboneBay || isTopBraceBay || isFrontBraceBay;
+          const isFlatpackBraceBay = bayName.startsWith("flatpack_");
+          const isPlateBraceBay =
+            isBackboneBay || isTopBraceBay || isFrontBraceBay || isFlatpackBraceBay;
           const isTopBay = bayName === "top";
           const solidDepthWrite = !toolheadPunchIn && isPlateBraceBay;
           const shellMat = new THREE.MeshStandardMaterial({
             vertexColors: true,
-            transparent: true,
+            transparent: viewMode !== "assembly" || opacity < 0.99,
             opacity,
             depthWrite: solidDepthWrite,
             roughness: isTransparentPanel ? 0.12 : isPlateBraceBay ? 0.3 : 0.34,
@@ -5157,8 +5174,8 @@ const PrinterViewportInner: React.FC<Props> = ({
               ? 0.08
               : isBackboneBay
                 ? 0.42
-                : isTopBraceBay || isFrontBraceBay
-                  ? 0.45
+                : isTopBraceBay || isFrontBraceBay || isFlatpackBraceBay
+                  ? 0.48
                   : isMetallicPanel
                     ? 0.34
                     : 0.18,
@@ -5170,11 +5187,19 @@ const PrinterViewportInner: React.FC<Props> = ({
           const shellMesh = new THREE.Mesh(shellGeo, shellMat);
           shellMesh.renderOrder = solidDepthWrite ? 0 : 1;
 
-          const bayGrp = classifyPartGroup(`bay_${bayName}`, "panel");
+          const bayGrp = classifyPartGroup(
+            isFlatpackBraceBay ? `bay_${bayName}` : `bay_${bayName}`,
+            isFlatpackBraceBay ? "brace" : "panel"
+          );
           const baySens = sim.sensitivity?.panel_bay_sensitivities?.[bayName];
           const bayStiff = stiffenById[bayGrp.id] ?? stiffenById[`bay_${bayName}`];
           const topBraceThickMm = panels[0]?.thickness_mm ?? geom.top_brace?.thickness_mm ?? 5;
           const frontBraceThickMm = panels[0]?.thickness_mm ?? geom.front_brace?.thickness_mm ?? 5;
+          const fpThickMm = panels[0]?.thickness_mm ?? 3;
+          const fpMatId = panels[0]?.material_id ?? "";
+          const fpMatName = fpMatId.includes("steel")
+            ? "Cold-Rolled Steel Sheet"
+            : "5052-H32 Aluminum Sheet";
           const bayLabel = isBackboneBay
             ? "Trident Backbone (Clee, 3.18mm Mild Steel Perimeter Plate)"
             : isTopBraceBay
@@ -5183,40 +5208,54 @@ const PrinterViewportInner: React.FC<Props> = ({
                 ? geom.front_brace?.id?.startsWith("bent_al_")
                   ? `Bent Al 5052 Front Portal (${frontBraceThickMm.toFixed(1)}mm Al)`
                   : `Front Open-Door Brace (${Math.round(frontBraceThickMm)}mm Al)`
-                : `${bayName.charAt(0).toUpperCase()}${bayName.slice(1)} Enclosure Panel (MITC4)`;
+                : isFlatpackBraceBay
+                  ? bayName.includes("half_")
+                    ? `Split Structural Half-Panel (${fpThickMm.toFixed(1)}mm Al)`
+                    : bayName.includes("gusset")
+                      ? `Corner Anchor / L-Gusset Plate (${fpThickMm.toFixed(1)}mm Al)`
+                      : `Upper Gantry Shear Strip (${fpThickMm.toFixed(1)}mm Al)`
+                  : `${bayName.charAt(0).toUpperCase()}${bayName.slice(1)} Enclosure Panel (MITC4)`;
           const panelKey = isBackboneBay
             ? "frame:trident_backbone"
             : isTopBraceBay
               ? "frame:top_brace"
               : isFrontBraceBay
                 ? "frame:front_brace"
-                : `panel:${bayName}`;
+                : isFlatpackBraceBay
+                  ? `frame:${bayName}`
+                  : `panel:${bayName}`;
           const panelVisLayer: FeaVisLayer =
-            isBackboneBay || isTopBraceBay || isFrontBraceBay ? "frame" : "panels";
+            isBackboneBay || isTopBraceBay || isFrontBraceBay || isFlatpackBraceBay
+              ? "frame"
+              : "panels";
           tagInspectable(shellMesh, {
             key: panelKey,
             name: bayLabel,
             subsystem: "frame",
             partGroupId: bayGrp.id,
-            role: "panel",
+            role: isFlatpackBraceBay ? "brace" : "panel",
             material: isBackboneBay
               ? (geom.trident_backbone?.material_name ?? "Powder-Coated Mild Steel")
               : isTopBraceBay
                 ? (geom.top_brace?.material_name ?? "6061-T6 Aluminum")
                 : isFrontBraceBay
                   ? (geom.front_brace?.material_name ?? "6061-T6 Aluminum")
-                  : (geom.panels?.faces?.[
-                      bayName.replace(/_(low|top)$/, "") as "rear" | "left" | "right" | "top"
-                    ]?.material_name ??
-                    geom.panels?.material_name ??
-                    sim.spec.frame.panel_material),
+                  : isFlatpackBraceBay
+                    ? fpMatName
+                    : (geom.panels?.faces?.[
+                        bayName.replace(/_(low|top)$/, "") as "rear" | "left" | "right" | "top"
+                      ]?.material_name ??
+                      geom.panels?.material_name ??
+                      sim.spec.frame.panel_material),
             profile: isBackboneBay
               ? `${(panels[0]?.thickness_mm ?? geom.trident_backbone?.thickness_mm ?? 3.18).toFixed(2)}mm perimeter steel plate (MITC4)`
               : isTopBraceBay
                 ? `${topBraceThickMm.toFixed(1)}mm open-center brace plate (MITC4)`
                 : isFrontBraceBay
                   ? `${frontBraceThickMm.toFixed(1)}mm open-door brace plate (MITC4)`
-                  : `${panels[0]?.thickness_mm ?? sim.spec.frame.panel_thickness_mm}mm MITC4 shell`,
+                  : isFlatpackBraceBay
+                    ? `${fpThickMm.toFixed(1)}mm flat-pack bracing plate (MITC4)`
+                    : `${panels[0]?.thickness_mm ?? sim.spec.frame.panel_thickness_mm}mm MITC4 shell`,
             complianceSharePct: baySens?.compliance_share_pct ?? bayStiff?.compliance_share_pct,
             heatScore: baySens ? getLensScore(baySens, adjointLens) : undefined,
             stressMpa: bayMaxVmMap[bayName] > 0 ? bayMaxVmMap[bayName] : undefined,
@@ -5264,18 +5303,24 @@ const PrinterViewportInner: React.FC<Props> = ({
           else panelsByBay.set(wallKey, [p]);
         }
         panelsByBay.forEach((bayPanels, bayName) => {
+          const isFlatpack = bayName.startsWith("flatpack_");
           const isPlateBrace =
-            bayName === "backbone" || bayName === "top_brace" || bayName === "front_brace";
+            bayName === "backbone" ||
+            bayName === "top_brace" ||
+            bayName === "front_brace" ||
+            isFlatpack;
           const bayClean = bayName.replace(/_(low|top)$/, "") as "rear" | "left" | "right" | "top";
           const faceMatId =
             bayName === "backbone"
               ? "sheet_metal_steel"
               : bayName === "top_brace" || bayName === "front_brace"
                 ? "aluminum_6061_t6"
-                : (geom.panels?.faces?.[bayClean]?.material_id ??
-                  geom.panels?.material_id ??
-                  sim.spec.frame.panel_material ??
-                  "");
+                : isFlatpack
+                  ? (bayPanels[0]?.material_id ?? "aluminum_5052_sheet")
+                  : (geom.panels?.faces?.[bayClean]?.material_id ??
+                    geom.panels?.material_id ??
+                    sim.spec.frame.panel_material ??
+                    "");
           const isTransparentPanel =
             faceMatId === "acrylic_pmma" || faceMatId === "polycarbonate";
           const isMetallicPanel =
@@ -5285,22 +5330,66 @@ const PrinterViewportInner: React.FC<Props> = ({
             faceMatId.includes("acm") ||
             faceMatId.includes("brass");
           const baseBayOpacity =
-            bayName === "top"
-              ? 0.26
-              : isTransparentPanel
-                ? viewMode === "sensitivity"
-                  ? 0.34
-                  : 0.38
-                : isPlateBrace
+            viewMode === "assembly" && isFlatpack
+              ? 0.96
+              : bayName === "top"
+                ? 0.26
+                : isTransparentPanel
                   ? viewMode === "sensitivity"
-                    ? 0.85
-                    : 0.88
-                  : viewMode === "sensitivity"
-                    ? 0.50
-                    : 0.56;
+                    ? 0.34
+                    : 0.38
+                  : isPlateBrace
+                    ? viewMode === "sensitivity"
+                      ? 0.85
+                      : 0.88
+                    : viewMode === "sensitivity"
+                      ? 0.50
+                      : 0.56;
           const bayOpacity = toolheadPunchIn ? baseBayOpacity * 0.14 : baseBayOpacity;
           addShellLayer(bayPanels, bayOpacity, bayName, isTransparentPanel, isMetallicPanel);
         });
+      }
+
+      // Render real dark-steel M6 bolt heads on flat-pack corner anchor T-slots, pivot pins, and X-crossing
+      if (
+        viewMode === "assembly" &&
+        !toolheadPunchIn &&
+        geom.frame_bracing?.brace_bolts &&
+        geom.frame_bracing.brace_bolts.length > 0
+      ) {
+        const boltGeo = new THREE.CylinderGeometry(5.2 * SCALE, 5.2 * SCALE, 4.5 * SCALE, 12);
+        const pivotGeo = new THREE.CylinderGeometry(6.0 * SCALE, 6.0 * SCALE, 12.0 * SCALE, 12);
+        const tslotMat = new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          metalness: 0.78,
+          roughness: 0.28,
+        });
+        const pivotMat = new THREE.MeshStandardMaterial({
+          color: 0xd97706, // warm brass/amber accent so pivot & cross bolts stand out clearly
+          metalness: 0.72,
+          roughness: 0.3,
+        });
+        const upAxis = new THREE.Vector3(0, 1, 0);
+        for (const b of geom.frame_bracing.brace_bolts) {
+          const isPivotOrCenter = b.kind === "pivot" || b.kind === "center";
+          const bMesh = new THREE.Mesh(
+            isPivotOrCenter ? pivotGeo : boltGeo,
+            isPivotOrCenter ? pivotMat : tslotMat
+          );
+          const pos = toThree(b.position_mm, cx, cy);
+          const nDir = toThree(b.normal_vec, 0, 0);
+          if (nDir.lengthSq() > 1e-8) {
+            nDir.normalize();
+            bMesh.quaternion.setFromUnitVectors(upAxis, nDir);
+          }
+          // Center pivot/cross pin spans cleanly through bar + anchor plate; T-slot cap sits proud on plate face
+          if (isPivotOrCenter) {
+            bMesh.position.copy(pos).addScaledVector(nDir, -4.5 * SCALE);
+          } else {
+            bMesh.position.copy(pos).addScaledVector(nDir, 1.5 * SCALE);
+          }
+          addLayered(bMesh, "frame", "frame:flatpack_bolts");
+        }
       }
     }
 
@@ -12300,7 +12389,11 @@ const PrinterViewportInner: React.FC<Props> = ({
   const flexIsoLabel = flexIsoActive ? describeFlexIsolation(flexIsolation) : "";
   const hasEnclosurePanelsHud = Boolean(
     sim?.geometry.shell_panels?.some(
-      (p) => p.bay !== "backbone" && p.bay !== "top_brace" && p.bay !== "front_brace"
+      (p) =>
+        p.bay !== "backbone" &&
+        p.bay !== "top_brace" &&
+        p.bay !== "front_brace" &&
+        !p.bay.startsWith("flatpack_")
     )
   );
   const hasToolheadBoardHud = Boolean(

@@ -1179,6 +1179,10 @@ export interface CatalogResponse {
     short_label: string;
     kind: string;
     cad_asset_family: string | null;
+    material_id?: string;
+    thickness_mm?: number;
+    pack_box_mm?: [number, number, number];
+    shipping_tier?: string;
     physics_model: string;
     description: string;
     cost_usd: number;
@@ -1571,7 +1575,9 @@ export type BracingType =
   | "rear_flat_bar_x"
   | "side_flat_bar_x"
   | "rear_and_side_flat_bars"
-  | "gussets_and_flat_bars";
+  | "gussets_and_flat_bars"
+  | "corner_anchors_and_x_bars"
+  | "big_corner_gussets_150";
 
 export type PanelSpacerMode =
   | "none"
@@ -2015,6 +2021,8 @@ export interface ShellPanelGeometryData {
   bay: string;
   node_ids: [string, string, string, string];
   thickness_mm: number;
+  material_id?: string;
+  normal_vec?: [number, number, number];
 }
 
 export interface ShellPanelStressData {
@@ -3062,8 +3070,15 @@ export interface GeometryData {
     corner_kr_torsion_nm_rad?: number;
     cad_mass_kg: number;
     flat_bar_mass_kg: number;
+    shell_mass_kg?: number;
     total_mass_kg: number;
     cost_usd: number;
+    brace_bolts?: Array<{
+      id: string;
+      kind: "tslot" | "pivot" | "center";
+      position_mm: [number, number, number];
+      normal_vec: [number, number, number];
+    }>;
     visuals: Array<{
       id: string;
       kind: string;
@@ -4019,6 +4034,7 @@ export type UmbilicalType =
   | "can_umbilical"
   | "cpap_15mm"
   | "cpap_18mm"
+  | "water_cooled"
   | "custom";
 
 export type UmbilicalSupportType =

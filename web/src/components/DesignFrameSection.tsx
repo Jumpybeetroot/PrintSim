@@ -1520,12 +1520,18 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
           }}
         >
           <option value="none">{BRACING_LABELS.none}</option>
-          <option value="cast_corner_brackets">{BRACING_LABELS.cast_corner_brackets}</option>
-          <option value="cnc_corner_gussets">{BRACING_LABELS.cnc_corner_gussets}</option>
-          <option value="rear_flat_bar_x">{BRACING_LABELS.rear_flat_bar_x}</option>
-          <option value="side_flat_bar_x">{BRACING_LABELS.side_flat_bar_x}</option>
-          <option value="rear_and_side_flat_bars">{BRACING_LABELS.rear_and_side_flat_bars}</option>
-          <option value="gussets_and_flat_bars">{BRACING_LABELS.gussets_and_flat_bars}</option>
+          <optgroup label="Low-Cost / Compact-Shipping Panel Replacements">
+            <option value="corner_anchors_and_x_bars">{BRACING_LABELS.corner_anchors_and_x_bars}</option>
+            <option value="big_corner_gussets_150">{BRACING_LABELS.big_corner_gussets_150}</option>
+          </optgroup>
+          <optgroup label="Standard Corner Brackets & Flat-Bar X-Braces">
+            <option value="cast_corner_brackets">{BRACING_LABELS.cast_corner_brackets}</option>
+            <option value="cnc_corner_gussets">{BRACING_LABELS.cnc_corner_gussets}</option>
+            <option value="rear_flat_bar_x">{BRACING_LABELS.rear_flat_bar_x}</option>
+            <option value="side_flat_bar_x">{BRACING_LABELS.side_flat_bar_x}</option>
+            <option value="rear_and_side_flat_bars">{BRACING_LABELS.rear_and_side_flat_bars}</option>
+            <option value="gussets_and_flat_bars">{BRACING_LABELS.gussets_and_flat_bars}</option>
+          </optgroup>
         </select>
         {currentBracing !== "none" && (
           <div className="inline-readout-strip">
@@ -1535,11 +1541,22 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
                 <span>•</span>
               </>
             )}
-            {simFrameBracing && simFrameBracing.flat_bar_mass_kg > 0 && (
+            {frameBracingCatalogItem?.pack_box_mm ? (
               <>
-                <strong>25×5mm Al bars</strong>
+                <strong>
+                  Pack {frameBracingCatalogItem.pack_box_mm[0]}×{frameBracingCatalogItem.pack_box_mm[1]}×
+                  {frameBracingCatalogItem.pack_box_mm[2]} mm
+                </strong>
                 <span>•</span>
               </>
+            ) : (
+              simFrameBracing &&
+              simFrameBracing.flat_bar_mass_kg > 0 && (
+                <>
+                  <strong>25×5mm Al bars</strong>
+                  <span>•</span>
+                </>
+              )
             )}
             <span>
               +{(simFrameBracing?.total_mass_kg ?? 0.5).toFixed(2)} kg

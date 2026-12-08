@@ -800,6 +800,8 @@ function buildFrameBracingOptions(
 
   if (box) {
     const bracings: Array<{ id: BracingType; rec: boolean; note: string }> = [
+      { id: "corner_anchors_and_x_bars", rec: true, note: "12 full-width corner anchor plates (120×120mm box) + 6 local 1-bolt 25×4mm Al X-bars" },
+      { id: "big_corner_gussets_150", rec: true, note: "16 identical 150mm 4mm Al L-gussets bolted inline to T-slots (zero diagonals)" },
       { id: "cnc_corner_gussets", rec: true, note: "5–6 mm CNC aluminum corner gussets at frame joints" },
       { id: "rear_and_side_flat_bars", rec: true, note: "Bolted 25×5 mm aluminum diagonal X-braces" },
       { id: "gussets_and_flat_bars", rec: true, note: "Corner gussets combined with rear & side diagonal flat bars" },

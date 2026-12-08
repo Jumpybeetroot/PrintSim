@@ -16,6 +16,8 @@ export const BRACING_LABELS: Record<BracingType, string> = {
   side_flat_bar_x: "Bolted Side Flat-Bar X-Braces (25×5mm Al)",
   rear_and_side_flat_bars: "Bolted Rear + Side Flat-Bar X-Braces (25×5mm)",
   gussets_and_flat_bars: "CNC Corner Gussets + Rear/Side Flat-Bar X-Braces",
+  corner_anchors_and_x_bars: "Corner Anchor Plates + 1-Bolt X-Bars (Tiny Box + Local Bar)",
+  big_corner_gussets_150: "16× Big 150mm Corner L-Gussets (4mm Al, Zero Diagonals)",
 };
 
 const LEGACY_BRACING_MAP: Record<string, BracingType> = {
