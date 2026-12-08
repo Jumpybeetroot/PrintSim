@@ -20,16 +20,25 @@ the moving mass. For each mount mode (at least 50% of its strain energy in the m
 | Quantity | Expression |
 | :--- | :--- |
 | Decoupling factor | `d(r) = r⁴ / (1 + r⁴)`, `r = f_axis / f_mount` |
-| Inertia-relieved compliance | `c_dyn = c_static − Σ_mount R_k d(r_k)` |
-| Point inertance at the toolhead | `A_k = (φ_kᵀF)² / m_gen,k` [1/kg] |
+| Grounded elastic compliance floor | `c_fixed_base` via exact Woodbury Schur complement grounding `mount_base_node_ids` (`< 1 ms`, reusing `K_ff` LU) |
+| Inertia-relieved compliance | `c_dyn = max(c_fixed_base, c_static − Σ_mount R_k d(r_k))` |
+| Rigid-body recoil inertance | `A_k = (φ_rb,k)² / m_gen,k` [1/kg], with `φ_rb,k = φ_kᵀF − c_car_rel · φ_k` (exact `φ_kᵀF` when frame is rigid) |
 | Reduced moving mass | `m_red = m (1 − m Σ_mount A_k d(r_k))` |
 | Axis frequency | `f = 1 / (2π √(m_red (c_dyn + c_drive)))`, fixed-point on `r_k` |
 
 `d(r)` is the regularised limit of the undamped receptance factor `1/(1 − r²)`: 0 when the mount
 is stiff compared with the axis (quasi-static spring, the old series-compliance picture), 1 when
 the frame is inertially free. The singularity at `r = 1` is removed because the mount mode is
-drawn as its own peak. For a rigid frame of mass `M_f`, `A = 1/(M_f + m)` and the result is the
-textbook two-body value `f = f_fixed √(1 + m/M_f)`. For bottom-mounted feet, only genuine positive
+drawn as its own peak. For a rigid frame of mass `M_f`, `c_car_rel · φ_k = 0`, `A = 1/(M_f + m)`,
+and the result is the textbook two-body value `f = f_fixed √(1 + m/M_f)`. Flooring `c_dyn ≥ c_fixed_base`
+(applied across nozzle, carriage, and custom ADXL sensor datums) removes spurious static foot-lift
+warping on open-front paneled frames and top-line short-circuiting on `suspended_lines`, while
+guaranteeing that hybridized bare-frame column racking inside low-Hz foot/bench modes (`u_feet_share ~ 0.65–0.71`
+on unbraced 2020 extrusions) can never strip genuine elastic frame compliance below the identical
+rigidly-bolted frame. Likewise, subtracting the elastic carriage-to-bed racking `c_car_rel · φ_k`
+from `φ_kᵀF` in `A_k` prevents hybridized bare-frame bending from inflating whole-printer recoil
+above the rigid-frame limit while preserving exact Parseval continuity on `recoil_only = True`
+bed-sway hybrids. For bottom-mounted feet, only genuine positive
 mount-rocking residues (`0 < R_k ≤ c_static`) are stripped, and hybridized cantilevered-bed modes
 (`u_feet_share < 0.50` with `bed_ke_share > 0.35`, e.g., Voron 0.2 single-leadscrew bed sway at
 37–44 Hz) are kept as elastic modes (`is_mount_mode = False`, `R_k = 0`) so an unpaired

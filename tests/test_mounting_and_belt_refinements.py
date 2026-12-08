@@ -964,3 +964,90 @@ def test_adxl_calibration_flags_sub_25hz_mount_and_table_peaks() -> None:
     )
     assert any("5-25 Hz" in m and "desk/foot wobble" in m for m in d_dom)
     assert any("hula_feet" in m and "bench_surface" in m for m in a_dom)
+
+
+def test_unbraced_frame_grounded_schur_floor_and_panel_gain_monotonicity() -> None:
+    """Compliant mounts cannot make an unbraced bare frame elastically stiffer than rigid_bolted.
+
+    Regression for hybridized bare-frame column racking inside low-Hz foot/bench modes:
+    subtracting full modal residues R_k without flooring c_dyn >= c_fixed_base previously
+    stripped elastic column racking on bare 2020 frames (raising bare Y on rubber_feet above
+    bolted aluminum panels and collapsing bare->Al panel gain from +19% to +0.2-2.7%).
+    """
+    base = _spec("voron_monolith_awd.yaml")
+    bare_base = base.model_copy(
+        update={
+            "frame": base.frame.model_copy(
+                update={
+                    "profile": "extrusion_2020",
+                    "bracing": "none",
+                    "enclosed_panels": False,
+                    "panel_mounting": "none",
+                    "feet_type": "rigid_bolted",
+                    "bench_surface": "rigid",
+                }
+            )
+        }
+    )
+    al_base = bare_base.model_copy(
+        update={
+            "frame": bare_base.frame.model_copy(
+                update={
+                    "enclosed_panels": True,
+                    "panel_mounting": "bolted_structural",
+                    "panel_material": "aluminum_5052_sheet",
+                    "panel_thickness_mm": 4.0,
+                }
+            )
+        }
+    )
+
+    m_bare_rig = solve_modal_fea(build_assembly(bare_base))
+    m_al_rig = solve_modal_fea(build_assembly(al_base))
+
+    # Grounded Schur floor must populate mount_base_node_ids on compliant/suspended mounts
+    # and preserve strong bolted-panel frequency gain across all mount/bench combinations.
+    bare_y_by_mount: dict[str, float] = {"rigid": m_bare_rig.shaper_y.effective_freq_hz}
+    for label, mount_upd in (
+        ("heavy_wb", {"feet_type": "rigid_bolted", "bench_surface": "heavy_workbench"}),
+        ("rubber", {"feet_type": "rubber_feet", "bench_surface": "rigid"}),
+        ("hula_wb", {"feet_type": "hula_feet", "bench_surface": "heavy_workbench"}),
+        ("suspended", {"feet_type": "suspended_lines", "bench_surface": "rigid"}),
+    ):
+        s_bare = bare_base.model_copy(update={"frame": bare_base.frame.model_copy(update=mount_upd)})
+        s_al = al_base.model_copy(update={"frame": al_base.frame.model_copy(update=mount_upd)})
+        asm_bare = build_assembly(s_bare)
+        assert len(asm_bare.mount_base_node_ids) >= 4
+        m_bare = solve_modal_fea(asm_bare)
+        m_al = solve_modal_fea(build_assembly(s_al))
+
+        bare_y_by_mount[label] = m_bare.shaper_y.effective_freq_hz
+        # Bare 2020 on soft mounts must stay well below bolted 4 mm Al on rigid ground
+        assert m_bare.shaper_y.effective_freq_hz < m_al_rig.shaper_y.effective_freq_hz * 0.92
+        assert m_bare.shaper_x.effective_freq_hz < m_al_rig.shaper_x.effective_freq_hz * 0.92
+        # Bolted 4 mm Al panel gain must stay strong (previously collapsed to +0.2..+2.7%)
+        gain_x = m_al.shaper_x.effective_freq_hz / m_bare.shaper_x.effective_freq_hz - 1.0
+        gain_y = m_al.shaper_y.effective_freq_hz / m_bare.shaper_y.effective_freq_hz - 1.0
+        assert gain_x > 0.12, f"{label} X panel gain collapsed: {gain_x:.3f}"
+        assert gain_y > 0.12, f"{label} Y panel gain collapsed: {gain_y:.3f}"
+        # Recoil-only frequency lift over rigid_bolted on bare 2020 must stay physical (< +8%)
+        assert m_bare.shaper_y.effective_freq_hz < m_bare_rig.shaper_y.effective_freq_hz * 1.08
+        assert m_bare.shaper_x.effective_freq_hz < m_bare_rig.shaper_x.effective_freq_hz * 1.05
+
+    # Monotonic reduced-mass ordering from rigid ground -> heavy bench -> feet -> free-free lines
+    assert bare_y_by_mount["rigid"] < bare_y_by_mount["heavy_wb"] < bare_y_by_mount["rubber"]
+    assert bare_y_by_mount["rubber"] < bare_y_by_mount["hula_wb"] < bare_y_by_mount["suspended"]
+
+
+def test_solve_mount_coupled_axis_enforces_grounded_compliance_floor() -> None:
+    """Direct unit check on solve_mount_coupled_axis c_floor_m_per_n invariant."""
+    modes = [
+        {"freq_hz": 20.0, "r_x": 1.2e-6, "a_x": 0.08, "u_feet_share": 0.65, "recoil_only": False}
+    ]
+    c_stat = 2.0e-6
+    c_floor = 1.6e-6
+    unfloored = solve_mount_coupled_axis(modes, "X", c_stat, 2.0e-6, 0.5)
+    floored = solve_mount_coupled_axis(modes, "X", c_stat, 2.0e-6, 0.5, c_floor_m_per_n=c_floor)
+    assert unfloored["c_dyn_m_per_n"] < c_floor
+    assert floored["c_dyn_m_per_n"] == pytest.approx(c_floor, rel=1e-9)
+    assert floored["c_dyn_m_per_n"] > unfloored["c_dyn_m_per_n"]

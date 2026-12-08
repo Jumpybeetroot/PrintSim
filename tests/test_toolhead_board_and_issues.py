@@ -335,7 +335,7 @@ def test_catalog_payload_exposes_boards_umbilicals_and_issues() -> None:
     assert len(cat["accelerometer_sources"]) == 7
     assert len(cat["probe_mounts"]) >= 6
     assert len(cat["z_probes"]) == 9
-    assert len(cat["umbilical_types"]) == 7
+    assert len(cat["umbilical_types"]) == 8
     assert len(cat["umbilical_supports"]) == 8
     assert len(cat["umbilical_rubbing_modes"]) == 4
     assert len(cat["machine_issue_definitions"]) == len(MACHINE_ISSUE_DEFINITIONS) == 7

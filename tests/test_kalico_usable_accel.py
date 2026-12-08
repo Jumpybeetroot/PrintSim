@@ -662,6 +662,12 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # and Stage-2 body stiffness (Pitfall 4C-4): mode_freqs_hz[1,2,4,5] nudge +0.02..+0.82 Hz and
     # structural_freq_hz shifts ±0.25 Hz; effective shaper frequencies, max_accel, belt_dynamics,
     # and workspace FRF grids stay unchanged.
+    # Re-pinned 2026-12-06 after adding taut-belt Kelvin-Voigt viscoelastic rate damping
+    # (TAUT_KELVIN_VOIGT_BELT_LOSS), lubricated guideway/idler viscous grease drag
+    # (axis_viscous_drag_n_s_per_m), and exact Den Hartog -3 dB Coulomb PSD width:
+    # shaper_x max_accel shifts 53,900 -> 53,500 mm/s2 (-0.7 %), shaper_y / recommended max_accel
+    # shifts 30,500 -> 30,200 mm/s2 (-1.0 %), max_cross_coupling_pct moves 21.03 -> 20.94 %, and
+    # workspace_freq_{x,y} nudge +0.03..+0.07 Hz.
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     _assert_snapshot_matches_baseline(_mismatch_snapshot(0.0), expected)
 

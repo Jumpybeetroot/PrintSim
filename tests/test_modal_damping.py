@@ -216,6 +216,7 @@ def test_frequency_proportional_belt_loss_off_is_bit_identical(monkeypatch: pyte
     belt = operating_belt(asm.spec)
     assert belt.core == "fiberglass"
     monkeypatch.setattr(md, "FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS", False)
+    monkeypatch.setattr(md, "TAUT_KELVIN_VOIGT_BELT_LOSS", False)
     ref = belt_damping_breakdown(belt, det)
     for f in (40.0, 100.0, 150.0):
         assert belt_damping_breakdown(belt, det, freq_hz=f).loss_factor == ref.loss_factor
@@ -626,3 +627,120 @@ def test_receptance_secondary_mode_residue_conservation_and_damping_attenuation(
     )
     assert len(sec_light) == 1
     assert sec_light[0][1] == pytest.approx(amp_single, rel=1e-6)
+
+
+def test_taut_kelvin_voigt_belt_viscoelasticity_monotonic_and_costello_blend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Combined Costello crimp + taut Kelvin-Voigt rate loss increases linearly with f at fixed T,
+    decreases monotonically with T at fixed f, and respects TAUT_KELVIN_VOIGT_BELT_LOSS."""
+    import printsim.fea.modal_damping as md
+    from printsim.fea.belt_micromechanics import cord_crimp_energy_fraction
+
+    lf = LOSS_FACTOR_TABLE["belt_cord_fiberglass"]
+    assert lf.eta_kv_taut is not None and lf.eta_kv_taut > 0.0
+    t_hi = 60.0
+    f_crimp_hi = cord_crimp_energy_fraction(t_hi, profile_family="2gt", width_mm=9.0, core="fiberglass")
+
+    # Closed-form check at fixed tension across frequencies
+    eta_0 = md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, None, tension_n=t_hi, width_mm=9.0)
+    eta_50 = md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, 50.0, tension_n=t_hi, width_mm=9.0)
+    eta_100 = md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, 100.0, tension_n=t_hi, width_mm=9.0)
+    eta_150 = md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, 150.0, tension_n=t_hi, width_mm=9.0)
+    assert eta_0 < eta_50 < eta_100 < eta_150
+    expected_delta_100 = lf.eta_kv_taut * (1.0 - f_crimp_hi)
+    assert (eta_100 - eta_0) == pytest.approx(expected_delta_100, rel=1e-9)
+    assert (eta_150 - eta_0) == pytest.approx(1.5 * expected_delta_100, rel=1e-9)
+
+    # Low tension still stays more damped than high tension at a typical 65 Hz Y mode
+    eta_lo_t = md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, 65.0, tension_n=8.0, width_mm=6.0)
+    eta_hi_t = md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, 65.0, tension_n=60.0, width_mm=9.0)
+    assert eta_lo_t > eta_hi_t
+
+    # Toggle off restores pure Costello tension-only loss
+    monkeypatch.setattr(md, "TAUT_KELVIN_VOIGT_BELT_LOSS", False)
+    assert md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, 120.0, tension_n=t_hi, width_mm=9.0) == pytest.approx(
+        eta_0, rel=1e-12
+    )
+
+
+def test_viscous_guideway_and_idler_drag_analytical_and_isolation() -> None:
+    """Viscous grease drag follows zeta = c_v / (4 pi m f), is amplitude-independent, and zeros
+    cleanly on rigid_gantry / rigid_belts / linear_motor axes."""
+    import math
+    from printsim.fea.modal_damping import (
+        GUIDEWAY_VISCOUS_DRAG_N_S_PER_M,
+        IDLER_VISCOUS_DRAG_N_S_PER_M,
+        axis_viscous_drag_n_s_per_m,
+        viscous_drag_damping_ratio,
+    )
+
+    # Closed-form SI identity: zeta = c_v / (4 pi m f)
+    assert viscous_drag_damping_ratio(0.0, 0.4, 100.0) == 0.0
+    assert viscous_drag_damping_ratio(2.0, 0.4, 100.0) == pytest.approx(
+        2.0 / (4.0 * math.pi * 0.4 * 100.0), rel=1e-12
+    )
+    # Inversely proportional to mass and frequency
+    assert viscous_drag_damping_ratio(2.0, 0.4, 100.0) == pytest.approx(
+        2.0 * viscous_drag_damping_ratio(2.0, 0.8, 100.0), rel=1e-12
+    )
+
+    # CoreXY 2WD vs AWD idler count + rigid isolation switches
+    spec_2wd = PrinterSpec.from_yaml(EXAMPLES / "voron_trident_300.yaml")
+    asm_2wd = build_assembly(spec_2wd)
+    c_x_2wd, info_x = axis_viscous_drag_n_s_per_m(asm_2wd, "X")
+    c_y_2wd, info_y = axis_viscous_drag_n_s_per_m(asm_2wd, "Y")
+    assert info_x["blocks"] == 1 and info_x["idlers"] == 8
+    assert info_y["blocks"] == 2 and info_y["idlers"] == 8
+    assert c_x_2wd == pytest.approx(GUIDEWAY_VISCOUS_DRAG_N_S_PER_M + 8 * IDLER_VISCOUS_DRAG_N_S_PER_M)
+    assert c_y_2wd == pytest.approx(2 * GUIDEWAY_VISCOUS_DRAG_N_S_PER_M + 8 * IDLER_VISCOUS_DRAG_N_S_PER_M)
+
+    # Rigid belts zeroes idler drag; rigid gantry zeroes guideway drag
+    c_rb, info_rb = axis_viscous_drag_n_s_per_m(asm_2wd, "X", rigid_belts=True)
+    assert info_rb["idlers"] == 0 and c_rb == pytest.approx(GUIDEWAY_VISCOUS_DRAG_N_S_PER_M)
+    c_all_rigid, _ = axis_viscous_drag_n_s_per_m(asm_2wd, "X", rigid_gantry=True, rigid_belts=True)
+    assert c_all_rigid == 0.0
+
+    # AWD CoreXY has 6 idlers (2 front idlers replaced by driven motors)
+    spec_awd = spec_2wd.model_copy(deep=True)
+    spec_awd.gantry.drive_mode = "awd"
+    c_x_awd, info_awd = axis_viscous_drag_n_s_per_m(build_assembly(spec_awd), "X")
+    assert info_awd["idlers"] == 6
+    assert c_x_awd < c_x_2wd
+
+
+def test_modal_psd_friction_uses_den_hartog_half_power_and_water_cooled_conduit() -> None:
+    """Modal PSD friction uses exact Den Hartog -3 dB width (narrower than peak-amplitude ratio),
+    and water_cooled / legacy cable_chain conduits carry nonzero physical whip damping."""
+    from printsim.fea.modal import solve_modal_fea
+    from printsim.fea.modal_damping import (
+        axis_guideway_friction_n,
+        coulomb_friction_damping_ratio,
+        coulomb_half_power_damping_ratio,
+    )
+    from printsim.schema.printer import ToolheadSpec
+
+    spec = PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml")
+    asm = build_assembly(spec)
+    mod = solve_modal_fea(asm)
+    assert mod.damping_breakdown is not None
+    bd_x = mod.damping_breakdown["x"]["components"]
+    f_rail_x, _ = axis_guideway_friction_n(asm, "X")
+    z_other = (
+        bd_x["frame"] + bd_x["belt"] + bd_x["motor"] + bd_x["bracket"] + bd_x["mount"] + bd_x["viscous_drag"]
+    )
+    z_pk = coulomb_friction_damping_ratio(f_rail_x, mod.shaper_x.moving_mass_kg, mod.shaper_x.effective_freq_hz, z_other)
+    z_hp = coulomb_half_power_damping_ratio(f_rail_x, mod.shaper_x.moving_mass_kg, mod.shaper_x.effective_freq_hz, z_other)
+    assert 0.0 < bd_x["friction"] < z_pk
+    assert bd_x["friction"] == pytest.approx(z_hp, rel=0.10)
+
+    # water_cooled conduit & legacy cable_chain migration preserve physical whip damping
+    th_wc = ToolheadSpec(umbilical_type="water_cooled")
+    assert th_wc.effective_umbilical_mass_g == pytest.approx(58.0)
+    assert th_wc.effective_umbilical_whip_damping_ratio == pytest.approx(0.009)
+    assert th_wc.effective_umbilical_whip_stiffness_n_per_m == pytest.approx(26.0)
+
+    th_cc = ToolheadSpec.model_validate({"umbilical_type": "cable_chain"})
+    assert th_cc.umbilical_type == "custom"
+    assert th_cc.effective_umbilical_mass_g == pytest.approx(60.0)
+    assert th_cc.effective_umbilical_whip_damping_ratio == pytest.approx(0.012)

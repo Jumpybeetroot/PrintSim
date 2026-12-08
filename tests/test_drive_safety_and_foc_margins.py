@@ -368,7 +368,7 @@ def test_foc_simc_velocity_integrator_exact_poly_dc_gain_and_bode_margins() -> N
     sp = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
     sp.kinematics.drive_type = "foc_servo"
     sp.kinematics.servo_pos_bw_hz = 100.0
-    sp.kinematics.servo_vel_bw_hz = 450.0
+    sp.kinematics.servo_vel_bw_hz = 350.0
     sp_vi = sp.model_copy(deep=True)
     sp_vi.kinematics.servo_vel_integrator = True
 
@@ -380,7 +380,7 @@ def test_foc_simc_velocity_integrator_exact_poly_dc_gain_and_bode_margins() -> N
         0.5,
         0.5,
         drive_cfg=DriveControlConfig(
-            drive_type="foc_servo", servo_pos_bw_hz=100.0, servo_vel_bw_hz=450.0, servo_vel_integrator=False
+            drive_type="foc_servo", servo_pos_bw_hz=100.0, servo_vel_bw_hz=350.0, servo_vel_integrator=False
         ),
     )
     m_on = build_coupled_state_space(
@@ -389,7 +389,7 @@ def test_foc_simc_velocity_integrator_exact_poly_dc_gain_and_bode_margins() -> N
         0.5,
         0.5,
         drive_cfg=DriveControlConfig(
-            drive_type="foc_servo", servo_pos_bw_hz=100.0, servo_vel_bw_hz=450.0, servo_vel_integrator=True
+            drive_type="foc_servo", servo_pos_bw_hz=100.0, servo_vel_bw_hz=350.0, servo_vel_integrator=True
         ),
     )
     assert m_off.foc_phase_margin_deg is not None and m_on.foc_phase_margin_deg is not None

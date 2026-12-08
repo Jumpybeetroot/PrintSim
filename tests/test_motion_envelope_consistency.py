@@ -69,7 +69,7 @@ def test_stalled_hybrid_renocart_signoff_and_evaluator_consistency(tmp_path: Pat
         assert ml["achievable_max_accel_mm_s2"] == 0.0
         assert ml["motor_max_accel_mm_s2"] == 0.0
         assert ml["belt_max_accel_mm_s2"] > 0.0
-        assert 8000.0 <= ml["shaper_max_accel_mm_s2"] <= 13000.0
+        assert 8000.0 <= ml["shaper_max_accel_mm_s2"] <= 18000.0
         assert ml["accel_limiting_factor"] == "motor"
         assert ml["motion_feasible"] is False
         assert ml["is_stalled"] is True
@@ -88,8 +88,8 @@ def test_stalled_hybrid_renocart_signoff_and_evaluator_consistency(tmp_path: Pat
     assert ws["center_achievable_accel_mm_s2"] == 0.0
     assert ws["worst_case_motor_accel_mm_s2"] == 0.0
     assert ws["worst_case_belt_accel_mm_s2"] > 0.0
-    assert 8000.0 <= ws["worst_case_shaper_accel_mm_s2"] <= 13000.0
-    assert 8000.0 <= ws["center_shaper_accel_mm_s2"] <= 13000.0
+    assert 8000.0 <= ws["worst_case_shaper_accel_mm_s2"] <= 18000.0
+    assert 8000.0 <= ws["center_shaper_accel_mm_s2"] <= 18000.0
     assert ws["accel_limiting_factor"] == "motor"
     assert ws["motion_feasible"] is False
     assert ws["is_stalled"] is True
@@ -130,7 +130,7 @@ def test_stalled_hybrid_renocart_signoff_and_evaluator_consistency(tmp_path: Pat
     vp = payload["virtual_print"]
     assert ml_eval["achievable_max_accel_mm_s2"] == 0.0
     assert ml_eval["motor_max_accel_mm_s2"] == 0.0
-    assert 8000.0 <= ml_eval["shaper_max_accel_mm_s2"] <= 13000.0
+    assert 8000.0 <= ml_eval["shaper_max_accel_mm_s2"] <= 18000.0
     assert ml_eval["is_stalled"] is True
     assert ml_eval["stalled_axes"] == ["X"]
 

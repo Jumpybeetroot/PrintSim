@@ -17,6 +17,13 @@ ALL_MODELED_BRACINGS = (
     "side_flat_bar_x",
     "rear_and_side_flat_bars",
     "gussets_and_flat_bars",
+    "corner_anchors_and_x_bars",
+    "big_corner_gussets_150",
+)
+
+FLATPACK_BRACINGS = (
+    "corner_anchors_and_x_bars",
+    "big_corner_gussets_150",
 )
 
 EXPECTED_CAD_ASSETS = (
@@ -68,7 +75,15 @@ def test_corexy_modeled_bracing_monotonicity_and_cad_attachment() -> None:
     base.frame.panel_mounting = "none"
 
     results = {}
-    for br in ALL_MODELED_BRACINGS:
+    for br in (
+        "none",
+        "cast_corner_brackets",
+        "cnc_corner_gussets",
+        "rear_flat_bar_x",
+        "side_flat_bar_x",
+        "rear_and_side_flat_bars",
+        "gussets_and_flat_bars",
+    ):
         spec = base.model_copy(deep=True)
         spec.frame.bracing = br  # type: ignore[assignment]
         results[br] = evaluate_printer(spec)
@@ -156,3 +171,73 @@ def test_bom_and_dxf_reflect_modeled_bracing() -> None:
     dxf_parts = list_dxf_exportable_parts(spec)
     gusset_item = next(p for p in dxf_parts if p["part"] == "corner_gusset")
     assert gusset_item["applicable"] is True
+
+
+def test_flatpack_bracing_options_physics_geometry_bom_and_dxf() -> None:
+    """All 6 flat-pack panel-replacement bracing kits simulate, serialize, price, and export DXF cleanly."""
+    from printsim.geometry.dxf_export import export_panels_dxf_bytes
+
+    base = PrinterSpec.from_yaml("examples/voron_trident_300.yaml")
+    base.frame.enclosed_panels = False
+    base.frame.panel_mounting = "none"
+    base.frame.trident_backbone = False
+
+    r_bare = evaluate_printer(base, include_advanced_analysis=False, part_fields=False)
+    results = {}
+    for br in FLATPACK_BRACINGS:
+        spec = base.model_copy(deep=True)
+        spec.frame.bracing = br  # type: ignore[assignment]
+        res = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
+        results[br] = res
+
+        # Every flat-pack option stiffens the open Trident frame over bare extrusions
+        assert res.static_fea.toolhead_stiffness_x_n_per_mm > r_bare.static_fea.toolhead_stiffness_x_n_per_mm
+        assert res.static_fea.toolhead_stiffness_y_n_per_mm > r_bare.static_fea.toolhead_stiffness_y_n_per_mm
+        assert res.modal_fea.fundamental_freq_hz > r_bare.modal_fea.fundamental_freq_hz + 8.0
+        assert res.assembly.total_mass_kg > r_bare.assembly.total_mass_kg
+
+        # Geometry payload exposes flatpack_* shell panels with material_id & normal_vec for Studio 3D
+        geom = res.assembly.to_geometry_dict()
+        fp_shells = [p for p in geom["shell_panels"] if p["bay"].startswith("flatpack_")]
+        assert len(fp_shells) >= 8, f"{br} expected flatpack shell plates"
+        assert all("material_id" in p and "normal_vec" in p for p in fp_shells)
+        assert geom["frame_bracing"]["total_mass_kg"] > 0.3
+
+        # BOM includes the flat-pack kit line item with non-zero mass & cost
+        bom = generate_bom(spec)
+        br_item = next((i for i in bom.items if i.sku == f"FRM-BRACE-{br.upper().replace('_', '-')}"), None)
+        assert br_item is not None
+        assert br_item.total_mass_g > 300.0
+        assert br_item.unit_cost_usd > 30.0
+
+        # DXF catalog & binary export work for flatpack_bracing
+        dxf_parts = list_dxf_exportable_parts(spec)
+        fp_dxf = next((p for p in dxf_parts if p["part"] == "flatpack_bracing"), None)
+        assert fp_dxf is not None and fp_dxf["applicable"] is True
+        raw_dxf = export_panels_dxf_bytes(spec, part="flatpack_bracing")
+        assert len(raw_dxf) > 500
+
+    # Physical ranking: triangulated corner-anchor X-bars beat corner gussets alone
+    assert (
+        results["corner_anchors_and_x_bars"].static_fea.toolhead_stiffness_x_n_per_mm
+        > results["big_corner_gussets_150"].static_fea.toolhead_stiffness_x_n_per_mm
+    )
+    assert (
+        results["corner_anchors_and_x_bars"].modal_fea.fundamental_freq_hz
+        > results["big_corner_gussets_150"].modal_fea.fundamental_freq_hz + 5.0
+    )
+
+
+def test_flatpack_bracing_on_flying_gantry_and_non_corexy() -> None:
+    """Outside-mounted bracing kits gracefully support flying-gantry CoreXY (V2.4), Bedslinger, and Delta."""
+    for path in (
+        "examples/corexy_voron_style.yaml",
+        "examples/cartesian_bedslinger.yaml",
+        "examples/delta_racer.yaml",
+    ):
+        spec = PrinterSpec.from_yaml(path)
+        spec.frame.enclosed_panels = False
+        spec.frame.panel_mounting = "none"
+        spec.frame.bracing = "corner_anchors_and_x_bars"
+        res = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
+        assert res.modal_fea.fundamental_freq_hz > 15.0

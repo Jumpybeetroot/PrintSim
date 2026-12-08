@@ -81,6 +81,29 @@ def test_switched_toolhead_preset_is_applied_before_entry_overrides() -> None:
         build_benchmark_spec(bad)
 
 
+def test_switched_gantry_kit_syncs_belt_routing_and_double_shear() -> None:
+    """Switching gantry.hardware_kit from stock to a Monolith kit inherits monolith_short and double-shear pulleys."""
+    entry = {
+        "id": "t_mono_kit",
+        "base_preset": "voron_trident_300.yaml",
+        "overrides": {"gantry": {"hardware_kit": "monolith_ldo_cnc_2wd"}},
+    }
+    g = build_benchmark_spec(entry).gantry
+    assert g.hardware_kit == "monolith_ldo_cnc_2wd"
+    assert g.belt_routing == "monolith_short"
+    assert g.double_shear_pulleys is True
+
+    # Explicit entry override still wins over kit default
+    entry_ov = {
+        "id": "t_mono_kit_ov",
+        "base_preset": "voron_trident_300.yaml",
+        "overrides": {"gantry": {"hardware_kit": "monolith_ldo_cnc_2wd", "double_shear_pulleys": False}},
+    }
+    g_ov = build_benchmark_spec(entry_ov).gantry
+    assert g_ov.belt_routing == "monolith_short"
+    assert g_ov.double_shear_pulleys is False
+
+
 def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:
     """Full curated real-machine benchmark suite meets accuracy & physical-trend guardrails."""
     rep = run_shaper_benchmarks()
@@ -116,14 +139,14 @@ def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:
     damping = rep["summary"]["damping"]
     assert damping["machines_evaluated"] >= 9 and damping["mape_pct"] is not None
     # Joint and belt-cord loss factors were calibrated to 21 axes (2026-11-30: bias -2.5 %, MAPE 26.6 %;
-    # 29 axes: -4.0 %, 30.5 %). On the expanded 39-axis set (2026-12-05), fixing belt_nonlinear.py's
-    # phantom smooth-softening zeta_backbone broadening removed an artificial ~+3.6 pp inflation that had
-    # been masking under-damping on low-tension/polymer-insert builds (bias -9.6 % -> -13.2 %, MAPE 27.4 %).
-    # On the expanded 90-axis set including Komikaze's 22-stage Testbed Trident (2026-12-06), damping MAPE
-    # improved to 23.7 % (Y-axis & COM-mock single peaks within 1-7 %), while broadened A4T Beacon-X peaks
-    # shifted mean signed bias to -16.0 %.
-    assert abs(damping["mean_signed_error_pct"]) < 18.0, damping
-    assert damping["mape_pct"] < 35.0, damping
+    # 29 axes: -4.0 %, 30.5 %). On the expanded 90-axis set including Komikaze's 22-stage Testbed Trident
+    # (2026-12-06), adding taut-belt Kelvin-Voigt viscoelastic rate loss (Cepon et al. 2011; EPDM DMA),
+    # amplitude-independent lubricated guideway & idler-bearing viscous grease drag (Imai & Noguchi 2021;
+    # SKF miniature bearing model), exact Den Hartog -3 dB Coulomb PSD width, and water-cooled/cable-chain
+    # conduits reduced damping MAPE from 23.69 % to 22.26 % (bias -16.0 % -> -7.6 %) and lifted own-rule
+    # shaper type agreement from 91/160 to 98/160.
+    assert abs(damping["mean_signed_error_pct"]) < 10.0, damping
+    assert damping["mape_pct"] < 30.0, damping
     for r in rep["machines"]:
         for ax in ("x", "y"):
             if r.get(f"measured_{ax}_damping_ratio") is not None:
