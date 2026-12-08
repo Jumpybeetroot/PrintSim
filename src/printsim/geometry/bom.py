@@ -521,7 +521,7 @@ def _merge_collinear_members(assembly: AssemblyModel) -> list[_MergedSegment]:
             or m.id.startswith("panel_shear_")
             or m.id.startswith("x_rail_aux_")
             or m.id.startswith(("toolhead_", "nozzle_"))
-            or m.id.startswith(("brace_top_open_", "brace_front_open_"))
+            or m.id.startswith(("brace_top_open_", "brace_front_open_", "brace_flat_fp_"))
         ):
             continue
         length_m = m.length_m(nmap)
@@ -1096,7 +1096,9 @@ def generate_bom(
         )
 
     if spec.frame.bracing != "none" and (
-        assembly.frame_brace_cad_count > 0 or assembly.frame_brace_flat_bar_mass_kg > 0.0
+        assembly.frame_brace_cad_count > 0
+        or assembly.frame_brace_flat_bar_mass_kg > 0.0
+        or assembly.frame_brace_shell_mass_kg > 0.0
     ):
         br_id = spec.frame.bracing
         br_info = FRAME_BRACING_CATALOG.get(br_id, FRAME_BRACING_CATALOG["none"])
@@ -1105,7 +1107,11 @@ def generate_bom(
             br_spec_parts.append(
                 f"{assembly.frame_brace_cad_count}x {assembly.frame_brace_cad_asset_id.replace('_', ' ')} (CAD)"
             )
-        if assembly.frame_brace_flat_bar_mass_kg > 0.0:
+        if br_info.get("kind") == "flatpack_shell_truss":
+            pack = br_info.get("pack_box_mm")
+            pack_str = f" · Pack {pack[0]}×{pack[1]}×{pack[2]} mm" if pack else ""
+            br_spec_parts.append(f"{br_info.get('physics_model', '')}{pack_str}")
+        elif assembly.frame_brace_flat_bar_mass_kg > 0.0:
             br_spec_parts.append("25x5 mm Al 6061-T6 bolted diagonal flat bars + M5 T-nuts")
         _add_bom_item(
             items,
@@ -1117,7 +1123,11 @@ def generate_bom(
             unit="kit",
             unit_cost_usd=float(assembly.frame_brace_cost_usd),
             unit_mass_g=(
-                float(assembly.frame_brace_cad_mass_kg + assembly.frame_brace_flat_bar_mass_kg)
+                float(
+                    assembly.frame_brace_cad_mass_kg
+                    + assembly.frame_brace_flat_bar_mass_kg
+                    + assembly.frame_brace_shell_mass_kg
+                )
                 * 1000.0
             ),
         )

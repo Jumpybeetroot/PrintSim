@@ -211,6 +211,7 @@ class AssemblyModel:
     front_brace_is_shell: bool = False
     frame_brace_cad_mass_kg: float = 0.0
     frame_brace_flat_bar_mass_kg: float = 0.0
+    frame_brace_shell_mass_kg: float = 0.0
     frame_brace_cost_usd: float = 0.0
     frame_brace_cad_count: int = 0
     frame_brace_cad_asset_id: str | None = None
@@ -235,6 +236,7 @@ class AssemblyModel:
     total_mass_kg: float = 0.0
     ballast_mass_kg: float = 0.0
     ballast_node_ids: list[str] = field(default_factory=list)
+    mount_base_node_ids: list[str] = field(default_factory=list)
     # Toolhead position in the build volume as fractions of X / Y / Z travel (belt branch lengths)
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
     suspension_line_tension_n: float = 0.0
@@ -976,6 +978,12 @@ class AssemblyModel:
                     "bay": s.bay,
                     "node_ids": list(s.node_ids),
                     "thickness_mm": round(s.thickness_m * 1e3, 2),
+                    "material_id": s.material.id,
+                    **(
+                        {"normal_vec": [round(float(x), 4) for x in s.normal_vec]}
+                        if s.normal_vec is not None
+                        else {}
+                    ),
                 }
                 for s in self.shell_elements
             ],
@@ -1259,11 +1267,61 @@ class AssemblyModel:
                 **self.frame_brace_cad_meta,
                 "cad_mass_kg": round(float(self.frame_brace_cad_mass_kg), 4),
                 "flat_bar_mass_kg": round(float(self.frame_brace_flat_bar_mass_kg), 4),
+                "shell_mass_kg": round(float(self.frame_brace_shell_mass_kg), 4),
                 "total_mass_kg": round(
-                    float(self.frame_brace_cad_mass_kg + self.frame_brace_flat_bar_mass_kg), 4
+                    float(
+                        self.frame_brace_cad_mass_kg
+                        + self.frame_brace_flat_bar_mass_kg
+                        + self.frame_brace_shell_mass_kg
+                    ),
+                    4,
                 ),
                 "cost_usd": round(float(self.frame_brace_cost_usd), 2),
                 "visuals": self.frame_brace_visuals,
+                "brace_bolts": [
+                    {
+                        "id": sp.id,
+                        "kind": (
+                            "pivot"
+                            if sp.id.startswith("cb_fp_piv_")
+                            else "center"
+                            if sp.id.startswith("cb_fp_xmid_")
+                            else "tslot"
+                        ),
+                        "position_mm": [
+                            round(float(v) * 1000.0, 2)
+                            for v in (
+                                (
+                                    nmap[sp.frame_node_id].position_m
+                                    + (
+                                        0.5 * float(get_profile(self.spec.frame.profile).width_m)
+                                        + 0.004
+                                    )
+                                    * np.asarray(sp.normal_vec, dtype=float)
+                                )
+                                if sp.id.startswith("cb_fp_gus_")
+                                else (
+                                    nmap[sp.frame_node_id].position_m
+                                    + 0.006 * np.asarray(sp.normal_vec, dtype=float)
+                                )
+                                if sp.id.startswith("cb_fp_piv_")
+                                else (
+                                    0.5
+                                    * (
+                                        nmap[sp.frame_node_id].position_m
+                                        + nmap[sp.shell_node_id].position_m
+                                    )
+                                    + 0.006 * np.asarray(sp.normal_vec, dtype=float)
+                                )
+                            )
+                        ],
+                        "normal_vec": [round(float(x), 4) for x in sp.normal_vec],
+                    }
+                    for sp in self.fastener_springs
+                    if sp.id.startswith(("cb_fp_gus_", "cb_fp_piv_", "cb_fp_xmid_"))
+                    and sp.frame_node_id in nmap
+                    and sp.shell_node_id in nmap
+                ],
             },
             "x_beam_visual": _cad_xbeam_visual_dict(self.spec.gantry.x_beam_profile),
             "x_rail_visual": _cad_xbeam_visual_dict(self.spec.gantry.x_rail_profile),
@@ -1702,6 +1760,7 @@ def _apply_feet_grounding(model: AssemblyModel) -> None:
     line_length_m = float(f_cfg.get("line_length_m", 0.0))
 
     base_nodes = _mount_base_nodes(model)
+    model.mount_base_node_ids = [n.id for n in base_nodes]
     n_feet = max(len(base_nodes), 1)
     grounded_any = False
     foot_nodes: list[StructuralNode] = []
@@ -2986,6 +3045,7 @@ def _build_corexy(
         springs=fastener_springs,
         superelements=gantry_superelements,
         allow_gantry=not is_flying,
+        shells=shell_elements,
     )
 
     # Calculate moving masses (strip composite rail, backer & insert mass from gantry beam before adding x_rail_mass)
@@ -3076,6 +3136,7 @@ def _build_corexy(
         front_brace_is_shell=bool(brace_res["front_brace_is_shell"]),
         frame_brace_cad_mass_kg=float(frame_brace_res["cad_mass_kg"]),
         frame_brace_flat_bar_mass_kg=float(frame_brace_res["flat_bar_mass_kg"]),
+        frame_brace_shell_mass_kg=float(frame_brace_res.get("shell_mass_kg", 0.0)),
         frame_brace_cost_usd=float(frame_brace_res["cost_usd"]),
         frame_brace_cad_count=int(frame_brace_res["cad_count"]),
         frame_brace_cad_asset_id=frame_brace_res["cad_asset_id"],
@@ -3151,7 +3212,13 @@ def _finalize_mass_and_cost(model: AssemblyModel) -> None:
     top_shell_mass = model.top_brace_mass_kg if model.top_brace_is_shell else 0.0
     front_shell_mass = model.front_brace_mass_kg if model.front_brace_is_shell else 0.0
     shell_panel_mass = (
-        (model.panel_mass_kg + model.backbone_mass_kg + top_shell_mass + front_shell_mass)
+        (
+            model.panel_mass_kg
+            + model.backbone_mass_kg
+            + top_shell_mass
+            + front_shell_mass
+            + model.frame_brace_shell_mass_kg
+        )
         if model.shell_elements
         else 0.0
     )

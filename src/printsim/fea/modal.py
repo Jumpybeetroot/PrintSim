@@ -61,16 +61,19 @@ from printsim.fea.modal_damping import (
     LOSS_FACTOR_TABLE,
     DampingBreakdown,
     axis_guideway_friction_n,
+    axis_viscous_drag_n_s_per_m,
     belt_damping_breakdown,
     bracket_assembly_damping_ratio,
     bracket_damping_ratio,
     classify_elements,
     coulomb_friction_damping_ratio,
+    coulomb_half_power_damping_ratio,
     is_assumed,
     is_calibrated,
     material_component,
     strain_energy_damping,
     structural_damping_by_load,
+    viscous_drag_damping_ratio,
 )
 from printsim.fea.shell_mitc4 import fastener_spring_matrices, mitc4_shell_matrices
 from printsim.fea.solver import classify_part_group
@@ -1038,10 +1041,14 @@ def _recommend_shaper(
             )
         )
         zeta_bracket = bkt_bd.damping_ratio
-        # Rail-carriage Coulomb friction (THK seal resistance + HIWIN mu, fea/modal_damping.py) as the
-        # equivalent damping at the shaker-test resonance, closed with the mode's other linear damping.
-        # It replaces the former assumed carriage damping (0.010) of the nonlinear belt solver.
+        # Rail-carriage Coulomb friction (THK seal resistance + HIWIN mu, fea/modal_damping.py) plus
+        # amplitude-independent lubricated guideway & belt-loop idler-bearing viscous grease drag
+        # (Imai & Noguchi 2021; SKF miniature bearing model) as equivalent drive-mode damping.
         f_rail_n = 0.0 if rigid_gantry else axis_guideway_friction_n(assembly, axis)[0]
+        c_visc_axis = axis_viscous_drag_n_s_per_m(
+            assembly, axis, rigid_gantry=rigid_gantry, rigid_belts=rigid_belts
+        )[0]
+        zeta_viscous_drag = viscous_drag_damping_ratio(c_visc_axis, m_eff, f_drive_lin_hz)
         shares_lin, _ = _compute_compliance_shares(
             c_struct,
             k_belt_eff,
@@ -1069,15 +1076,20 @@ def _recommend_shaper(
             mass_ratio_total=mount_mass_ratio,
         )
         dz_mount_pre = float(mount_damp_pre["delta_zeta"]) + float(feet_override_damping_delta)
-        zeta_other_lin_eff = max(1e-4, zeta_other_lin + dz_mount_pre)
+        zeta_other_lin_eff = max(1e-4, zeta_other_lin + dz_mount_pre + zeta_viscous_drag)
         pulse_accel = spec.kinematics.shaper_accel_per_hz_mm_s2
         nominal_accel = KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2
-        # Peak-amplitude describing-function equivalence (default `width_mode="peak"`) matches both
-        # resonant carriage stroke in NonlinearBeltDriveSpec (`zeta_car`) and the LOSS_FACTOR_TABLE
-        # calibration; exact Den Hartog -3 dB width is exposed via `coulomb_half_power_damping_ratio`.
-        zeta_friction = coulomb_friction_damping_ratio(
+        eff_pulse_accel = nominal_accel if pulse_accel is None else pulse_accel
+        # Separate exact peak-amplitude resonant stroke equivalence (for NonlinearBeltDriveSpec.zeta_car)
+        # from exact Den Hartog harmonic-balance -3 dB half-power spectral width (for PSD damping zeta_lin):
+        # Coulomb dissipation grows as 1/X off-resonance, pinching the skirts below the peak-amplitude ratio.
+        zeta_friction_stroke = coulomb_friction_damping_ratio(
             f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin_eff,
-            accel_per_hz_mm_s2=nominal_accel if pulse_accel is None else pulse_accel,
+            accel_per_hz_mm_s2=eff_pulse_accel,
+        )
+        zeta_friction = coulomb_half_power_damping_ratio(
+            f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin_eff,
+            accel_per_hz_mm_s2=eff_pulse_accel,
         )
         c_b_lin = 1.0 / max(k_belt_eff, 1.0)
         c_bkt_lin = 1.0 / max(k_bracket_eff, 1.0)
@@ -1125,7 +1137,7 @@ def _recommend_shaper(
                 pulley_eccentricity_m=0.0,
                 zeta_belt_base=zeta_belt_mat,
                 zeta_motor=zeta_motor_lin,
-                zeta_car=max(0.0, zeta_friction + dz_mount_pre),
+                zeta_car=max(0.0, zeta_friction_stroke + zeta_viscous_drag + dz_mount_pre),
                 zeta_series_eff=zeta_series_eff,
             )
             nl_res = solve_nonlinear_belt_shaker_response(
@@ -1224,6 +1236,7 @@ def _recommend_shaper(
             zeta_internal
             + delta_zeta_mount
             + zeta_friction  # rail friction acts on the carriage directly, not through a series share
+            + zeta_viscous_drag  # lubricated guideway & idler-bearing viscous drag (amplitude-independent)
             + delta_zeta_umbilical
             + delta_zeta_grub
         )
@@ -1402,6 +1415,7 @@ def _recommend_shaper(
                 "bracket": round(w_bk * zeta_bracket, 5),
                 "mount": round(delta_zeta_mount, 5),
                 "friction": round(zeta_friction, 5),
+                "viscous_drag": round(zeta_viscous_drag, 5),
                 "nonlinear_delta": round(nl_zeta_delta, 5),
                 "umbilical": round(delta_zeta_umbilical, 5),
                 "grub_screw": round(delta_zeta_grub, 5),
@@ -2725,6 +2739,71 @@ def mount_decoupling_factor(freq_ratio: float) -> float:
     return r4 / (1.0 + r4)
 
 
+def _solve_grounded_base_displacements(
+    assembly: AssemblyModel,
+    node_idx: dict[str, int],
+    K_ff: np.ndarray,
+    lu_solver: Any,
+    free_dofs: list[int],
+    u_x_stat: np.ndarray,
+    u_y_stat: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Static displacements with the printer's base mount corners rigidly grounded (exact Schur complement).
+
+    Reuses the already-factored ``lu_solver`` (or one batched dense solve for small systems) to
+    enforce ``u[S] = 0`` at the base corner DOFs ``S`` in <1 ms with zero extra matrix assembly.
+    """
+    base_ids = list(getattr(assembly, "mount_base_node_ids", None) or ())
+    if base_ids:
+        base_idxs = sorted({node_idx[bid] for bid in base_ids if bid in node_idx})
+    else:
+        feet_sp = [sp for sp in assembly.fastener_springs if sp.bay == "feet"]
+        if assembly.spec.frame.feet_type != "suspended_lines" and feet_sp:
+            base_idxs = sorted({node_idx[sp.frame_node_id] for sp in feet_sp if sp.frame_node_id in node_idx})
+        else:
+            cand = [
+                i
+                for i, n in enumerate(assembly.nodes)
+                if n.role in ("frame", "foot", "tower") and not n.fixed
+            ]
+            if not cand:
+                return None
+            z_min = min(float(assembly.nodes[i].position_m[2]) for i in cand)
+            base_idxs = [i for i in cand if float(assembly.nodes[i].position_m[2]) <= z_min + 2e-3]
+    if not base_idxs:
+        return None
+
+    g_to_f = {int(g): fi for fi, g in enumerate(free_dofs)}
+    s_idx = [g_to_f[6 * bi + d] for bi in base_idxs for d in range(6) if (6 * bi + d) in g_to_f]
+    if not s_idx:
+        return None
+
+    n_free = len(free_dofs)
+    n_s = len(s_idx)
+    if lu_solver is not None:
+        Z = np.empty((n_free, n_s), dtype=float)
+        e_col = np.zeros(n_free, dtype=float)
+        for col, si in enumerate(s_idx):
+            e_col[si] = 1.0
+            Z[:, col] = lu_solver.solve(e_col)
+            e_col[si] = 0.0
+    else:
+        E_s = np.zeros((n_free, n_s), dtype=float)
+        for col, si in enumerate(s_idx):
+            E_s[si, col] = 1.0
+        Z = np.linalg.solve(K_ff, E_s)
+
+    G = Z[s_idx, :]
+    rhs_xy = np.column_stack((u_x_stat[s_idx], u_y_stat[s_idx]))
+    try:
+        lam_xy = np.linalg.solve(G, rhs_xy)
+    except np.linalg.LinAlgError:
+        lam_xy, *_ = np.linalg.lstsq(G, rhs_xy, rcond=None)
+    u_x_fixed = u_x_stat - Z @ lam_xy[:, 0]
+    u_y_fixed = u_y_stat - Z @ lam_xy[:, 1]
+    return u_x_fixed, u_y_fixed
+
+
 def solve_mount_coupled_axis(
     mount_modes: list[dict],
     axis: str,
@@ -2733,6 +2812,7 @@ def solve_mount_coupled_axis(
     m_moving_kg: float,
     residue_key: str | None = None,
     allow_negative_mount_residues: bool = False,
+    c_floor_m_per_n: float | None = None,
 ) -> dict[str, float]:
     """Couple one drive axis to the mount's rigid-body modes (modal receptance, fixed point).
 
@@ -2798,6 +2878,12 @@ def solve_mount_coupled_axis(
             c_dyn = max(c_static - removed, 0.05 * c_static)
         else:
             c_dyn = min(max(c_static - removed, 0.05 * c_static), c_static)
+        # Compliant feet/bench/lines can remove static foot-lift warping or top-line short-circuit
+        # artifacts, but cannot make an unbraced frame elastically stiffer than the identical frame
+        # with its base corners rigidly grounded (prevents hybridized bare-frame racking compliance
+        # from being deleted when low-Hz mount modes mix with weak unbraced columns).
+        if c_floor_m_per_n is not None:
+            c_dyn = max(c_dyn, float(c_floor_m_per_n))
         mass_ratio = min(max(m * a_dyn, 0.0), _MOUNT_MASS_RATIO_CAP)
         m_red = m * (1.0 - mass_ratio)
         f_new = 1.0 / (two_pi * math.sqrt(max(m_red * (c_dyn + c_drv), 1e-18)))
@@ -3666,6 +3752,61 @@ def solve_modal_fea(
         else:
             c_struct_fe_sens_x = c_struct_fe_x
             c_struct_fe_sens_y = c_struct_fe_y
+        c_struct_fixed_x: float | None = None
+        c_struct_fixed_y: float | None = None
+        c_struct_fixed_car_x: float | None = None
+        c_struct_fixed_car_y: float | None = None
+        c_struct_fixed_sens_x: float | None = None
+        c_struct_fixed_sens_y: float | None = None
+        if has_feet:
+            grounded_uv = _solve_grounded_base_displacements(
+                assembly, node_idx, K_ff, lu_solver, free_dofs, u_x_stat, u_y_stat
+            )
+            if grounded_uv is not None:
+                u_x_fix, u_y_fix = grounded_uv
+                cnx_f = float(cx_rel[free_dofs] @ u_x_fix)
+                cny_f = float(cy_rel[free_dofs] @ u_y_fix)
+                ccx_f = float(cx_car_rel[free_dofs] @ u_x_fix)
+                ccy_f = float(cy_car_rel[free_dofs] @ u_y_fix)
+                flx_f = noz_idx != th_idx and cnx_f < ccx_f
+                fly_f = noz_idx != th_idx and cny_f < ccy_f
+                c_struct_fixed_x = max(
+                    1e-12,
+                    ccx_f + w_th_x * ((ccx_f - cnx_f) if flx_f else (cnx_f - ccx_f)),
+                )
+                c_struct_fixed_y = max(
+                    1e-12,
+                    ccy_f + w_th_y * ((ccy_f - cny_f) if fly_f else (cny_f - ccy_f)),
+                )
+                c_struct_fixed_car_x = max(1e-12, ccx_f)
+                c_struct_fixed_car_y = max(1e-12, ccy_f)
+                if use_custom_sensor_datum:
+                    csx_f = float(cx_sensor_rel[free_dofs] @ u_x_fix)
+                    csy_f = float(cy_sensor_rel[free_dofs] @ u_y_fix)
+                    if adxl_src in ("probe_carto", "probe_beacon", "toolhead_board"):
+                        flsx_f = csx_f < ccx_f
+                        flsy_f = csy_f < ccy_f
+                        c_struct_fixed_sens_x = max(
+                            1e-12,
+                            ccx_f + w_th_x * ((ccx_f - csx_f) if flsx_f else (csx_f - ccx_f)),
+                        )
+                        c_struct_fixed_sens_y = max(
+                            1e-12,
+                            ccy_f + w_th_y * ((ccy_f - csy_f) if flsy_f else (csy_f - ccy_f)),
+                        )
+                    elif adxl_src == "bed":
+                        c_struct_fixed_sens_x = max(1e-12, abs(csx_f))
+                        c_struct_fixed_sens_y = (
+                            c_struct_fixed_y
+                            if assembly.spec.architecture == "cartesian_bedslinger"
+                            else max(1e-12, abs(csy_f))
+                        )
+                    else:
+                        c_struct_fixed_sens_x = c_struct_fixed_car_x
+                        c_struct_fixed_sens_y = c_struct_fixed_car_y
+                else:
+                    c_struct_fixed_sens_x = c_struct_fixed_x
+                    c_struct_fixed_sens_y = c_struct_fixed_y
     except (np.linalg.LinAlgError, RuntimeError):
         flip_pitch_x = False
         flip_pitch_y = False
@@ -3675,6 +3816,12 @@ def solve_modal_fea(
         c_struct_fe_car_y = 1e-6
         c_struct_fe_sens_x = 1e-6
         c_struct_fe_sens_y = 1e-6
+        c_struct_fixed_x = None
+        c_struct_fixed_y = None
+        c_struct_fixed_car_x = None
+        c_struct_fixed_car_y = None
+        c_struct_fixed_sens_x = None
+        c_struct_fixed_sens_y = None
 
     candidates: list[dict] = []
     mount_modes: list[dict] = []
@@ -3917,15 +4064,29 @@ def solve_modal_fea(
                 else:
                     m_source = "feet"
                 if is_mount_mode:
-                    r_car_x_m = (float(cx_car_rel @ full_vec) * pf_x) / (m_gen * lam)
-                    r_car_y_m = (float(cy_car_rel @ full_vec) * pf_y) / (m_gen * lam)
+                    rel_car_x_m = float(cx_car_rel @ full_vec)
+                    rel_car_y_m = float(cy_car_rel @ full_vec)
+                    r_car_x_m = (rel_car_x_m * pf_x) / (m_gen * lam)
+                    r_car_y_m = (rel_car_y_m * pf_y) / (m_gen * lam)
                     r_x_m = r_car_x_m + w_th_x * ((r_car_x_m - comp_x_noz) if flip_pitch_x else (comp_x_noz - r_car_x_m))
                     r_y_m = r_car_y_m + w_th_y * ((r_car_y_m - comp_y_noz) if flip_pitch_y else (comp_y_noz - r_car_y_m))
+                    # Subtract elastic carriage-to-bed racking from the modal excitation displacement
+                    # so hybridized bare-frame column bending inside a foot mode cannot inflate
+                    # whole-printer recoil inertance above the rigid-frame value (exact two-body
+                    # limit pf_rb == pf when rel_car == 0).
+                    pf_rb_x = pf_x - rel_car_x_m
+                    pf_rb_y = (
+                        pf_y
+                        if assembly.spec.architecture == "cartesian_bedslinger"
+                        else (pf_y - rel_car_y_m)
+                    )
                 else:
                     r_car_x_m = 0.0
                     r_car_y_m = 0.0
                     r_x_m = 0.0
                     r_y_m = 0.0
+                    pf_rb_x = pf_x
+                    pf_rb_y = pf_y
                 mount_modes.append(
                     {
                         "cand_idx": len(candidates),
@@ -3935,8 +4096,8 @@ def solve_modal_fea(
                         "r_y": r_y_m,
                         "r_car_x": r_car_x_m,
                         "r_car_y": r_car_y_m,
-                        "a_x": (pf_x * pf_x) / m_gen,
-                        "a_y": (pf_y * pf_y) / m_gen,
+                        "a_x": (pf_rb_x * pf_rb_x) / m_gen,
+                        "a_y": (pf_rb_y * pf_rb_y) / m_gen,
                         "u_feet_share": u_feet_share,
                         "kind": _classify_mount_mode(p_frac, rot_mean),
                         "recoil_only": not is_mount_mode,
@@ -4040,19 +4201,23 @@ def solve_modal_fea(
         mount_x = solve_mount_coupled_axis(
             mount_modes, "X", c_struct_fe_x, 1.0 / max(k_drive_x, 1.0), m_x_eff,
             allow_negative_mount_residues=mount_is_suspended,
+            c_floor_m_per_n=c_struct_fixed_x,
         )
         mount_y = solve_mount_coupled_axis(
             mount_modes, "Y", c_struct_fe_y, 1.0 / max(k_drive_y, 1.0), m_y_eff,
             allow_negative_mount_residues=mount_is_suspended,
+            c_floor_m_per_n=c_struct_fixed_y,
         )
     elif has_feet and mount_modes:
         mount_x = solve_mount_coupled_axis(
             mount_modes, "X", c_struct_fe_x, 0.0, m_x_eff,
             allow_negative_mount_residues=mount_is_suspended,
+            c_floor_m_per_n=c_struct_fixed_x,
         )
         mount_y = solve_mount_coupled_axis(
             mount_modes, "Y", c_struct_fe_y, 0.0, m_y_eff,
             allow_negative_mount_residues=mount_is_suspended,
+            c_floor_m_per_n=c_struct_fixed_y,
         )
     else:
         mount_x = {"inertia_relief_weight": 0.0}
@@ -4613,6 +4778,7 @@ def solve_modal_fea(
                 mount_modes, "X", c_struct_fe_sens_x, 1.0 / max(k_drive_x, 1.0), m_x_eff,
                 residue_key=r_key_x,
                 allow_negative_mount_residues=mount_is_suspended,
+                c_floor_m_per_n=c_struct_fixed_sens_x,
             )["c_dyn_m_per_n"]
         )
         c_struct_sens_y = float(
@@ -4620,6 +4786,7 @@ def solve_modal_fea(
                 mount_modes, "Y", c_struct_fe_sens_y, 1.0 / max(k_drive_y, 1.0), m_y_eff,
                 residue_key=r_key_y,
                 allow_negative_mount_residues=mount_is_suspended,
+                c_floor_m_per_n=c_struct_fixed_sens_y,
             )["c_dyn_m_per_n"]
         )
     else:
@@ -4845,6 +5012,7 @@ def solve_modal_fea(
                 mount_modes, "X", c_struct_fe_car_x, 1.0 / max(k_drive_x, 1.0), m_x_eff,
                 residue_key="r_car_x",
                 allow_negative_mount_residues=mount_is_suspended,
+                c_floor_m_per_n=c_struct_fixed_car_x,
             )["c_dyn_m_per_n"]
         )
         c_struct_carriage_y = float(
@@ -4852,6 +5020,7 @@ def solve_modal_fea(
                 mount_modes, "Y", c_struct_fe_car_y, 1.0 / max(k_drive_y, 1.0), m_y_eff,
                 residue_key="r_car_y",
                 allow_negative_mount_residues=mount_is_suspended,
+                c_floor_m_per_n=c_struct_fixed_car_y,
             )["c_dyn_m_per_n"]
         )
 

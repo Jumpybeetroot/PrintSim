@@ -195,6 +195,36 @@ def _apply_switched_toolhead_preset(
             base_toolhead[key] = deepcopy(value)
 
 
+def _apply_switched_gantry_kit(
+    base: dict[str, Any], overrides: dict[str, Any], entry_id: str
+) -> None:
+    """Sync coupled belt-routing and pulley-shear geometry when an entry switches ``gantry.hardware_kit``.
+
+    Switching a base preset (e.g. ``voron_trident_300.yaml`` with ``stock_corexy`` + single-shear
+    cantilevered idlers) to a different gantry kit (e.g. ``monolith_printed_2wd`` or
+    ``monolith_ldo_cnc_2wd``) must inherit that kit's physical belt routing and double-shear idler
+    architecture from ``GANTRY_HARDWARE_KIT_CATALOG["kit_settings"]``; explicit entry overrides win.
+    """
+    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG
+
+    g_ov = overrides.get("gantry")
+    base_gantry = base.get("gantry")
+    if not isinstance(g_ov, dict) or not isinstance(base_gantry, dict):
+        return
+    kit_id = g_ov.get("hardware_kit")
+    if not kit_id or kit_id == base_gantry.get("hardware_kit"):
+        return
+    kit_meta = GANTRY_HARDWARE_KIT_CATALOG.get(str(kit_id))
+    if not isinstance(kit_meta, dict):
+        return
+    settings = kit_meta.get("kit_settings")
+    if not isinstance(settings, dict):
+        return
+    for key in ("belt_routing", "double_shear_pulleys"):
+        if key in settings:
+            base_gantry[key] = deepcopy(settings[key])
+
+
 def build_benchmark_spec(
     entry: dict[str, Any],
     examples_dir: Path | None = None,
@@ -203,6 +233,8 @@ def build_benchmark_spec(
 
     An entry whose toolhead override names a different ``preset_id`` than its base example gets
     that preset's values first, then its own overrides (see ``_apply_switched_toolhead_preset``).
+    Likewise, switching ``gantry.hardware_kit`` syncs the kit's physical ``belt_routing`` and
+    ``double_shear_pulleys`` before merging explicit overrides (see ``_apply_switched_gantry_kit``).
     """
     ex_dir = Path(examples_dir) if examples_dir is not None else default_examples_dir()
     base_file = ex_dir / str(entry["base_preset"])
@@ -214,6 +246,7 @@ def build_benchmark_spec(
     overrides = entry.get("overrides") or {}
     base = base_spec.model_dump(mode="python")
     _apply_switched_toolhead_preset(base, overrides, str(entry["id"]))
+    _apply_switched_gantry_kit(base, overrides, str(entry["id"]))
     # A motor swap changes the hardware, while the printer supplies the bus and driver settings.
     # Drop the old hardware before merging so StepperSpec can resolve the new catalog preset.
     from printsim.schema.printer import STEPPER_CATALOG

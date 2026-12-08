@@ -46,6 +46,12 @@ FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS: bool = False
 # no pretension is passed.
 TENSION_DEPENDENT_BELT_CORD_LOSS: bool = True
 
+# Viscoelastic Kelvin-Voigt rate loss on the taut (non-crimp) cord/elastomer share:
+# eta_taut_eff(f) = eta_taut + eta_kv_taut * (f / f_ref_hz), combined with Costello crimp hysteresis
+# so low-tension low-frequency modes stay damped by crimp micro-slip while high-tension high-frequency
+# modes (~95-135 Hz) pick up viscoelastic elastomer/cord shear (Cepon, Manin & Boltezar 2011; EPDM DMA).
+TAUT_KELVIN_VOIGT_BELT_LOSS: bool = True
+
 
 @dataclass(frozen=True)
 class LossFactor:
@@ -71,6 +77,9 @@ class LossFactor:
     # is on and belt pretension is supplied; ``eta`` remains the nominal ~9 N fallback.
     eta_taut: float | None = None
     eta_crimp: float | None = None
+    # Viscoelastic Kelvin-Voigt rate increment on the taut (1 - f_crimp) share at ``f_ref_hz``:
+    # eta_taut_eff(f) = eta_taut + eta_kv_taut * (f / f_ref_hz) when TAUT_KELVIN_VOIGT_BELT_LOSS is on.
+    eta_kv_taut: float | None = None
 
     def at_frequency(self, freq_hz: float) -> float:
         """Frequency-proportional loss factor at ``freq_hz`` (requires ``f_ref_hz``/``eta_f_ref``)."""
@@ -252,28 +261,34 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         # Costello helical-cord tension-dependent MSE (Audit B-25): locked-radius high-tension asymptote
         # eta_taut = 0.075 (above automotive straight-span 0.028-0.032 to include 20T pulley entry/exit creep)
         # and crimped-cord micro-slip / radial elastomer shear eta_crimp = 0.245 (comparable to bolted-joint
-        # micro-slip 0.30). Gives eta ~0.123 at 9 N (6 mm 2GT), ~0.136 at 5 N, ~0.081 at 57 N (9 mm 2GT).
+        # micro-slip 0.30). Taut Kelvin-Voigt viscoelastic rate term eta_kv_taut = 0.030 at 100 Hz (~35 % of
+        # Cepon et al. 2011 full-KV 0.085) captures high-frequency EPDM/cord shear without starving 40 Hz modes.
         eta_taut=0.075,
         eta_crimp=0.245,
+        eta_kv_taut=0.030,
     ),
     "belt_cord_aramid": LossFactor(
         "belt_cord_aramid",
         0.146,
         "calibrated",
         _CALIBRATED + "Was 0.104; the fibreglass factor x1.4 carried over (no benchmark machine runs aramid)",
-        # Fiberglass taut/crimp scaled by aramid/fiberglass nominal ratio (0.146 / 0.123)
+        f_ref_hz=100.0,
+        # Fiberglass taut/crimp/kv scaled by aramid/fiberglass nominal ratio (0.146 / 0.123)
         eta_taut=0.089,
         eta_crimp=0.291,
+        eta_kv_taut=0.036,
     ),
     "belt_cord_steel": LossFactor(
         "belt_cord_steel",
         0.101,
         "calibrated",
         _CALIBRATED + "Was 0.072; the fibreglass factor x1.4 carried over (no benchmark machine runs steel cord)",
-        # Fiberglass taut/crimp scaled by steel/fiberglass nominal ratio (0.101 / 0.123); steel's smaller
+        f_ref_hz=100.0,
+        # Fiberglass taut/crimp/kv scaled by steel/fiberglass nominal ratio (0.101 / 0.123); steel's smaller
         # 11 deg helix angle in Costello micromechanics naturally gives a smaller crimp energy share.
         eta_taut=0.062,
         eta_crimp=0.201,
+        eta_kv_taut=0.025,
     ),
     "belt_elastomer_epdm": LossFactor(
         "belt_elastomer_epdm",
@@ -592,6 +607,7 @@ def classify_elements(assembly: Any, system: Any, freq_hz: float | None = None) 
             )
             if key == "panel_fastener" and (
                 sp.bay in ("backbone", "top_brace", "front_brace")
+                or sp.bay.startswith("flatpack_")
                 or (bay_is_bolted and not is_soft_gasket)
             ):
                 key = "panel_bolted_flush"
@@ -1021,13 +1037,24 @@ def belt_cord_loss_factor(
     ):
         from printsim.fea.belt_micromechanics import belt_cord_tension_loss_factor
 
-        eta_taut = get_reference_constant(_PRINTDB_REF, f"{key}_taut_loss_factor_ratio", lf.eta_taut)
-        eta_crimp = get_reference_constant(_PRINTDB_REF, f"{key}_crimp_loss_factor_ratio", lf.eta_crimp)
+        eta_taut = float(get_reference_constant(_PRINTDB_REF, f"{key}_taut_loss_factor_ratio", lf.eta_taut))
+        eta_crimp = float(get_reference_constant(_PRINTDB_REF, f"{key}_crimp_loss_factor_ratio", lf.eta_crimp))
+        if (
+            TAUT_KELVIN_VOIGT_BELT_LOSS
+            and freq_hz is not None
+            and float(freq_hz) > 0.0
+            and lf.eta_kv_taut is not None
+        ):
+            eta_kv = float(
+                get_reference_constant(_PRINTDB_REF, f"{key}_kv_taut_loss_factor_ratio", lf.eta_kv_taut)
+            )
+            f_ref = float(lf.f_ref_hz) if lf.f_ref_hz is not None and lf.f_ref_hz > 0.0 else 100.0
+            eta_taut = eta_taut + eta_kv * (float(freq_hz) / f_ref)
         cord_core = core if core is not None else key.removeprefix("belt_cord_")
         return belt_cord_tension_loss_factor(
             max(float(tension_n), 0.0),
-            eta_taut=float(eta_taut),
-            eta_crimp=float(eta_crimp),
+            eta_taut=eta_taut,
+            eta_crimp=eta_crimp,
             profile_family=profile_family,
             width_mm=float(width_mm),
             core=cord_core,
@@ -1370,6 +1397,84 @@ def coulomb_half_power_damping_ratio(
     )
 
 
+# Lubricated linear-guide & belt-loop idler-bearing viscous grease drag (amplitude-independent):
+# Imai (THK) & Noguchi, J. JSPE 87(8):704-709 (2021) (oil/grease viscosity adds velocity-proportional
+# damping to miniature ball guides beyond dry Coulomb seal resistance) and SKF Rolling Bearing Friction
+# Model (two shielded/sealed F695/695-2RS miniature bearings per belt-loop idler reflected through a
+# 20T pitch radius R_p = 6.37 mm -> c_idler = 2 b_theta / R_p^2 ~ 0.15 N s/m per idler pulley).
+GUIDEWAY_VISCOUS_DRAG_N_S_PER_M: float = get_reference_constant(
+    _PRINTDB_REF, "guideway_viscous_drag_per_block_n_s_per_m", 0.50
+)
+IDLER_VISCOUS_DRAG_N_S_PER_M: float = get_reference_constant(
+    _PRINTDB_REF, "idler_viscous_drag_per_pulley_n_s_per_m", 0.15
+)
+
+
+def axis_viscous_drag_n_s_per_m(
+    assembly: Any,
+    axis: str,
+    *,
+    rigid_gantry: bool = False,
+    rigid_belts: bool = False,
+) -> tuple[float, dict[str, Any]]:
+    """Total velocity-proportional grease/bearing drag coefficient ``c_v`` (N s/m) on one axis.
+
+    Sums lubricated carriage-block viscous shear (``n_blocks * GUIDEWAY_VISCOUS_DRAG_N_S_PER_M``)
+    and active belt-loop idler bearing viscous drag (``n_idlers * IDLER_VISCOUS_DRAG_N_S_PER_M``).
+    Unlike Coulomb guideway friction, viscous drag is independent of shaker excitation amplitude
+    (``accel_per_hz``), preventing unphysical damping collapse on high-ApH / high-frequency sweeps.
+    """
+    spec = assembly.spec
+    g = spec.gantry
+    arch = spec.architecture
+    ax = axis.upper()
+    linear_motor = bool(spec.uses_linear_motor(ax))
+
+    if rigid_gantry:
+        n_blocks = 0
+    elif arch == "delta":
+        n_blocks = 0 if spec.bed.z_rail_profile == "none" else 3
+    elif ax == "X":
+        n_blocks = 2 if g.effective_dual_x_rails else 1
+    else:
+        n_blocks = 2
+
+    if rigid_belts or linear_motor:
+        n_idlers = 0
+    elif arch == "corexy":
+        # 2WD CoreXY loops pass over 8 idler pulleys (2 front + 4 XY-joint + 2 rear guide);
+        # AWD replaces 2 front idlers with driven motor pulleys -> 6 idlers.
+        n_idlers = 6 if str(g.drive_mode).lower() == "awd" else 8
+    elif arch == "delta":
+        n_idlers = 3
+    else:
+        n_idlers = 2
+
+    c_blocks = n_blocks * float(GUIDEWAY_VISCOUS_DRAG_N_S_PER_M)
+    c_idlers = n_idlers * float(IDLER_VISCOUS_DRAG_N_S_PER_M)
+    c_total = c_blocks + c_idlers
+    return float(c_total), {
+        "blocks": n_blocks,
+        "idlers": n_idlers,
+        "c_blocks_n_s_per_m": round(c_blocks, 4),
+        "c_idlers_n_s_per_m": round(c_idlers, 4),
+    }
+
+
+def viscous_drag_damping_ratio(
+    c_visc_n_s_per_m: float,
+    moving_mass_kg: float,
+    freq_hz: float,
+) -> float:
+    """Equivalent modal damping ratio ``zeta = c_v / (4 pi m f)`` of direct viscous drag (SI)."""
+    c_v = max(float(c_visc_n_s_per_m), 0.0)
+    if c_v <= 0.0:
+        return 0.0
+    m = max(float(moving_mass_kg), 1e-6)
+    f = max(float(freq_hz), 1.0)
+    return float(c_v / (4.0 * math.pi * m * f))
+
+
 def loss_factor_audit() -> list[dict[str, Any]]:
     """Every component loss factor with its basis and source (for reports and the docs)."""
     rows = []
@@ -1389,6 +1494,8 @@ def loss_factor_audit() -> list[dict[str, Any]]:
 
 __all__ = [
     "GUIDEWAY_FRICTION_COEFFICIENT",
+    "GUIDEWAY_VISCOUS_DRAG_N_S_PER_M",
+    "IDLER_VISCOUS_DRAG_N_S_PER_M",
     "LOSS_FACTOR_TABLE",
     "SEAL_RESISTANCE_MAX_N",
     "DampingBreakdown",
@@ -1396,9 +1503,11 @@ __all__ = [
     "LossFactor",
     "aluminium_sheet_loss_factor",
     "axis_guideway_friction_n",
+    "axis_viscous_drag_n_s_per_m",
     "belt_damping_breakdown",
     "belt_cord_loss_factor",
     "FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS",
+    "TAUT_KELVIN_VOIGT_BELT_LOSS",
     "TENSION_DEPENDENT_BELT_CORD_LOSS",
     "bracket_assembly_damping_ratio",
     "bracket_damping_ratio",
@@ -1414,6 +1523,7 @@ __all__ = [
     "series_energy_shares",
     "strain_energy_damping",
     "structural_damping_from_parts",
+    "viscous_drag_damping_ratio",
     "zener_loss_factor",
 ]
 

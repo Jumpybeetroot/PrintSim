@@ -1348,9 +1348,11 @@ def build_coupled_state_space(
     C[0, 0] += (2.0 * zeta_sx_eff / omega_frame_ref_x) * k_sx
     C[1, 1] += (2.0 * zeta_sy_eff / omega_frame_ref_y) * k_sy
 
-    # Elastomer belt MSE hysteresis damping (unified with modal_damping.belt_damping_breakdown),
-    # scaled to each axis's actual coupled belt-mode frequency via SPD relative-extension projection
-    # C_belt = E_belt^T D_belt E_belt (strictly zero steady-state drag at constant velocity).
+    # Elastomer belt MSE hysteresis + taut Kelvin-Voigt viscoelastic damping (unified with
+    # modal_damping.belt_damping_breakdown at each axis's coupled belt-mode frequency), projected
+    # via SPD relative extension C_belt = E_belt^T D_belt E_belt (strictly zero steady-state drag).
+    f_belt_x_hz = omega_belt_x / (2.0 * math.pi)
+    f_belt_y_hz = omega_belt_y / (2.0 * math.pi)
     if arch_kind == "cartesian":
         zeta_bx = (
             0.0
@@ -1358,7 +1360,7 @@ def build_coupled_state_space(
             else max(
                 1e-4,
                 belt_damping_breakdown(
-                    operating_belt(spec, axis="X"), det_x, chamber_temp_c=t_ch  # type: ignore[arg-type]
+                    operating_belt(spec, axis="X"), det_x, chamber_temp_c=t_ch, freq_hz=f_belt_x_hz  # type: ignore[arg-type]
                 ).damping_ratio
                 + dz_elast_x,
             )
@@ -1369,20 +1371,28 @@ def build_coupled_state_space(
             else max(
                 1e-4,
                 belt_damping_breakdown(
-                    operating_belt(spec, axis="Y"), det_y, chamber_temp_c=t_ch  # type: ignore[arg-type]
+                    operating_belt(spec, axis="Y"), det_y, chamber_temp_c=t_ch, freq_hz=f_belt_y_hz  # type: ignore[arg-type]
                 ).damping_ratio
                 + dz_elast_y,
             )
         )
     else:
-        zeta_b_base = (
+        zeta_bx = max(
+            1e-4,
             belt_damping_breakdown(
-                operating_belt(spec, axis="X"), det_x, chamber_temp_c=t_ch  # type: ignore[arg-type]
+                operating_belt(spec, axis="X"), det_x, chamber_temp_c=t_ch, freq_hz=f_belt_x_hz  # type: ignore[arg-type]
             ).damping_ratio
             + delta_zeta_belt
+            + dz_elast_x,
         )
-        zeta_bx = max(1e-4, zeta_b_base + dz_elast_x)
-        zeta_by = max(1e-4, zeta_b_base + dz_elast_y)
+        zeta_by = max(
+            1e-4,
+            belt_damping_breakdown(
+                operating_belt(spec, axis="Y"), det_y, chamber_temp_c=t_ch, freq_hz=f_belt_y_hz  # type: ignore[arg-type]
+            ).damping_ratio
+            + delta_zeta_belt
+            + dz_elast_y,
+        )
     beta_x = 2.0 * zeta_bx / max(omega_belt_x, 10.0)
     beta_y = 2.0 * zeta_by / max(omega_belt_y, 10.0)
     C += _build_belt_damping_matrix(

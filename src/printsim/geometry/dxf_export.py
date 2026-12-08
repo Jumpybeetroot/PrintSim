@@ -28,6 +28,7 @@ VALID_DXF_PARTS: tuple[str, ...] = (
     "front_header_skirt",
     "front_al_shroud_header",
     "corner_gusset",
+    "flatpack_bracing",
     "all_plates",
 )
 
@@ -908,6 +909,98 @@ def _build_corner_gusset(spec: PrinterSpec, idx: int | None = None) -> _Plate2D:
     )
 
 
+_FLATPACK_BRACING_MODES: tuple[str, ...] = (
+    "corner_anchors_and_x_bars",
+    "big_corner_gussets_150",
+)
+
+
+def _build_flatpack_bracing_plates(spec: PrinterSpec) -> list[_Plate2D]:
+    """Generate fabrication-ready DXF flat patterns for the active outside-mounted bracing kit."""
+    mode = (
+        spec.frame.bracing
+        if spec.frame.bracing in _FLATPACK_BRACING_MODES
+        else "corner_anchors_and_x_bars"
+    )
+    ext_w = _ext_width_mm(spec)
+    fd = max(float(spec.frame.depth_mm), 180.0)
+    fh = max(float(spec.frame.height_mm), 200.0)
+    top_clear = min(float(spec.frame.gantry_top_clearance_mm), max(fh - 160.0, 40.0))
+    cl_d = max(fd - ext_w, 120.0)
+    cl_h_low = max(fh - ext_w - top_clear, 120.0)
+    bolt_d = 6.5 if ext_w >= 28.0 else 5.5  # M6 on 3030, M5 on 2020
+    inset = 0.5 * ext_w
+    corner_inset = max(30.0, 1.05 * ext_w)
+    mat_label = _safe_material_name("aluminum_5052_sheet")
+
+    if mode == "corner_anchors_and_x_bars":
+        t_anc = 4.0
+        arm = round(95.0 + inset, 1)  # 110mm outer leg on 3030, 105mm on 2020 (flush to outer edge!)
+        piv_xy = round(ext_w + 22.0, 1)  # 52mm from outer corner (22mm clear of inner extrusion edge)
+        anc_contour = [
+            (0.0, 0.0),
+            (arm, 0.0),
+            (arm, ext_w),
+            (0.68 * arm + inset, 0.68 * arm + inset),
+            (ext_w, arm),
+            (0.0, arm),
+        ]
+        anc_holes = [
+            (corner_inset + inset, inset, bolt_d),
+            (arm - 15.0, inset, bolt_d),
+            (inset, corner_inset + inset, bolt_d),
+            (inset, arm - 15.0, bolt_d),
+            (piv_xy, piv_xy, 6.5),  # 1x M6 diagonal bar pivot pin hole (Bar 1 front, Bar 2 back!)
+        ]
+        bar_c2c = math.hypot(max(cl_d - 2.0 * (piv_xy - inset), 60.0), max(cl_h_low - 2.0 * (piv_xy - inset), 60.0))
+        return [
+            _Plate2D(
+                part_id="corner_anchor_plate",
+                title=f"Corner Anchor L-Plate w/ M6 Pivot Hole (Qty 12, {t_anc:.1f}mm)",
+                width_mm=arm,
+                height_mm=arm,
+                thickness_mm=t_anc,
+                material_label=mat_label,
+                contours=[anc_contour],
+                holes=anc_holes,
+                description=(
+                    f"{arm:.0f}x{arm:.0f} mm full-width L-anchor (4 inline T-slot bolts inset >={corner_inset:.0f} mm "
+                    f"+ 1 interior M6 pivot pin). Pair with 6x local 25x4 mm Al flat bars cut to {bar_c2c + 30.0:.0f} mm "
+                    f"({bar_c2c:.1f} mm hole-to-hole, Bar 1 front / Bar 2 back + 1 center cross bolt)."
+                ),
+            )
+        ]
+
+    # big_corner_gussets_150: 16x identical full-width 150mm L-gussets
+    arm = round(150.0 + inset, 1)
+    t_m = 4.0
+    g_contour = [(0.0, 0.0), (arm, 0.0), (arm, ext_w + 15.0), (ext_w + 15.0, arm), (0.0, arm)]
+    g_holes = [
+        (corner_inset + inset, inset, bolt_d),
+        (0.5 * (corner_inset + inset + arm - 15.0), inset, bolt_d),
+        (arm - 15.0, inset, bolt_d),
+        (inset, corner_inset + inset, bolt_d),
+        (inset, 0.5 * (corner_inset + inset + arm - 15.0), bolt_d),
+        (inset, arm - 15.0, bolt_d),
+    ]
+    return [
+        _Plate2D(
+            part_id="big_corner_gusset_150",
+            title=f"150mm Corner L-Gusset (Qty 16 Identical, {t_m:.1f}mm)",
+            width_mm=arm,
+            height_mm=arm,
+            thickness_mm=t_m,
+            material_label=mat_label,
+            contours=[g_contour],
+            holes=g_holes,
+            description=(
+                f"16x identical full-width {arm:.0f}x{arm:.0f}x4 mm L-gussets (3 inline T-slot bolts/leg, "
+                f"inset >={corner_inset:.0f} mm). Mounts on Left, Right, Rear, and Top corners; zero diagonals."
+            ),
+        )
+    ]
+
+
 def _select_kit_plates(spec: PrinterSpec) -> list[_Plate2D]:
     """Select all applicable CNC/laser plates for a complete printer kit."""
     plates: list[_Plate2D] = []
@@ -933,6 +1026,8 @@ def _select_kit_plates(spec: PrinterSpec) -> list[_Plate2D]:
             plates.extend(_build_front_header_skirt(spec))
         elif spec.frame.front_brace in _BENT_AL_FRONT_MODES:
             plates.extend(_build_front_al_shroud_header(spec))
+    if spec.frame.bracing in _FLATPACK_BRACING_MODES:
+        plates.extend(_build_flatpack_bracing_plates(spec))
     if spec.frame.bracing in ("cnc_corner_gussets", "gussets_and_flat_bars") or spec.frame.corner_joint_type in (
         "gusset_plate",
         "l_bracket",
@@ -970,6 +1065,8 @@ def _build_plates_for_part(spec: PrinterSpec, part: str) -> list[_Plate2D]:
         return _build_front_al_shroud_header(spec)
     if key == "corner_gusset":
         return [_build_corner_gusset(spec)]
+    if key == "flatpack_bracing":
+        return _build_flatpack_bracing_plates(spec)
     return _select_kit_plates(spec)
 
 
@@ -1020,6 +1117,22 @@ def list_dxf_exportable_parts(spec: PrinterSpec) -> list[dict[str, Any]]:
             }
         )
 
+    if spec.frame.bracing in _FLATPACK_BRACING_MODES:
+        fp_kit = _build_flatpack_bracing_plates(spec)
+        catalog.append(
+            {
+                "part": "flatpack_bracing",
+                "label": f"Flat-Pack Bracing Kit ({spec.frame.bracing.replace('_', ' ')})",
+                "width_mm": round(max(p.width_mm for p in fp_kit), 1),
+                "height_mm": round(max(p.height_mm for p in fp_kit), 1),
+                "thickness_mm": round(fp_kit[0].thickness_mm, 2),
+                "material": fp_kit[0].material_label,
+                "quantity": len(fp_kit),
+                "hole_count": sum(len(p.holes) for p in fp_kit),
+                "applicable": True,
+                "description": "Laser-cut flat-pack bracing patterns (spliced gantry ribbons, diagonal struts, nested corner gussets).",
+            }
+        )
     if halo_active:
         halo = _build_top_halo_ring(spec)
         catalog.append(

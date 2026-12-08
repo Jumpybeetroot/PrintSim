@@ -98,7 +98,7 @@ def classify_part_group(member_id: str, role: str = "") -> tuple[str, str]:
         if "top" in mid:
             return "top_panel", "Top Enclosure Panel"
         return "enclosure_panels", "Enclosure Shear Panels"
-    if mid.startswith(("brace_", "diag_")):
+    if mid.startswith(("brace_", "diag_", "bay_flatpack_", "flatpack_")):
         return "frame_bracing", "Frame Diagonal Bracing"
     if mid.startswith(("bay_left", "bay_right")):
         return "side_panels", "Left & Right Enclosure Panels"

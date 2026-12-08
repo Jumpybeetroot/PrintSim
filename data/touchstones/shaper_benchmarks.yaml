@@ -2142,6 +2142,8 @@ machines:
           motor_mass_g: 372
       toolhead:
         preset_id: dreadnaught_cpap
+        umbilical_type: cpap_15mm
+        umbilical_mass_g: 40.0
         mount_material: ppa_cf_printed  # annealed PPA-CF Dreadnaught
         total_mass_g: 301.0  # ESTIMATE: dreadnaught_cpap 321 g (HIWIN MGN12H) - ~20 g for Airtacs MGN12C; Fysetc Sherpa Mini v3 + 8T Moons ~135 g
         accelerometer_source: nozzle  # rear NEMA14 PCB appears to be a passive breakout board; nozzle ADXL assumed
@@ -2720,6 +2722,8 @@ machines:
           supply_voltage_v: 48.0  # 48 V conversion (msg 1272660234430840902)
       toolhead:
         preset_id: takeoff_wc  # Water-Cooled Takeoff v2.2 SLM + LGX Lite Pro + dual 3628 + Beacon (msgs 1475290990393819369, 1524054017414795284, 1543030621654483034)
+        umbilical_type: water_cooled
+        umbilical_mass_g: 40.0
         mount_material: slm_aluminum
         total_mass_g: 435.0  # 420 g takeoff_wc CAD/datasheet sum + ~15 g custom Magneto filament-cutter top-plate hardware (msg 1386463449562742784)
         z_probe_type: beacon_revh  # Beacon RevH (msgs 1407107357669986487 & 1530325272312811680)
@@ -2916,6 +2920,8 @@ machines:
           supply_voltage_v: 48.0
       toolhead:
         preset_id: fiberstream_cpap
+        umbilical_type: cpap_15mm
+        umbilical_mass_g: 40.0
         total_mass_g: 328.0  # 298 g Fiberstream CAD rollup + 30 g rear-mounted EBB36 CAN board & bracket
         board_preset_id: ebb36
         accelerometer_source: toolhead_board
@@ -3007,6 +3013,8 @@ machines:
           supply_voltage_v: 48.0
       toolhead:
         preset_id: fiberstream_cpap
+        umbilical_type: cpap_15mm
+        umbilical_mass_g: 40.0
         total_mass_g: 328.0
         board_preset_id: ebb36
         accelerometer_source: toolhead_board
@@ -3097,6 +3105,8 @@ machines:
           supply_voltage_v: 48.0
       toolhead:
         preset_id: fiberstream_cpap
+        umbilical_type: cpap_15mm
+        umbilical_mass_g: 40.0
         total_mass_g: 338.0  # 298 g Fiberstream + 30 g EBB36 + ~10 g sheetmetal sandwich X-carriage plate
         carriage_mount_material: aluminum_5052_sheet
         board_preset_id: ebb36
@@ -4323,6 +4333,8 @@ machines:
         feet_type: rubber_feet
       gantry:
         hardware_kit: monolith_printed_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: abs_gf_printed  # Closest stiffness to PP-GF30 (~3.8 GPa) + ezPC-CF caps
         drive_mode: 2wd
         x_beam_profile: extrusion_2020
@@ -4413,6 +4425,8 @@ machines:
         feet_type: rubber_feet
       gantry:
         hardware_kit: monolith_printed_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: abs_gf_printed
         drive_mode: 2wd
         x_beam_profile: extrusion_2020
@@ -4502,6 +4516,8 @@ machines:
         feet_type: rubber_feet
       gantry:
         hardware_kit: monolith_printed_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: abs_gf_printed
         drive_mode: 2wd
         x_beam_profile: cf_tube_20x20_carbonara
@@ -4592,6 +4608,8 @@ machines:
         feet_type: rubber_feet
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0  # Printed PP-GF30 XY joints (~26 g lighter than full CNC XY joints)
         drive_mode: 2wd
@@ -4683,6 +4701,8 @@ machines:
         feet_type: rubber_feet
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -4773,6 +4793,8 @@ machines:
         feet_type: anti_vib_pads  # Bambu Lab H2 compliant rubber isolator feet + printed Trident adapters
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -4864,6 +4886,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -4957,6 +4981,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -5050,6 +5076,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -5143,6 +5171,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -5224,6 +5254,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -5306,6 +5338,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -5387,6 +5421,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -5467,6 +5503,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -5548,6 +5586,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 170.0
         drive_mode: 2wd
@@ -5628,6 +5668,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         drive_mode: 2wd
         x_beam_profile: cf_tube_20x20_carbonara
@@ -5720,6 +5762,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         carriage_mass_g: 378.0  # Base 196 g + 182 g washers/bolts bolted to XY joints
         drive_mode: 2wd
@@ -5802,6 +5846,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_ldo_cnc_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: aluminum_6061_t6
         drive_mode: 2wd
         x_beam_profile: cf_tube_20x20_carbonara
@@ -5883,6 +5929,8 @@ machines:
         feet_type: anti_vib_pads
       gantry:
         hardware_kit: monolith_printed_2wd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
         bracket_material: pps_cf_printed
         drive_mode: 2wd
         x_beam_profile: cf_tube_20x20_carbonara

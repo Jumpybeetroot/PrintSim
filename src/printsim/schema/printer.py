@@ -26,6 +26,8 @@ BracingType = Literal[
     "side_flat_bar_x",
     "rear_and_side_flat_bars",
     "gussets_and_flat_bars",
+    "corner_anchors_and_x_bars",
+    "big_corner_gussets_150",
 ]
 
 LEGACY_BRACING_ALIASES: dict[str, str] = {
@@ -297,6 +299,7 @@ UmbilicalType = Literal[
     "can_umbilical",
     "cpap_15mm",
     "cpap_18mm",
+    "water_cooled",
     "custom",
 ]
 UmbilicalSupportType = Literal[
@@ -4428,6 +4431,34 @@ FRAME_BRACING_CATALOG: dict[str, dict[str, Any]] = {
         "description": "Full open-top structural bracing package combining 3D CAD CNC aluminum 5-hole corner gusset plates at all corners with bolted 25×5 mm aluminum rear & side X-braces.",
         "cost_usd": 108.0,
     },
+    "corner_anchors_and_x_bars": {
+        "id": "corner_anchors_and_x_bars",
+        "label": "Corner Anchor Plates + 1-Bolt X-Bars (Tiny Box + Local Bar)",
+        "short_label": "Corner Anchors + X-Bars",
+        "kind": "flatpack_shell_truss",
+        "cad_asset_family": None,
+        "material_id": "aluminum_5052_sheet",
+        "thickness_mm": 4.0,
+        "pack_box_mm": [120, 120, 55],
+        "shipping_tier": "Tiny 120×120×55 mm box (~0.7 kg shipped) + local 25×4 mm Al flat bar",
+        "physics_model": "12× full-width 110×110×4mm Al corner anchor plates bolted inline to frame T-slots + 6× flat 25×4mm Al X-bars (front & back face of anchor plate on 1 M6 pivot pin)",
+        "description": "Ultra-cheap global shipping kit: ship only 12 identical full-width corner anchor L-plates (4 inline T-slot bolts each, clearing blind joints) in a tiny 120 mm box. Users cut 6 straight pieces of local hardware-store 25×4 mm Al flat bar with 1 hole per end and sandwich them on the front & back faces of each anchor plate's interior M6 pivot hole — zero corner spacers and 4 mm clearance at the center cross.",
+        "cost_usd": 55.0,
+    },
+    "big_corner_gussets_150": {
+        "id": "big_corner_gussets_150",
+        "label": "16× Big 150mm Corner L-Gussets (4mm Al, Zero Diagonals)",
+        "short_label": "16× 150mm L-Gussets",
+        "kind": "flatpack_shell_truss",
+        "cad_asset_family": None,
+        "material_id": "aluminum_5052_sheet",
+        "thickness_mm": 4.0,
+        "pack_box_mm": [175, 175, 70],
+        "shipping_tier": "Compact 175×175×70 mm cube (~2.0 kg, 1 single part SKU)",
+        "physics_model": "16× identical full-width 150mm 4mm Al 5052 chamfered L-gussets (3 inline T-slot bolts per leg across Left, Right, Rear, and Top corners)",
+        "description": "Fastest 10-minute bolt-on kit with zero diagonal cutting or crossings: 16 identical 150 mm L-plates bolted directly into real perpendicular extrusion T-slots (inset ≥30 mm from blind joints). Front door stays 100% untouched.",
+        "cost_usd": 68.0,
+    },
 }
 
 # Non-blocking open-center CoreXY top bracing & open-door front bracing catalogs
@@ -7579,6 +7610,20 @@ UMBILICAL_TYPE_CATALOG: dict[str, dict[str, Any]] = {
         "sheath_kind": "cpap_corrugated",
         "notes": "Standard 18 mm ID corrugated CPAP hose plus toolhead wiring.",
     },
+    "water_cooled": {
+        "id": "water_cooled",
+        "name": "Water-Cooled Silicone Lines + CAN (58 g)",
+        "short_name": "Water-Cooled",
+        "mass_g": 58.0,
+        "whip_stiffness_n_per_m": 26.0,
+        "whip_damping_ratio": 0.009,
+        "outer_diameter_mm": 16.0,
+        "linear_mass_kg_m": 0.095,
+        "sheath_ei_nm2": 0.0085,
+        "min_bend_radius_mm": 40.0,
+        "sheath_kind": "water_cooled",
+        "notes": "Twin fluid-filled silicone coolant lines plus CAN/power toolhead umbilical (high viscous whip damping).",
+    },
     "custom": {
         "id": "custom",
         "name": "Custom Umbilical Mass",
@@ -8775,11 +8820,13 @@ class ToolheadSpec(BaseModel):
                 or out.get("accelerometer_source") in (None, "auto")
             ):
                 out["accelerometer_source"] = alias_val
-        # Migrate removed legacy 'cable_chain' YAML specs to custom 60 g moving harness
+        # Migrate removed legacy 'cable_chain' YAML specs to custom 60 g moving harness + chain whip damping
         if out.get("umbilical_type") == "cable_chain":
             out["umbilical_type"] = "custom"
             if out.get("umbilical_mass_g") is None:
                 out["umbilical_mass_g"] = 60.0
+            if out.get("umbilical_whip_damping_ratio") is None:
+                out["umbilical_whip_damping_ratio"] = 0.012
         return out
 
     @field_validator("toolhead_board", mode="before")

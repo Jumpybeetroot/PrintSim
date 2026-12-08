@@ -90,6 +90,8 @@ def _classify_sensitivity_group(
         return "y_rail_carriages", "Y-Rail Carriage Bearings (Hertzian)"
     if bay in ("bed_z_drive", "z_guide") or mid.startswith(("z_bed_drive_", "z_rod_brg_")):
         return "bed_support", "Bed Support & Z Arms"
+    if bay.startswith("flatpack_") or mid.startswith(("bay_flatpack_", "flatpack_")):
+        return "frame_bracing", "Frame Flat-Pack Bracing"
     if bay == "top_brace" or mid.startswith(("bay_top_brace", "top_brace")):
         return "top_brace", "Top Open-Center Brace"
     if bay == "front_brace" or mid.startswith(("bay_front_brace", "front_brace")):
