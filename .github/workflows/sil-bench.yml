@@ -28,20 +28,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PrintSim
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: printsim
 
       - name: Checkout Kalico (optional cross-repo SIL/FIL target)
         if: ${{ inputs.kalico_ref != '' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ inputs.kalico_repo }}
           ref: ${{ inputs.kalico_ref }}
           path: kalico
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2; setup-uv publishes no major tags
         with:
           enable-cache: true
           python-version: "3.12"

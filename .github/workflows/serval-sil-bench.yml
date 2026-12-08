@@ -41,10 +41,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PrintSim
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up uv (Python 3.11)
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2; setup-uv publishes no major tags
         with:
           enable-cache: true
           python-version: "3.11"
@@ -102,7 +102,7 @@ jobs:
 
       - name: Upload Serval SIL HTML report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: serval-sil-report
           path: /tmp/serval_sil_report.html
