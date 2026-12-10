@@ -767,6 +767,8 @@ def test_trident_2020_t_subframe_elevation_alignment_and_zero_bed_clipping() -> 
             "bed_arm_r",
             "bed_subframe_fl",
             "bed_subframe_fr",
+            "bed_subframe_fl_ext",
+            "bed_subframe_fr_ext",
             "bed_subframe_spine_f",
             "bed_subframe_spine_r",
         }

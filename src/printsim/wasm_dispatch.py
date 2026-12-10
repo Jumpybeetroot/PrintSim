@@ -443,6 +443,7 @@ def dispatch_api_request(
                 panel_mesh_n=int(payload.get("panel_mesh_n", 3)),
                 bed_mesh_n=int(payload.get("bed_mesh_n", 8)),
                 accel_override_mm_s2=payload.get("accel_override_mm_s2"),
+                position_ref=str(payload.get("position_ref", "gantry")),
             )
             out = report.to_dict(
                 include_toolpath_segments=bool(payload.get("include_toolpath_segments", True))
@@ -498,6 +499,7 @@ def dispatch_api_request(
                 deep_mesh_n=int(payload.get("deep_mesh_n", 8)),
                 deep_bed_mesh_n=int(payload.get("deep_bed_mesh_n", 16)),
                 progress_cb=_PROGRESS_CALLBACK,
+                position_ref=str(payload.get("position_ref", "gantry")),
             )
             deep_sim = res.get("deep_simulation")
             if isinstance(deep_sim, dict):

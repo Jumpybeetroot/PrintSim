@@ -610,11 +610,17 @@ def _xy_joint_diagnostics(spec: PrinterSpec, assembly: AssemblyModel) -> list[st
     settings = opt["settings"]
     target_g = float(opt["dressed_pair_mass_g"])
     dressed_g = float(assembly.y_carriage_joints_mass_kg) * 1e3
-    out = [
-        f"XY-joints: {opt['short_name']} at {dressed_g:.1f} g dressed per pair ({opt['verification']} mass). "
-        "No CAD or stiffness measurement is published for them, so XY-station stiffness is still the kit's "
-        "CAD joint; the maker states they are not designed for torsional loads and need a balanced toolhead."
-    ]
+    if opt.get("stiffness_model") == "baked_cad":
+        out = [
+            f"XY-joints: {opt['short_name']} at {dressed_g:.1f} g dressed per pair ({opt['verification']} mass), "
+            "modeled with baked explicit bolted-contact CAD FEA superelements."
+        ]
+    else:
+        out = [
+            f"XY-joints: {opt['short_name']} at {dressed_g:.1f} g dressed per pair ({opt['verification']} mass). "
+            "No CAD or stiffness measurement is published for them, so XY-station stiffness is still the kit's "
+            "CAD joint; the maker states they are not designed for torsional loads and need a balanced toolhead."
+        ]
     if spec.gantry.y_rail_profile != settings["y_rail_profile"] or abs(dressed_g - target_g) > 1.0:
         out.append(
             f"XY-joints: spec does not match {opt['short_name']} as weighed ({target_g:.1f} g dressed on "
@@ -1837,6 +1843,7 @@ def evaluate_printer(
     fine_detail_speed_mm_s: float = 300.0,
     part_fields: bool = True,
     minimum_cruise_ratio: float = 0.0,
+    position_ref: str = "gantry",
 ) -> SimulationReport:
     """Run the full multiphysics simulation suite on a PrinterSpec.
 
@@ -1856,6 +1863,7 @@ def evaluate_printer(
         spec,
         toolhead_rel_pos=toolhead_rel_pos,
         panel_mesh_n=panel_mesh_n,
+        position_ref=position_ref,
     )
     collision = check_frame_clearance(assembly)
     # Assemble K/M and element blocks once; static, modal, and sensitivity solves share them
@@ -2130,6 +2138,7 @@ def verify_printer_deep(
     deep_mesh_n: int = 8,
     deep_bed_mesh_n: int = 16,
     progress_cb: Callable[[int, int, str], None] | None = None,
+    position_ref: str = "gantry",
 ) -> dict:
     """Compare balanced interactive 3x3/8x8 FEA vs maximum-accuracy 8x8/16x16 verification."""
     fast_n = 3
@@ -2148,6 +2157,7 @@ def verify_printer_deep(
         filament_id=filament_id,
         panel_mesh_n=fast_n,
         bed_mesh_n=fast_bed_n,
+        position_ref=position_ref,
     )
     fast_ms = (time.perf_counter() - t0) * 1000.0
 
@@ -2162,6 +2172,7 @@ def verify_printer_deep(
         filament_id=filament_id,
         panel_mesh_n=deep_n,
         bed_mesh_n=deep_bed_n,
+        position_ref=position_ref,
     )
     deep_ms = (time.perf_counter() - t1) * 1000.0
 

@@ -1,0 +1,348 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_apex_f1_ti_xy_right",
+  "name": "Apex F1 SLM Ti-6Al-4V Monolithic XY-Joint (Monolith 9mm \u00b7 Hollow 7075 Shafts) Right",
+  "source_cad": "beat_dderg_final/apex_f1_ti_37g/right_assembly.stl",
+  "source_url": "local://300mm-Trident/cad/beat_dderg_final_winners.py",
+  "baked_at": "2026-12-09T06:50:30Z",
+  "reference_material_id": "slm_ti6al4v",
+  "reference_youngs_modulus_pa": 110000000000.0,
+  "reference_density_kg_m3": 4410.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": false,
+  "element_type": "Tet4",
+  "num_vertices": 17527,
+  "num_elements": 53185,
+  "num_dofs": 52581,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.014616,
+  "mass_kg": 0.01979,
+  "com_mm": [
+    -32.49,
+    -9.0798,
+    -0.0148
+  ],
+  "port0_mm": [
+    -18.0,
+    -18.5,
+    0.0
+  ],
+  "port1_mm": [
+    -45.0,
+    0.0,
+    0.0
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 16022.95,
+    "ky": 4444.994,
+    "kz": 4361.168
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 9325.271,
+    "kry": 4541.248,
+    "krz": 1995.567
+  },
+  "fixed_interface_freqs_hz": [
+    4567.42,
+    4579.94,
+    10405.04,
+    10455.94,
+    15161.85,
+    15184.77
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 21982,
+  "visual_bytes": 850596,
+  "cad_trust_pct": 90,
+  "subparts": [
+    {
+      "id": "Apex_F1_Ti6Al4V_Monolithic",
+      "name": "Apex F1 Ti6Al4V Monolithic",
+      "material_id": "slm_ti6al4v",
+      "mass_g": 19.79,
+      "com_mm": [
+        -32.49,
+        -9.08,
+        -0.01
+      ],
+      "num_elements": 53185
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        -32.41,
+        -8.0,
+        0.0
+      ],
+      "num_elements": 0
+    }
+  ],
+  "source_hash": "8a1c45f5d05343fc2b6a0e95bdf51944b80f6f4ceeefaf07538207e883b01ae2",
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "Apex_F1_Ti6Al4V_Monolithic": {
+        "nodes": 17527,
+        "elements": 53185,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 19.79,
+        "solid_mass_g": 20.27,
+        "surface_roughness_um": 10.0
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M3_MGN9H@[-22,-8,-7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "Apex_F1_Ti6Al4V_Monolithic"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Ti6Al4V_Monolithic",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 534864.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Apex_F1_Ti6Al4V_Monolithic",
+          "to": "port0",
+          "length_mm": 5.9
+        }
+      },
+      {
+        "bolt": "M3_MGN9H@[-22,-8,7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "Apex_F1_Ti6Al4V_Monolithic"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Ti6Al4V_Monolithic",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 534864.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Apex_F1_Ti6Al4V_Monolithic",
+          "to": "port0",
+          "length_mm": 5.9
+        }
+      },
+      {
+        "bolt": "M3_MGN9H@[-22,-24,-7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "Apex_F1_Ti6Al4V_Monolithic"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Ti6Al4V_Monolithic",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 534864.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Apex_F1_Ti6Al4V_Monolithic",
+          "to": "port0",
+          "length_mm": 5.9
+        }
+      },
+      {
+        "bolt": "M3_MGN9H@[-22,-24,7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "Apex_F1_Ti6Al4V_Monolithic"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Ti6Al4V_Monolithic",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 534864.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Apex_F1_Ti6Al4V_Monolithic",
+          "to": "port0",
+          "length_mm": 5.9
+        }
+      },
+      {
+        "bolt": "M5_Top@[-37.0,0,13.8]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Ti6Al4V_Monolithic"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Ti6Al4V_Monolithic",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 7.0,
+            "k_normal_n_per_mm": 617150.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Ti6Al4V_Monolithic",
+          "to": "port1",
+          "length_mm": 9.6
+        }
+      },
+      {
+        "bolt": "M5_Bot@[-37.0,0,-13.8]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Ti6Al4V_Monolithic"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Ti6Al4V_Monolithic",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 7.0,
+            "k_normal_n_per_mm": 617150.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Ti6Al4V_Monolithic",
+          "to": "port1",
+          "length_mm": 9.6
+        }
+      },
+      {
+        "bolt": "M5_Top@[-52.5,0,13.8]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Ti6Al4V_Monolithic"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Ti6Al4V_Monolithic",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 7.0,
+            "k_normal_n_per_mm": 617150.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Ti6Al4V_Monolithic",
+          "to": "port1",
+          "length_mm": 9.6
+        }
+      },
+      {
+        "bolt": "M5_Bot@[-52.5,0,-13.8]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Ti6Al4V_Monolithic"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Ti6Al4V_Monolithic",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 7.0,
+            "k_normal_n_per_mm": 617150.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Ti6Al4V_Monolithic",
+          "to": "port1",
+          "length_mm": 9.6
+        }
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 0.75,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 2167.0,
+      "torque_nm_by_d_mm": {
+        "3.0": 1.3,
+        "4.0": 3.0,
+        "5.0": 2.5
+      },
+      "preload_n_by_d_mm": {
+        "3.0": 2167.0,
+        "4.0": 3750.0,
+        "5.0": 2500.0
+      },
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    }
+  },
+  "pulleys": [
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        -36.75,
+        -31.74,
+        7.0
+      ],
+      "outer_r_mm": 6.51,
+      "pitch_r_mm": 6.886,
+      "contact": "smooth",
+      "plane": "upper",
+      "id": "xy_joint_idler_0"
+    },
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        -32.5,
+        -18.5,
+        -6.75
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "xy_joint_idler_1"
+    }
+  ]
+}

@@ -131,10 +131,13 @@ def _apply_z_guideway(
 def _trident_bed_y_layout_m(spec: PrinterSpec) -> tuple[float, float, float] | None:
     """Return official Voron Trident ``(bed_center_y_m, y_front_bar_m, y_rear_mount_m)``.
 
-    In official ``trident_assembly.step``, the front 2020 bed extrusion is collinear with the
-    left/right ``voron_trident_bed_arm`` port1 datum at ``Y = 68 mm`` while preserving the exact
-    ``±0.375 * bed_y`` mount stance matching the 9x9 MITC4 bed plate FEM anchors. Returns ``None``
-    for non-Trident or compact frames that fall back to centered ``d * 0.5`` placement.
+    In official ``trident_assembly.step``, the front GE5C bed-arm tips sit at ``Y = 68 mm`` from
+    the front column centreline and the rear GE5C bed-arm tip sits at ``Y = d_cl - 90 mm`` from
+    the rear column centreline. Centering the bed between those two Z-arm datums places
+    ``bed_center_y = 0.5 * d_cl - 11 mm`` (49 mm front gap / 71 mm rear gap on stock 250/300/350
+    Trident frames) while preserving the exact ``±0.375 * bed_y`` mount stance matching the 9x9
+    MITC4 bed plate FEM anchors. Returns ``None`` for non-Trident or compact frames that fall back
+    to centered ``d * 0.5`` placement.
     """
     if (
         spec.architecture != "corexy"
@@ -142,12 +145,18 @@ def _trident_bed_y_layout_m(spec: PrinterSpec) -> tuple[float, float, float] | N
         or spec.effective_bed_subframe_style != "trident_t_subframe"
     ):
         return None
-    d_m = float(spec.frame.depth_mm) * 1e-3
+    from printsim.geometry.builder import corexy_frame_centerlines_m
+
+    _, d_cl, _ = corexy_frame_centerlines_m(spec)
     by_m = float(spec.bed.size_mm[1]) * 1e-3
-    y_f = 0.068
-    y_bc = y_f + 0.375 * by_m
+    y_arm_f = 0.068
+    y_arm_r = d_cl - 0.090
+    if y_arm_r <= y_arm_f + 0.10:
+        return None
+    y_bc = 0.5 * (y_arm_f + y_arm_r)
+    y_f = y_bc - 0.375 * by_m
     y_r = y_bc + 0.375 * by_m
-    if by_m < 0.18 or (y_bc - 0.5 * by_m) < 0.015 or (y_bc + 0.5 * by_m) > (d_m - 0.055):
+    if by_m < 0.18 or (y_bc - 0.5 * by_m) < 0.020 or (y_bc + 0.5 * by_m) > (d_cl - 0.035):
         return None
     return y_bc, y_f, y_r
 

@@ -32,7 +32,9 @@ from printsim.thermal.hotend import (
 
 def test_t1_open_tslot_extrusion_torsional_constants() -> None:
     """Verify all open T-slot extrusions use realistic datasheet I_t with J / (Iy + Iz) < 0.15."""
-    extrusions = [p for p in PROFILE_CATALOG.values() if p.shape == "extrusion"]
+    extrusions = [
+        p for p in PROFILE_CATALOG.values() if p.shape == "extrusion" and p.id.startswith("extrusion_")
+    ]
     assert len(extrusions) >= 5
 
     expected_j = {

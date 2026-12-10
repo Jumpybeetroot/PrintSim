@@ -25,7 +25,9 @@ if TYPE_CHECKING:
 
 
 def _build_delta(
-    spec: PrinterSpec, toolhead_rel_pos: tuple[float, float, float]
+    spec: PrinterSpec,
+    toolhead_rel_pos: tuple[float, float, float],
+    position_ref: str = "gantry",
 ) -> AssemblyModel:
     """Build a 3D FEA structural assembly for a 3-tower parallel-arm Delta printer."""
     from printsim.geometry import builder as _b
@@ -35,7 +37,16 @@ def _build_delta(
     d = spec.frame.depth_mm * 1e-3
     h = max(spec.frame.height_mm * 1e-3 - fr_prof.height_m, 0.08)
     bx, by, bz = np.array(spec.kinematics.build_volume_mm) * 1e-3
-    _, _, w_rel = np.clip(toolhead_rel_pos, 0.1, 0.8)
+    use_nozzle_ref = position_ref == "nozzle"
+    if use_nozzle_ref:
+        u, v, w_rel = np.clip(toolhead_rel_pos, 0.0, 1.0)
+    else:
+        _, _, w_rel = np.clip(toolhead_rel_pos, 0.1, 0.8)
+        u, v = 0.5, 0.5
+    from printsim.geometry._builder_toolhead import resolve_nozzle_offset_m
+
+    noz_off = resolve_nozzle_offset_m(spec)
+    nozzle_drop_m = max(0.020, -float(noz_off[2]))
 
     r_eff = 0.030  # 30 mm effector rod pivot radius
     r_car = 0.015  # 15 mm inward carriage rod pivot offset from tower axis
@@ -48,11 +59,47 @@ def _build_delta(
     cx = max(r_tower, 0.5 * w)
     cy = max(r_tower, 0.5 * d)
     angles = [math.radians(90.0), math.radians(210.0), math.radians(330.0)]
-    dz_car = math.sqrt(max(arm_len**2 - r_delta**2, 1e-4))
-    z_eff_min = 0.06
-    z_eff_max = max(z_eff_min + 0.01, h - 0.05 - dz_car)
-    z_effector = float(np.clip(0.08 + w_rel * min(bz, h * 0.55), z_eff_min, z_eff_max))
-    z_car = min(h - 0.04, z_effector + dz_car)
+
+    # Target nozzle XY on circular bed (radially clamped to build radius for physical kinematics)
+    r_bed = 0.5 * min(bx, by)
+    dx_noz_req = (float(u) - 0.5) * bx if use_nozzle_ref else 0.0
+    dy_noz_req = (float(v) - 0.5) * by if use_nozzle_ref else 0.0
+    r_req = math.hypot(dx_noz_req, dy_noz_req)
+    # Keep effector well inside arm reach (arm_len - 20 mm) so every tower IK stays real
+    r_limit = min(r_bed, max(arm_len - r_delta - 0.020, 0.01))
+    if r_req > r_limit and r_req > 1e-9:
+        scale_r = r_limit / r_req
+        dx_noz = dx_noz_req * scale_r
+        dy_noz = dy_noz_req * scale_r
+    else:
+        dx_noz = dx_noz_req
+        dy_noz = dy_noz_req
+    x_eff = cx + dx_noz - (float(noz_off[0]) if use_nozzle_ref else 0.0)
+    y_eff = cy + dy_noz - (float(noz_off[1]) if use_nozzle_ref else 0.0)
+
+    dz_car_center = math.sqrt(max(arm_len**2 - r_delta**2, 1e-4))
+    t_bed_m = float(spec.bed.plate_thickness_mm) * 1e-3
+    z_bed_top = 0.06 + 0.5 * t_bed_m
+    # Per-tower IK dz relative to effector at (x_eff, y_eff)
+    tower_dz: list[float] = []
+    for ang in angles:
+        er_x, er_y = math.cos(ang), math.sin(ang)
+        # Horizontal distance between tower carriage pivot and effector pivot
+        tx = cx + (r_tower - r_car) * er_x
+        ty = cy + (r_tower - r_car) * er_y
+        ex_c = x_eff + r_eff * er_x
+        ey_c = y_eff + r_eff * er_y
+        horiz_sq = (tx - ex_c) ** 2 + (ty - ey_c) ** 2
+        tower_dz.append(math.sqrt(max(arm_len**2 - horiz_sq, 1e-4)))
+    max_dz = max(tower_dz) if tower_dz else dz_car_center
+    if use_nozzle_ref:
+        z_eff_min = max(0.06, z_bed_top + nozzle_drop_m)
+        z_eff_max = max(z_eff_min + 0.01, h - 0.04 - max_dz)
+        z_effector = float(np.clip(z_bed_top + nozzle_drop_m + float(w_rel) * bz, z_eff_min, z_eff_max))
+    else:
+        z_eff_min = 0.06
+        z_eff_max = max(z_eff_min + 0.01, h - 0.05 - dz_car_center)
+        z_effector = float(np.clip(0.08 + float(w_rel) * min(bz, h * 0.55), z_eff_min, z_eff_max))
 
     motor_kg = spec.kinematics.xy_stepper.motor_mass_g * 1e-3
     toolhead_kg = _b._effective_toolhead_mass_kg(spec)
@@ -66,6 +113,7 @@ def _build_delta(
         et_x, et_y = -er_y, er_x
         px = cx + r_tower * er_x
         py = cy + r_tower * er_y
+        z_car_i = min(h - 0.03, max(0.05, z_effector + tower_dz[i]))
         nodes.append(
             _b.StructuralNode(
                 f"b_{i}", np.array([px, py, 0.0]), fixed=True, lumped_mass_kg=motor_kg, role="foot"
@@ -73,7 +121,7 @@ def _build_delta(
         )
         nodes.append(
             _b.StructuralNode(
-                f"c_{i}", np.array([px, py, z_car]), lumped_mass_kg=car_kg, role="gantry"
+                f"c_{i}", np.array([px, py, z_car_i]), lumped_mass_kg=car_kg, role="gantry"
             )
         )
         nodes.append(_b.StructuralNode(f"t_{i}", np.array([px, py, h]), role="frame"))
@@ -81,10 +129,10 @@ def _build_delta(
             lat = s_sign * pair_half_spacing
             cx_p = cx + (r_tower - r_car) * er_x + lat * et_x
             cy_p = cy + (r_tower - r_car) * er_y + lat * et_y
-            ex_p = cx + r_eff * er_x + lat * et_x
-            ey_p = cy + r_eff * er_y + lat * et_y
+            ex_p = x_eff + r_eff * er_x + lat * et_x
+            ey_p = y_eff + r_eff * er_y + lat * et_y
             nodes.append(
-                _b.StructuralNode(f"c_{i}_{side}", np.array([cx_p, cy_p, z_car]), role="gantry")
+                _b.StructuralNode(f"c_{i}_{side}", np.array([cx_p, cy_p, z_car_i]), role="gantry")
             )
             nodes.append(
                 _b.StructuralNode(
@@ -95,7 +143,7 @@ def _build_delta(
     nodes.append(
         _b.StructuralNode(
             "toolhead",
-            np.array([cx, cy, z_effector]),
+            np.array([x_eff, y_eff, z_effector]),
             lumped_mass_kg=toolhead_kg,
             role="toolhead",
         )
@@ -283,6 +331,9 @@ def _build_delta(
         gantry_node_ids=["c_0", "c_1", "c_2", "toolhead"],
         bed_center_m=bed_center,
         build_origin_m=np.array([cx - bx * 0.5, cy - by * 0.5, 0.06]),
+        requested_gantry_xy_m=(cx + dx_noz_req - float(noz_off[0]), cy + dy_noz_req - float(noz_off[1])),
+        requested_nozzle_world_m=(cx + dx_noz_req, cy + dy_noz_req, z_bed_top + float(w_rel) * bz),
+        nozzle_offset_actual_m=(float(noz_off[0]), float(noz_off[1]), float(noz_off[2])),
         x_moving_mass_kg=eff_mass + bkt_delta_kg,
         y_moving_mass_kg=eff_mass + bkt_delta_kg,
         y_carriage_joints_mass_kg=spec.gantry.carriage_mass_g * 1e-3 + bkt_delta_kg,

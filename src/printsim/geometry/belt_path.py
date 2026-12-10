@@ -488,8 +488,8 @@ def corexy_belt_layout(
     w, d, _ = corexy_frame_centerlines_m(spec)
     bx, by, _ = [float(v) * 1e-3 for v in spec.kinematics.build_volume_mm]
     rel = getattr(assembly, "toolhead_rel_pos", (0.5, 0.5, 0.5))
-    u = float(min(max(rel[0], 0.05), 0.95))
-    v = float(min(max(rel[1], 0.05), 0.95))
+    u = float(min(max(rel[0], 0.0), 1.0))
+    v = float(min(max(rel[1], 0.0), 1.0))
     orig_x = 0.5 * (w - bx)
     orig_y = 0.5 * (d - by)
     nodes_map = (

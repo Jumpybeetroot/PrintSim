@@ -2419,6 +2419,21 @@ def toolhead_offsets_on_actual_mount_m(spec: PrinterSpec) -> tuple[np.ndarray, n
     return rel[0] + pivot_actual, rel[1] + pivot_actual
 
 
+def resolve_nozzle_offset_m(spec: PrinterSpec) -> np.ndarray:
+    """Return the exact ``(dx, dy, dz)`` offset (m) from the X-beam / effector node to ``nozzle_tip``.
+
+    Includes both rail-mount adaptation (``toolhead_offsets_on_actual_mount_m``) and any Z-probe
+    forward Y-shift (e.g., Voron Tap carriage spacer) so positioning logic matches
+    ``_attach_toolhead_cog_and_nozzle`` to the micrometer.
+    """
+    _, noz_off = toolhead_offsets_on_actual_mount_m(spec)
+    noz = np.array(noz_off, dtype=float)
+    if spec.architecture != "delta":
+        probe_cfg = resolve_z_probe(spec)
+        noz[1] += float(probe_cfg["cog_y_shift_mm"]) * 1e-3
+    return noz
+
+
 def toolhead_visual_placement(spec: PrinterSpec) -> dict[str, object] | None:
     """Where the Studio draws a CAD toolhead and its hotend, as vectors (mm) from the X-beam axis node.
 

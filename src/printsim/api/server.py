@@ -156,6 +156,7 @@ class SimulateRequest(BaseModel):
     gcode_text: str | None = None
     filament_id: str = "pla"
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
+    position_ref: str = "gantry"
     include_toolpath_segments: bool = True
     record_studio_session: bool = Field(
         True, description="Publish this run to the live Studio session. Disable for what-if previews."
@@ -184,6 +185,7 @@ class DeepVerifyRequest(BaseModel):
     gcode_text: str | None = None
     filament_id: str = "pla"
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
+    position_ref: str = "gantry"
     deep_mesh_n: int = Field(8, ge=4, le=10)
     deep_bed_mesh_n: int = Field(16, ge=8, le=20)
 
@@ -910,6 +912,7 @@ def create_app() -> FastAPI:
             spec.model_dump_json(),
             req.gcode_text,
             tuple(float(v) for v in req.toolhead_rel_pos),
+            str(req.position_ref),
             str(req.filament_id),
             int(req.panel_mesh_n),
             int(req.bed_mesh_n),
@@ -941,6 +944,7 @@ def create_app() -> FastAPI:
                 panel_mesh_n=req.panel_mesh_n,
                 bed_mesh_n=req.bed_mesh_n,
                 accel_override_mm_s2=req.accel_override_mm_s2,
+                position_ref=req.position_ref,
             )
             payload = report.to_dict(include_toolpath_segments=req.include_toolpath_segments)
             payload["spec"] = spec.model_dump(mode="json")
@@ -1002,6 +1006,7 @@ def create_app() -> FastAPI:
                 deep_mesh_n=req.deep_mesh_n,
                 deep_bed_mesh_n=req.deep_bed_mesh_n,
                 progress_cb=progress_cb,
+                position_ref=req.position_ref,
             )
             deep_sim = result.get("deep_simulation")
             if isinstance(deep_sim, dict):

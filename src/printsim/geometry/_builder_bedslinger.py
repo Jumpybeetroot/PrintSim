@@ -20,7 +20,9 @@ if TYPE_CHECKING:
 
 
 def _build_cartesian_bedslinger(
-    spec: PrinterSpec, toolhead_rel_pos: tuple[float, float, float]
+    spec: PrinterSpec,
+    toolhead_rel_pos: tuple[float, float, float],
+    position_ref: str = "gantry",
 ) -> AssemblyModel:
     """Build a 3D FEA structural assembly for a Cartesian H-frame bedslinger printer."""
     from printsim.geometry import builder as _b
@@ -31,16 +33,41 @@ def _build_cartesian_bedslinger(
     d = max(spec.frame.depth_mm * 1e-3 - fr_prof.width_m, 0.08)
     h = max(spec.frame.height_mm * 1e-3 - fr_prof.height_m, 0.08)
     bx, by, bz = np.array(spec.kinematics.build_volume_mm) * 1e-3
-    u, v_rel, w_rel = np.clip(toolhead_rel_pos, 0.05, 0.95)
+    use_nozzle_ref = position_ref == "nozzle"
+    if use_nozzle_ref:
+        u, v_rel, w_rel = np.clip(toolhead_rel_pos, 0.0, 1.0)
+    else:
+        u, v_rel, w_rel = np.clip(toolhead_rel_pos, 0.05, 0.95)
+    from printsim.geometry._builder_toolhead import resolve_nozzle_offset_m
+
+    noz_off = resolve_nozzle_offset_m(spec)
+    nozzle_drop_m = max(0.020, -float(noz_off[2]))
 
     y_portal = d * 0.55
     orig_x = (w - bx) * 0.5
     orig_y = (d - by) * 0.5
     orig_z = 0.075
-    z_gantry = min(h - 0.06, orig_z + w_rel * bz)
-    x_tool = orig_x + u * bx
-    # Moving Y-bed slides along base Y rails to position build coord v_rel under stationary nozzle at y_portal
-    y_bed = float(np.clip(y_portal + (0.5 - v_rel) * by, 0.05, max(d - 0.05, 0.06)))
+    t_bed_m = float(spec.bed.plate_thickness_mm) * 1e-3
+    z_bed_top = orig_z + 0.5 * t_bed_m
+    if use_nozzle_ref:
+        z_gantry = float(np.clip(z_bed_top + nozzle_drop_m + float(w_rel) * bz, orig_z + 0.03, max(h - 0.04, orig_z + 0.04)))
+        x_nozzle_req = orig_x + float(u) * bx
+        x_tool_req = x_nozzle_req - float(noz_off[0])
+        x_eps = min(0.025, 0.12 * w)
+        x_tool = float(np.clip(x_tool_req, x_eps, max(x_eps + 1e-3, w - x_eps)))
+        # Moving Y-bed slides along base Y rails to position build coord v_rel under stationary nozzle
+        # at y_nozzle = y_portal + noz_off[1] (nozzle sticks forward in -Y of the X-beam portal).
+        y_nozzle = y_portal + float(noz_off[1])
+        y_bed_req = y_nozzle + (0.5 - float(v_rel)) * by
+        y_bed = float(np.clip(y_bed_req, 0.03, max(d - 0.03, 0.04)))
+    else:
+        z_gantry = min(h - 0.06, orig_z + float(w_rel) * bz)
+        x_tool = orig_x + float(u) * bx
+        x_tool_req = x_tool
+        x_nozzle_req = x_tool + float(noz_off[0])
+        y_nozzle = y_portal + float(noz_off[1])
+        y_bed_req = y_portal + (0.5 - float(v_rel)) * by
+        y_bed = float(np.clip(y_bed_req, 0.05, max(d - 0.05, 0.06)))
 
     lm = spec.gantry.linear_motor
     x_linear = spec.gantry.x_drive_kind == "linear_motor"
@@ -354,6 +381,9 @@ def _build_cartesian_bedslinger(
         gantry_node_ids=["z_l", "toolhead", "z_r"],
         bed_center_m=bed_center,
         build_origin_m=np.array([orig_x, orig_y, orig_z]),
+        requested_gantry_xy_m=(x_tool_req, y_bed_req),
+        requested_nozzle_world_m=(x_nozzle_req, y_nozzle, z_bed_top + float(w_rel) * bz),
+        nozzle_offset_actual_m=(float(noz_off[0]), float(noz_off[1]), float(noz_off[2])),
         x_moving_mass_kg=x_moving,
         y_moving_mass_kg=y_moving,
         x_beam_mass_kg=x_beam_mass,

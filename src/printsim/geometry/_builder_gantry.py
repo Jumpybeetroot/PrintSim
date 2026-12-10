@@ -1022,7 +1022,11 @@ def _resolve_cad_xy_joint_assets(spec: PrinterSpec) -> tuple[object, object] | N
     if kit_id == "procedural":
         return None
 
-    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG, resolve_gantry_kit_stations  # noqa: F401
+    from printsim.schema.printer import (  # noqa: F401
+        GANTRY_HARDWARE_KIT_CATALOG,
+        GANTRY_XY_JOINT_CATALOG,
+        resolve_gantry_kit_stations,
+    )
 
     stations = resolve_gantry_kit_stations(spec, kit_id)
     aid_l = stations.get("xy_left")
@@ -1042,7 +1046,8 @@ def _resolve_cad_xy_joint_assets(spec: PrinterSpec) -> tuple[object, object] | N
         return None
 
     chamber_c = float(spec.frame.chamber_temp_c)
-    bkt_mat_id = spec.gantry.bracket_material
+    xy_meta = GANTRY_XY_JOINT_CATALOG.get(spec.resolve_effective_gantry_xy_joints()) or {}
+    bkt_mat_id = str(xy_meta.get("material_id") or spec.gantry.bracket_material)
     ps_spec = getattr(spec, "print_settings", None)
     ps_l = (
         ps_spec.resolve_for_part(aid_l, "xy_joints", "gantry_brackets", "gantry")
@@ -2070,20 +2075,36 @@ def build_corexy_belt_routing_graph_3d(
         vs double-shear M5 bolt idlers, and Monolith press-fit live-shaft idlers) with exact
         3D wrap angles and upper/lower Z overhang lever arms.
     """
-    from printsim.geometry.builder import corexy_frame_centerlines_m
+    from printsim.geometry.builder import (
+        corexy_frame_centerlines_m,
+        corexy_gantry_xy_from_nozzle_rel,
+    )
 
     spec = assembly.spec
     nm = assembly.node_map
     w, d, h = corexy_frame_centerlines_m(spec)
     bx, by, _ = [float(v) * 1e-3 for v in spec.kinematics.build_volume_mm]
     rel_pos = getattr(assembly, "toolhead_rel_pos", (0.5, 0.5, 0.5))
-    u = float(min(max(rel_pos[0] if u_rel is None else u_rel, 0.05), 0.95))
-    v = float(min(max(rel_pos[1] if v_rel is None else v_rel, 0.05), 0.95))
-
-    orig_x = 0.5 * (w - bx)
-    orig_y = 0.5 * (d - by)
-    x_th = orig_x + u * bx
-    y_th = orig_y + v * by
+    use_nozzle_ref = (
+        getattr(assembly, "position_ref", "gantry") == "nozzle"
+        and u_rel is None
+        and v_rel is None
+    )
+    if use_nozzle_ref:
+        u = float(min(max(rel_pos[0], 0.0), 1.0))
+        v = float(min(max(rel_pos[1], 0.0), 1.0))
+        pose = corexy_gantry_xy_from_nozzle_rel(spec, u, v)
+        orig_x = pose["orig_x"]
+        orig_y = pose["orig_y"]
+        x_th = pose["x_tool"]
+        y_th = pose["y_gantry"]
+    else:
+        u = float(min(max(rel_pos[0] if u_rel is None else u_rel, 0.05), 0.95))
+        v = float(min(max(rel_pos[1] if v_rel is None else v_rel, 0.05), 0.95))
+        orig_x = 0.5 * (w - bx)
+        orig_y = 0.5 * (d - by)
+        x_th = orig_x + u * bx
+        y_th = orig_y + v * by
 
     z_g = (
         float(nm["y_rail_car_l"].position_m[2])
@@ -2175,19 +2196,28 @@ def build_corexy_belt_routing_graph_3d(
             else (0.5 * dz_belt if plane == "A" else 0.0)
         )
 
-        th_l = np.array([x_th - x_clamp, y_th, pz], dtype=float)
-        th_r = np.array([x_th + x_clamp, y_th, pz], dtype=float)
-        # Exact orthogonal 90-deg belt-tangent intersection at left/right XY-joint idlers
-        xy_lf = np.array([x_yrun_l, y_th, pz], dtype=float)
-        xy_lr = np.array([x_yrun_l, y_th, pz], dtype=float)
-        xy_rf = np.array([x_yrun_r, y_th, pz], dtype=float)
-        xy_rr = np.array([x_yrun_r, y_th, pz], dtype=float)
-
         # Inner pitch-tangent stations at front/rear corner pulleys (offset inboard by r_p along Y)
         y_tan_fl = min(float(p_fl[1]) + r_p, orig_y - 0.002)
         y_tan_fr = min(float(p_fr[1]) + r_p, orig_y - 0.002)
         y_tan_rl = max(float(p_rl[1]) - r_p, orig_y + by + 0.002)
         y_tan_rr = max(float(p_rr[1]) - r_p, orig_y + by + 0.002)
+
+        # Keep belt-span waypoints strictly inside corner pulley tangents even when a colliding
+        # nozzle pose pushes the carriage past a rear/front mount stop.
+        x_b_lo = x_yrun_l + x_clamp + 0.004
+        x_b_hi = max(x_b_lo + 0.002, x_yrun_r - x_clamp - 0.004)
+        y_b_lo = max(y_tan_fl, y_tan_fr) + 0.004
+        y_b_hi = max(y_b_lo + 0.002, min(y_tan_rl, y_tan_rr) - 0.004)
+        x_th_b = float(np.clip(x_th, x_b_lo, x_b_hi))
+        y_th_b = float(np.clip(y_th, y_b_lo, y_b_hi))
+
+        th_l = np.array([x_th_b - x_clamp, y_th_b, pz], dtype=float)
+        th_r = np.array([x_th_b + x_clamp, y_th_b, pz], dtype=float)
+        # Exact orthogonal 90-deg belt-tangent intersection at left/right XY-joint idlers
+        xy_lf = np.array([x_yrun_l, y_th_b, pz], dtype=float)
+        xy_lr = np.array([x_yrun_l, y_th_b, pz], dtype=float)
+        xy_rf = np.array([x_yrun_r, y_th_b, pz], dtype=float)
+        xy_rr = np.array([x_yrun_r, y_th_b, pz], dtype=float)
         c_fl = np.array([x_yrun_l, y_tan_fl, pz + dz_fl], dtype=float)
         c_fr = np.array([x_yrun_r, y_tan_fr, pz + dz_fr], dtype=float)
         c_rl = np.array([x_drive_rl, y_tan_rl, pz + dz_rl], dtype=float)

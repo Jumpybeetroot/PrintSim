@@ -668,6 +668,11 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # shaper_x max_accel shifts 53,900 -> 53,500 mm/s2 (-0.7 %), shaper_y / recommended max_accel
     # shifts 30,500 -> 30,200 mm/s2 (-1.0 %), max_cross_coupling_pct moves 21.03 -> 20.94 %, and
     # workspace_freq_{x,y} nudge +0.03..+0.07 Hz.
+    # Re-pinned 2026-12-10 after centering Voron Trident bed Y between the official CAD front
+    # (Y = 68 mm) and rear (Y = d_cl - 90 mm) Z-arm tips (bed_center_y 180.5 -> 209.0 mm on 300):
+    # shaper_x effective_freq_hz shifts 129.04 -> 130.11 Hz (+0.8 %), shaper_y stays 97.20 ->
+    # 97.18 Hz, max_cross_coupling_pct moves 20.94 -> 21.80 %, and real-machine Gold MAPE improves
+    # 5.75 -> 5.52 %.
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     _assert_snapshot_matches_baseline(_mismatch_snapshot(0.0), expected)
 

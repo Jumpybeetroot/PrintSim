@@ -1,0 +1,661 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_apex_f1_unibody_gen_al_left",
+  "name": "Apex F1 Generative Monocoque Unibody AlSi10Mg (131 g) Left",
+  "source_cad": "cad/exports/unibody_gantry_exp/track2_gen_winner_al_nominal_H7.stl",
+  "source_url": "local://300mm-Trident/cad/exports/unibody_gantry_exp/track2_gen_winner_al_nominal_H7.stl",
+  "baked_at": "2026-12-10T02:27:14Z",
+  "reference_material_id": "slm_aluminum",
+  "reference_youngs_modulus_pa": 68000000000.0,
+  "reference_density_kg_m3": 2670.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": false,
+  "element_type": "Tet4",
+  "num_vertices": 30325,
+  "num_elements": 93345,
+  "num_dofs": 90975,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.015985,
+  "mass_kg": 0.021029,
+  "com_mm": [
+    38.0205,
+    -8.916,
+    -0.0263
+  ],
+  "port0_mm": [
+    18.0,
+    -18.5,
+    0.0
+  ],
+  "port1_mm": [
+    45.0,
+    0.0,
+    0.0
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 10988.067,
+    "ky": 4709.455,
+    "kz": 1722.094
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 6838.791,
+    "kry": 4713.713,
+    "krz": 1967.745
+  },
+  "fixed_interface_freqs_hz": [
+    4803.71,
+    4883.4,
+    14074.96,
+    14227.64,
+    16854.09,
+    16893.78
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 21982,
+  "visual_bytes": 851192,
+  "cad_trust_pct": 90,
+  "subparts": [
+    {
+      "id": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+      "name": "Apex F1 Unibody Genmonocoque Alsi10Mg",
+      "material_id": "slm_aluminum",
+      "mass_g": 21.03,
+      "com_mm": [
+        38.02,
+        -8.92,
+        -0.03
+      ],
+      "num_elements": 93345
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        42.0,
+        -1.63,
+        0.0
+      ],
+      "num_elements": 0
+    }
+  ],
+  "source_hash": "e16efa2d7c3e2eb9f6d5b7784e1ef63e788b11bc8c802ea96d93ff2f0f29013b",
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "Apex_F1_Unibody_GenMonocoque_AlSi10Mg": {
+        "nodes": 30325,
+        "elements": 93345,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 21.03,
+        "solid_mass_g": 22.23,
+        "surface_roughness_um": 12.5
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M3_MGN9H@[22,-8,-7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port0",
+          "length_mm": 5.8
+        }
+      },
+      {
+        "bolt": "M3_MGN9H@[22,-8,7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port0",
+          "length_mm": 5.8
+        }
+      },
+      {
+        "bolt": "M3_MGN9H@[22,-24,-7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port0",
+          "length_mm": 5.8
+        }
+      },
+      {
+        "bolt": "M3_MGN9H@[22,-24,7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port0",
+          "length_mm": 5.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[-8.5,+0]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 17.0,
+            "cone_radius_mm": 14.81,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 11.2
+        }
+      },
+      {
+        "bolt": "MonoWeld@[-8.5,+15]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 17.0,
+            "cone_radius_mm": 14.81,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 15.2
+        }
+      },
+      {
+        "bolt": "MonoWeld@[-8.5,-15]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 17.0,
+            "cone_radius_mm": 14.81,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 15.2
+        }
+      },
+      {
+        "bolt": "MonoWeld@[-2.0,+16]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 16.0,
+            "cone_radius_mm": 14.24,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 16.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[-2.0,-16]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 16.0,
+            "cone_radius_mm": 14.24,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 16.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+4.5,+16]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 16.0,
+            "cone_radius_mm": 14.24,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 16.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+4.5,-16]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 16.5,
+            "cone_radius_mm": 14.53,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 16.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+6.0,+13]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 17.0,
+            "cone_radius_mm": 14.81,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 15.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+6.0,-13]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 17.0,
+            "cone_radius_mm": 14.81,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 15.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+6.0,+6]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 8.0,
+            "cone_radius_mm": 9.62,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 14.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+6.0,-6]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 8.0,
+            "cone_radius_mm": 9.62,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 15.2
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+8.0,+15]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 17.0,
+            "cone_radius_mm": 14.81,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 16.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+8.0,-15]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 17.0,
+            "cone_radius_mm": 14.81,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 16.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+8.0,+0]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 14.5,
+            "cone_radius_mm": 13.37,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 15.2
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+2.0,+9]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 8.0,
+            "cone_radius_mm": 9.62,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 10.8
+        }
+      },
+      {
+        "bolt": "MonoWeld@[+2.0,-9]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "Apex_F1_Unibody_GenMonocoque_AlSi10Mg"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+              "port1"
+            ],
+            "s_mm": 8.0,
+            "cone_radius_mm": 9.62,
+            "k_normal_n_per_mm": 495954.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Apex_F1_Unibody_GenMonocoque_AlSi10Mg",
+          "to": "port1",
+          "length_mm": 10.8
+        }
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 1.1,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 2167.0,
+      "torque_nm_by_d_mm": {
+        "3.0": 1.3,
+        "4.0": 3.0,
+        "5.0": 2.5
+      },
+      "preload_n_by_d_mm": {
+        "3.0": 2167.0,
+        "4.0": 3750.0,
+        "5.0": 2500.0
+      },
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    }
+  },
+  "pulleys": [
+    {
+      "role": "idler",
+      "xyz_mm": [
+        32.5,
+        -18.5,
+        6.75
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "upper",
+      "id": "idler_0"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        36.75,
+        -31.74,
+        -7.0
+      ],
+      "outer_r_mm": 6.51,
+      "pitch_r_mm": 6.886,
+      "contact": "smooth",
+      "plane": "lower",
+      "id": "idler_1"
+    }
+  ]
+}

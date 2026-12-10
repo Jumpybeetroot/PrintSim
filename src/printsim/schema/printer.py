@@ -120,6 +120,13 @@ GantryXYJointType = Literal[
     "kit",
     "dderg_milled_mgn9h_ti",
     "dderg_milled_mgn9h_ldo_shaft",
+    "slm_ti_organic_mgn9h",
+    "apex_f1_al_mono_mgn9h",
+    "apex_f1_ti_mono_mgn9h",
+    "apex_f1_al_split_mgn9h",
+    "apex_f1_ti_split_mgn9h",
+    "apex_f1_unibody_simp_al_mgn9h",
+    "apex_f1_unibody_gen_al_mgn9h",
 ]
 ChamberHeaterType = Literal["none", "monolith_100w_ptc", "qidi_plus4_400w_ptc", "monolith_500w_ptc"]
 CpapBlowerType = Literal["none", "ws7040_24v", "wm9290_24v", "wm7575_220vac"]
@@ -4119,6 +4126,17 @@ def resolve_gantry_kit_stations(spec: Any, kit_id: str | None = None) -> dict[st
         for key, aid in variants.items():
             if has_hardware_asset("gantry_brackets", aid):
                 stations[key] = aid
+    # Aftermarket XY-joint option with its own baked CAD superelement & visual GLB overrides xy_left/xy_right.
+    xy_joint_id = spec.resolve_effective_gantry_xy_joints()
+    xy_stations = (GANTRY_XY_JOINT_CATALOG.get(xy_joint_id) or {}).get("stations") or {}
+    if xy_stations:
+        try:
+            from printsim.cad_assets.registry import has_hardware_asset
+        except ImportError:  # pragma: no cover
+            return stations
+        for key, aid in xy_stations.items():
+            if has_hardware_asset("gantry_brackets", aid):
+                stations[key] = aid
     return stations
 
 
@@ -4216,6 +4234,308 @@ GANTRY_XY_JOINT_CATALOG: dict[str, dict[str, Any]] = {
             "25.2 g LDO MGN9H carriage, summed rather than weighed together; +7.6 g X-beam fasteners = 148.8 g "
             "dressed. The maker recommends hollow shafts over the steel LDO ones and asks for 0.2 mm between "
             "pulley and bearing. Same stiffness stand-in and torsional-load caveat as the Ti-shaft build."
+        ),
+    },
+    "slm_ti_organic_mgn9h": {
+        "id": "slm_ti_organic_mgn9h",
+        "name": "SLM Ti-6Al-4V Organic Generative XY-Joints (MGN9H · LDO Hardware)",
+        "short_name": "SLM Ti Organic (48 g)",
+        "description": (
+            "3D topology-optimized organic SLM Ti-6Al-4V XY-joints (48.2 g/pair body mass) for the "
+            "Monolith 9/10 mm gantry on MGN9H Y carriages, reusing 100% of the LDO kit pulleys, "
+            "bearings, shafts, and M3x30 smooth-idler standoffs."
+        ),
+        "compatible_kits": ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+        "joint_mass_g": 54.0,
+        "y_carriage_block_mass_g": 25.2,
+        "pair_mass_g": 158.4,
+        "x_beam_fastener_mass_g": 8.2,
+        "dressed_pair_mass_g": 166.6,
+        "mass_saving_vs_kit_mgn9h_pair_g": 43.8,
+        "settings": {
+            "y_rail_profile": "mgn9_rail",
+            "rail_block_type": "H",
+            "carriage_mass_g": 180.6,
+        },
+        "stations": {
+            "xy_left": "monolith_slm_ti_organic_xy_left",
+            "xy_right": "monolith_slm_ti_organic_xy_right",
+        },
+        "material_id": "slm_ti6al4v",
+        "stiffness_model": "baked_cad",
+        "verification": "calculated",
+        "printdb_id": "assemblies/gantries/slm-ti-organic-xy-joints-mgn9h-pair",
+        "source": (
+            "3D SIMP + PicoGK OpenVDB polished SLM Ti-6Al-4V CAD (48.17 g nominal / 48.36 g hand-ream "
+            "body pair) combined with CloakedWayne 0.1 g scale LDO hardware & MGN9H carriage baseline; "
+            "explicit bolted-contact PrintSim FEA at 2500 N CF-safe M5 preload."
+        ),
+        "notes": (
+            "48.17 g/pair SLM Grade 5 Ti-6Al-4V organic generative bodies (eliminates LDO VC9-JSC spacer "
+            "block and 8x M3x8 FHCS, saving 43.8 g/pair vs stock LDO CNC on MGN9H). Dressed pair mass "
+            "166.6 g (54.0 g joint + 25.2 g MGN9H per side + 8.2 g X-beam fasteners). Uses its own baked "
+            "explicit bolted-contact SLM Ti-6Al-4V CAD superelement (kx = 41.0 kN/mm, ky = 7.34 kN/mm, "
+            "krz = 3.23 kNm/rad at 2500 N M5 preload) and 3D visual GLB."
+        ),
+    },
+    "apex_f1_al_mono_mgn9h": {
+        "id": "apex_f1_al_mono_mgn9h",
+        "name": "Apex F1 SLM AlSi10Mg Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
+        "short_name": "Apex F1 Al Mono (125 g)",
+        "description": (
+            "1-piece monolithic F1 rib-and-web SLM AlSi10Mg XY-joints (28.3 g/pair body mass, "
+            "zero split seam, X-braced gothic MGN9H spine) with hollow 7075-T6 Al live-shafts, "
+            "ceramic-hybrid F695/695 bearings, and Grade 5 Ti fasteners (124.7 g dressed — 17.5 g "
+            "lighter than dderg milled Ti)."
+        ),
+        "compatible_kits": ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+        "joint_mass_g": 32.75,
+        "y_carriage_block_mass_g": 25.2,
+        "pair_mass_g": 115.9,
+        "x_beam_fastener_mass_g": 8.8,
+        "dressed_pair_mass_g": 124.7,
+        "mass_saving_vs_kit_mgn9h_pair_g": 85.1,
+        "settings": {
+            "y_rail_profile": "mgn9_rail",
+            "rail_block_type": "H",
+            "carriage_mass_g": 138.7,
+        },
+        "stations": {
+            "xy_left": "monolith_apex_f1_al_xy_left",
+            "xy_right": "monolith_apex_f1_al_xy_right",
+        },
+        "material_id": "slm_aluminum",
+        "stiffness_model": "baked_cad",
+        "verification": "calculated",
+        "printdb_id": "assemblies/gantries/apex-f1-slm-al-monolithic-xy-joints-mgn9h-pair",
+        "source": (
+            "0.10 mm PicoGK OpenVDB + C² elliptical-blade F1 rib-and-web SLM AlSi10Mg CAD "
+            "(28.32 g nominal / 28.47 g hand-ream body pair) with hollow 7075-T6 Al live-shafts, "
+            "ceramic-hybrid F695/695 bearings & Ti hardware; explicit bolted-contact PrintSim FEA."
+        ),
+        "notes": (
+            "1-piece monolithic SLM AlSi10Mg (28.3 g/pair bodies, 124.7 g dressed pair on MGN9H — "
+            "17.5 g lighter than dderg Ti and 85.1 g lighter than stock LDO CNC on MGN9H). Zero split "
+            "seam with X-braced MGN9H spine; baked explicit bolted-contact slm_aluminum FEA superelements "
+            "and brushed-Al PBR 3D visual GLB."
+        ),
+    },
+    "apex_f1_ti_mono_mgn9h": {
+        "id": "apex_f1_ti_mono_mgn9h",
+        "name": "Apex F1 SLM Ti-6Al-4V Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
+        "short_name": "Apex F1 Ti Mono (137 g)",
+        "description": (
+            "1-piece monolithic F1 rib-and-web SLM Ti-6Al-4V XY-joints (40.5 g/pair body mass, "
+            "zero split seam, open sculptural teardrop windows, X-braced gothic MGN9H spine) with "
+            "hollow 7075-T6 Al live-shafts, ceramic-hybrid F695/695 bearings, and Ti fasteners "
+            "(136.9 g dressed — 5.3 g lighter than dderg milled 6082 Al in pure Titanium)."
+        ),
+        "compatible_kits": ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+        "joint_mass_g": 38.85,
+        "y_carriage_block_mass_g": 25.2,
+        "pair_mass_g": 128.1,
+        "x_beam_fastener_mass_g": 8.8,
+        "dressed_pair_mass_g": 136.9,
+        "mass_saving_vs_kit_mgn9h_pair_g": 72.9,
+        "settings": {
+            "y_rail_profile": "mgn9_rail",
+            "rail_block_type": "H",
+            "carriage_mass_g": 150.9,
+        },
+        "stations": {
+            "xy_left": "monolith_apex_f1_ti_xy_left",
+            "xy_right": "monolith_apex_f1_ti_xy_right",
+        },
+        "material_id": "slm_ti6al4v",
+        "stiffness_model": "baked_cad",
+        "verification": "calculated",
+        "printdb_id": "assemblies/gantries/apex-f1-slm-ti-monolithic-xy-joints-mgn9h-pair",
+        "source": (
+            "0.10 mm PicoGK OpenVDB + C² elliptical-blade F1 rib-and-web SLM Ti-6Al-4V CAD "
+            "(40.54 g nominal / 40.78 g hand-ream body pair) with hollow 7075-T6 Al live-shafts, "
+            "ceramic-hybrid F695/695 bearings & Ti hardware; explicit bolted-contact PrintSim FEA."
+        ),
+        "notes": (
+            "1-piece monolithic SLM Grade 5 Ti-6Al-4V (40.5 g/pair bodies, 136.9 g dressed pair on "
+            "MGN9H — 5.3 g lighter than dderg milled 6082 Al in pure Titanium, 45x static yield FoS). "
+            "Baked explicit bolted-contact slm_ti6al4v FEA superelements and brushed-Ti 3D visual GLB."
+        ),
+    },
+    "apex_f1_al_split_mgn9h": {
+        "id": "apex_f1_al_split_mgn9h",
+        "name": "Apex F1 V2 SLM AlSi10Mg Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
+        "short_name": "Apex F1 Al Split V2 (130 g)",
+        "description": (
+            "Audit-verified V2 2-piece clamshell split SLM AlSi10Mg/6061 XY-joints (27.4 g/pair bodies, "
+            "0.000 mm³ volumetric clash vs real LDO STEP + Carbonara v5/v7, 0 degenerate STL tris, "
+            "7 mm split gap w/ 360° countersink rims, asymmetric 3-bolt Carbonara M5x12 clamp, "
+            "2.53x-3.48x real-CoreXY 100k accel FoS) with stock LDO steel bearings "
+            "(8x F695 + 2x 695 W5), hollow Gr5 Ti shafts & Ti bolts (130.0 g dressed — 12.2 g lighter "
+            "than dderg milled Ti)."
+        ),
+        "compatible_kits": ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+        "joint_mass_g": 36.1,
+        "y_carriage_block_mass_g": 25.2,
+        "pair_mass_g": 122.6,
+        "x_beam_fastener_mass_g": 7.4,
+        "dressed_pair_mass_g": 130.0,
+        "mass_saving_vs_kit_mgn9h_pair_g": 79.6,
+        "settings": {
+            "y_rail_profile": "mgn9_rail",
+            "rail_block_type": "H",
+            "carriage_mass_g": 144.0,
+        },
+        "stations": {
+            "xy_left": "monolith_apex_f1_al_split_xy_left",
+            "xy_right": "monolith_apex_f1_al_split_xy_right",
+        },
+        "material_id": "slm_aluminum",
+        "stiffness_model": "baked_cad",
+        "verification": "calculated",
+        "printdb_id": "assemblies/gantries/apex-f1-slm-al-split-xy-joints-mgn9h-pair",
+        "source": (
+            "0.10 mm PicoGK OpenVDB + C² elliptical-blade F1 V2 2-piece split SLM AlSi10Mg/6061 CAD "
+            "(27.38 g nominal / 27.50 g hand-ream / 27.80 g CNC-blank, 0 degenerate STL tris, 0.000 mm³ "
+            "clash vs real LDO STEP) w/ stock steel bearings, hollow Gr5 Ti shafts & 3-bolt Carbonara FEA."
+        ),
+        "notes": (
+            "Audit-verified V2 2-piece split SLM AlSi10Mg/6061 (27.38 g/pair bodies, 130.0 g dressed / "
+            "130.9 g all-in w/ collared hollow Ti + 3DKATTEN + 7 mm spacer — zero ceramic bearings, "
+            "zero 7075 fretting; 140.6 g / 142.7 g w/ spacers on 100% stock LDO steel shafts; "
+            "krx = 8,567 N·m/rad, 2.53x-3.48x real-CoreXY 100k FoS). Baked 3-bolt FEA & smooth 34k GLB."
+        ),
+    },
+    "apex_f1_ti_split_mgn9h": {
+        "id": "apex_f1_ti_split_mgn9h",
+        "name": "Apex F1 V2 SLM Ti-6Al-4V Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
+        "short_name": "Apex F1 Ti Split V2 (145 g)",
+        "description": (
+            "Audit-verified V2 heavy-duty 2-piece clamshell split SLM Ti-6Al-4V XY-joints "
+            "(42.73 g/pair bodies, >= 1.50 mm TC4 walls, 0 degenerate STL tris, 0.000 mm³ volumetric clash "
+            "vs real LDO STEP + Carbonara v5/v7, krx = 11,431 N·m/rad, 9x+ rotation-compatible FoS) "
+            "with stock LDO steel bearings (8x F695 + 2x 695 W5), hollow Gr5 Ti shafts & Ti bolts "
+            "(145.3 g dressed)."
+        ),
+        "compatible_kits": ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+        "joint_mass_g": 43.75,
+        "y_carriage_block_mass_g": 25.2,
+        "pair_mass_g": 137.9,
+        "x_beam_fastener_mass_g": 7.4,
+        "dressed_pair_mass_g": 145.3,
+        "mass_saving_vs_kit_mgn9h_pair_g": 64.3,
+        "settings": {
+            "y_rail_profile": "mgn9_rail",
+            "rail_block_type": "H",
+            "carriage_mass_g": 159.3,
+        },
+        "stations": {
+            "xy_left": "monolith_apex_f1_ti_split_xy_left",
+            "xy_right": "monolith_apex_f1_ti_split_xy_right",
+        },
+        "material_id": "slm_ti6al4v",
+        "stiffness_model": "baked_cad",
+        "verification": "calculated",
+        "printdb_id": "assemblies/gantries/apex-f1-slm-ti-split-xy-joints-mgn9h-pair",
+        "source": (
+            "0.10 mm PicoGK OpenVDB + C² elliptical-blade F1 V2 2-piece split SLM Ti-6Al-4V CAD "
+            "(42.73 g nominal / 42.92 g hand-ream / 43.41 g CNC-blank, 0 degenerate STL tris, 0.000 mm³ "
+            "clash vs real LDO STEP) w/ stock steel bearings, hollow Gr5 Ti shafts & 3-bolt Carbonara FEA."
+        ),
+        "notes": (
+            "Audit-verified V2 heavy-duty 2-piece split SLM Ti-6Al-4V (42.73 g/pair bodies, 145.3 g "
+            "dressed / 147.4 g w/ spacers on stock steel bearings + hollow Gr5 Ti shafts; krx = 11,431 "
+            "N·m/rad beats dderg torsional stiffness, 9x+ rotation-compatible FoS). Baked 3-bolt FEA & smooth 34k GLB."
+        ),
+    },
+    "apex_f1_unibody_simp_al_mgn9h": {
+        "id": "apex_f1_unibody_simp_al_mgn9h",
+        "name": "Apex F1 Pure SIMP Monolithic Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 161 g)",
+        "short_name": "Apex F1 SIMP Unibody (161 g)",
+        "description": (
+            "1-piece monolithic SLM AlSi10Mg X-beam + XY-joints (161.2 g full 400 mm span) "
+            "generated directly from 8-load-case moving-toolhead 3D SIMP topology optimization "
+            "with FEA strain-energy dead-end pruning + 26-connected SDF morphological closing (zero "
+            "hanging nubs/horns/broken spars, 0.16 mm PicoGK OpenVDB fairing, 0.000000 mm³ volumetric clash "
+            "across 45 real LDO/belt/rail/MBT/rear-mount solids, 0 zero-area tris, 36/36 rims). "
+            "Uses zero-travel-loss parabolic rear bay (|X| < 114 mm -> Y <= +33.6 mm) and eliminates "
+            "Carbonara tube, PET-CF inserts, M5 clamp bolts & split seam."
+        ),
+        "compatible_kits": ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+        "joint_mass_g": 38.8,
+        "y_carriage_block_mass_g": 25.2,
+        "pair_mass_g": 128.0,
+        "x_beam_fastener_mass_g": 0.0,
+        "dressed_pair_mass_g": 128.0,
+        "mass_saving_vs_kit_mgn9h_pair_g": 81.6,
+        "settings": {
+            "y_rail_profile": "mgn9_rail",
+            "rail_block_type": "H",
+            "carriage_mass_g": 142.0,
+            "x_beam_profile": "unibody_pure_simp_al",
+            "x_beam_material": "slm_aluminum",
+        },
+        "stations": {
+            "xy_left": "monolith_apex_f1_unibody_simp_al_left",
+            "xy_right": "monolith_apex_f1_unibody_simp_al_right",
+        },
+        "material_id": "slm_aluminum",
+        "stiffness_model": "baked_cad",
+        "verification": "calculated",
+        "printdb_id": "assemblies/gantries/apex-f1-unibody-pure-simp-al-300",
+        "source": (
+            "Pure solver-only 8-load-case moving-toolhead 3D SIMP + 0.16 mm PicoGK OpenVDB + exact "
+            "manifold3d datums (121.03 g AlSi10Mg, 127k-DOF 3D Hex8 FEA: k_Y=816.4 N/mm, FoS=11.16x)."
+        ),
+        "notes": (
+            "1-piece monolithic Pure SIMP SLM AlSi10Mg X-beam + XY-joints (121.03 g full 400 mm part: "
+            "88.21 g central beam + 32.82 g integrated XY-ends; 128.0 g dressed XY-end hardware, "
+            "zero M5 clamp bolts or Carbonara inserts). Auto-selects unibody_pure_simp_al and renders as one seamless 400 mm 3D GLB."
+        ),
+    },
+    "apex_f1_unibody_gen_al_mgn9h": {
+        "id": "apex_f1_unibody_gen_al_mgn9h",
+        "name": "Apex F1 Generative Monocoque Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 131 g)",
+        "short_name": "Apex F1 Gen Monocoque (131 g)",
+        "description": (
+            "1-piece monolithic SLM AlSi10Mg closed-cell hollow parabolic aero-monocoque X-beam + "
+            "XY-joints (130.5 g full 400 mm span, compact 25.3 mm tall x 33.5 mm deep, 0.84 mm skin "
+            "+ internal circular shear bulkheads + rear powder-drain ports) discovered by closed-loop "
+            "multi-objective Generative Design across 1,062 candidates x 5 architectures x 3 alloys. "
+            "Delivers 3.61x quarter-span Y, 3.05x Z, and 2.61x torsional stiffness (1,059 Hz mode) "
+            "over Pure SIMP with 0.000000 mm³ clash, 36/36 rims, and 6.20x 100k accel FoS."
+        ),
+        "compatible_kits": ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+        "joint_mass_g": 43.4,
+        "y_carriage_block_mass_g": 25.2,
+        "pair_mass_g": 137.3,
+        "x_beam_fastener_mass_g": 0.0,
+        "dressed_pair_mass_g": 137.3,
+        "mass_saving_vs_kit_mgn9h_pair_g": 72.3,
+        "settings": {
+            "y_rail_profile": "mgn9_rail",
+            "rail_block_type": "H",
+            "carriage_mass_g": 151.3,
+            "x_beam_profile": "unibody_gen_monocoque_al",
+            "x_beam_material": "slm_aluminum",
+        },
+        "stations": {
+            "xy_left": "monolith_apex_f1_unibody_gen_al_left",
+            "xy_right": "monolith_apex_f1_unibody_gen_al_right",
+        },
+        "material_id": "slm_aluminum",
+        "stiffness_model": "baked_cad",
+        "verification": "calculated",
+        "printdb_id": "assemblies/gantries/apex-f1-unibody-gen-monocoque-al-300",
+        "source": (
+            "Closed-loop multi-objective Generative Design Pareto winner + 0.16 mm PicoGK --monocoque "
+            "+ exact manifold3d datums (130.52 g AlSi10Mg, 265k-DOF 3D Hex8 FEA: k_Y=633.5/774.8 N/mm, "
+            "k_Z=541.4 N/mm, k_Rx=603.4 N·m/rad, FoS=6.20x)."
+        ),
+        "notes": (
+            "1-piece monolithic Closed-Cell Generative Monocoque SLM AlSi10Mg X-beam + XY-joints "
+            "(130.52 g full 400 mm part: 88.47 g central beam + 42.05 g integrated XY-ends; 137.3 g "
+            "dressed XY-end hardware, 3.61x quarter-span Y & 2.61x torsion vs Pure SIMP). "
+            "Auto-selects unibody_gen_monocoque_al and renders seamlessly in 3D."
         ),
     },
 }
@@ -5179,9 +5499,10 @@ class GantrySpec(BaseModel):
         "kit",
         description=(
             "XY-joints fitted in place of the hardware kit's own: kit (as shipped), "
-            "dderg_milled_mgn9h_ti, or dderg_milled_mgn9h_ldo_shaft (dderg milled joints on MGN9H Y "
-            "carriages; Monolith kits only). Set it with apply_gantry_xy_joints so Y rails and "
-            "carriage mass follow"
+            "dderg_milled_mgn9h_ti, dderg_milled_mgn9h_ldo_shaft, slm_ti_organic_mgn9h, "
+            "apex_f1_al_mono_mgn9h, apex_f1_ti_mono_mgn9h, apex_f1_al_split_mgn9h, or "
+            "apex_f1_ti_split_mgn9h (Monolith kits only). "
+            "Set it with apply_gantry_xy_joints so Y rails and carriage mass follow"
         ),
     )
     drive_mode: DriveModeType = Field(
@@ -10397,4 +10718,13 @@ def apply_gantry_xy_joints(
     if "carriage_mass_g" in settings and abs(g.carriage_mass_g - float(settings["carriage_mass_g"])) > 0.05:
         g.carriage_mass_g = float(settings["carriage_mass_g"])
         changes.append(f"Y-Carriages {g.carriage_mass_g:g} g")
+    if "x_beam_profile" in settings and g.x_beam_profile != settings["x_beam_profile"]:
+        g.x_beam_profile = str(settings["x_beam_profile"])
+        changes.append(f"X-Beam {g.x_beam_profile}")
+    elif "x_beam_profile" not in settings and g.x_beam_profile.startswith("unibody_"):
+        g.x_beam_profile = "cf_tube_20x20_carbonara"
+        g.x_beam_material = "carbon_fiber_torsional_45"
+        changes.append("X-Beam cf_tube_20x20_carbonara")
+    if "x_beam_material" in settings and g.x_beam_material != settings["x_beam_material"]:
+        g.x_beam_material = str(settings["x_beam_material"])
     return changes

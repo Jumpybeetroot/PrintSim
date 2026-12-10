@@ -309,6 +309,41 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
         2.5,
         corner_radius_mm=2.5,
     ),
+    # Monolithic SLM AlSi10Mg topology-optimized & generative-design unibody X-beams (300 mm Monolith AWD,
+    # zero-travel-loss parabolic rear arch |X| < 114 mm -> Y <= +33.6 mm; 3D Hex8 6-DOF FEA calibrated).
+    # Exact zero-double-count CAD mass split (central 350 mm beam + baked Tet4 XY-joint ends = exact STL mass):
+    #   - unibody_pure_simp_al:     128.38 g beam + 32.82 g ends = 161.20 g total unbroken SDF-closed SIMP body (337.8 g/m @ 0.38 m);
+    #                               deconvolved Iz = 23,300 mm^4 pairs with baked krz = 370 Nm/rad SIMP end-neck SE.
+    #   - unibody_gen_monocoque_al: 88.47 g beam + 42.05 g ends = 130.52 g total monolithic body (232.8 g/m @ 0.38 m);
+    #                               Iz = 9,040 mm^4 + baked krz = 1,968 Nm/rad SE matches 265k-DOF Hex8 FEA to 0.07%.
+    "unibody_pure_simp_al": ProfileSpec(
+        id="unibody_pure_simp_al",
+        name="Apex F1 Pure SIMP Unibody X-Beam (SLM AlSi10Mg, 161 g total)",
+        shape="extrusion",
+        width_m=0.020,
+        height_m=0.020,
+        area_m2=126.53e-6,
+        iy_m4=2533.0e-12,
+        iz_m4=23300.0e-12,
+        j_m4=2216.0e-12,
+        wall_thickness_m=0.0018,
+        shear_kappa_y=0.72,
+        shear_kappa_z=0.58,
+    ),
+    "unibody_gen_monocoque_al": ProfileSpec(
+        id="unibody_gen_monocoque_al",
+        name="Apex F1 Generative Monocoque Unibody X-Beam (SLM AlSi10Mg, 131 g total)",
+        shape="extrusion",
+        width_m=0.020,
+        height_m=0.020,
+        area_m2=87.20e-6,
+        iy_m4=7726.0e-12,
+        iz_m4=9040.0e-12,
+        j_m4=5790.0e-12,
+        wall_thickness_m=0.00084,
+        shear_kappa_y=0.75,
+        shear_kappa_z=0.75,
+    ),
     "cf_tube_20x20x2": _hollow_square_tube(
         "cf_tube_20x20x2",
         "Carbon Fiber Tube 20x20x2.0mm",

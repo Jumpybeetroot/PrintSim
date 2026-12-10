@@ -493,6 +493,8 @@ PROFILE_PRINTDB_MAP: dict[str, str] = {
     "cf_tube_20x20x1_5": "components/profiles/cf-tube-20x20x1-5",
     "cf_tube_20x20_carbonara": "components/profiles/carbonara-20x20-cf-xbeam",
     "cf_tube_20x20_carbonara_2_5": "components/profiles/carbonara-20x20x2-5-cf-xbeam",
+    "unibody_pure_simp_al": "components/profiles/apex-f1-unibody-pure-simp-al",
+    "unibody_gen_monocoque_al": "components/profiles/apex-f1-unibody-gen-monocoque-al",
     "cf_tube_20x20x2": "components/profiles/cf-tube-20x20x2",
     "cf_tube_30x20x2": "components/profiles/cf-tube-30x20x2",
     "cf_tube_25x25x2": "components/profiles/cf-tube-25x25x2",

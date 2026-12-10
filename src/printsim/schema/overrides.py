@@ -2104,23 +2104,31 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         bkt_trust = bkt_conf["trust_pct"]
         bkt_basis = bkt_conf["basis"]
         bkt_caveat = bkt_conf["caveat"]
-    # Aftermarket XY-joints: mass is weighed, but their stiffness is the kit joint's (no CAD, no measurement)
+    # Aftermarket XY-joints: baked CAD options supply their own superelement (no stand-in penalty);
+    # stand-in options keep the kit joint's stiffness and take a trust penalty.
     xy_joint_id = spec.resolve_effective_gantry_xy_joints()
     if xy_joint_id != "kit" and cbo is None:
         xy_meta = _p.GANTRY_XY_JOINT_CATALOG[xy_joint_id]
         bkt_sel = f"{bkt_sel} + {xy_meta['short_name']} XY-Joints"
-        bkt_trust = max(int(bkt_trust) - XY_JOINT_STAND_IN_TRUST_PENALTY_PCT, 0)
-        if bkt_cad_trust is not None:
-            bkt_cad_trust = max(bkt_cad_trust - XY_JOINT_STAND_IN_TRUST_PENALTY_PCT, 0)
-        bkt_basis = (
-            f"{bkt_basis} XY-joints swapped for {xy_meta['name']}: pair mass "
-            f"{float(xy_meta['dressed_pair_mass_g']):.1f} g dressed ({xy_meta['verification']}, 0.1 g scale)."
-        )
-        bkt_caveat = (
-            f"{bkt_caveat} The XY-joint station still uses the kit joint's stiffness as a stand-in: no CAD or "
-            "stiffness measurement is published for these joints, and the maker states they are not designed "
-            "for torsional loads (unbalanced toolheads may do worse than predicted)."
-        )
+        if xy_meta.get("stiffness_model") == "baked_cad":
+            bkt_basis = (
+                f"{bkt_basis} XY-joints swapped for {xy_meta['name']}: pair mass "
+                f"{float(xy_meta['dressed_pair_mass_g']):.1f} g dressed ({xy_meta['verification']}), "
+                "using baked explicit bolted-contact CAD FEA superelements."
+            )
+        else:
+            bkt_trust = max(int(bkt_trust) - XY_JOINT_STAND_IN_TRUST_PENALTY_PCT, 0)
+            if bkt_cad_trust is not None:
+                bkt_cad_trust = max(bkt_cad_trust - XY_JOINT_STAND_IN_TRUST_PENALTY_PCT, 0)
+            bkt_basis = (
+                f"{bkt_basis} XY-joints swapped for {xy_meta['name']}: pair mass "
+                f"{float(xy_meta['dressed_pair_mass_g']):.1f} g dressed ({xy_meta['verification']}, 0.1 g scale)."
+            )
+            bkt_caveat = (
+                f"{bkt_caveat} The XY-joint station still uses the kit joint's stiffness as a stand-in: no CAD or "
+                "stiffness measurement is published for these joints, and the maker states they are not designed "
+                "for torsional loads (unbalanced toolheads may do worse than predicted)."
+            )
     eff_mass_delta_g = float(gb["carriage_mass_delta_g"]) + (
         float(cbo.mass_delta_g) if cbo is not None else 0.0
     )

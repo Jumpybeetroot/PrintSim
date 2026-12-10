@@ -442,6 +442,7 @@ def _find_or_split_frame_node(
     if best_id is not None:
         return best_id
 
+    min_seg_m = max(snap_tol_m, 4e-3)
     for idx, m in enumerate(members):
         is_allowed_rear_z = allow_rear_z and m.id.startswith("bed_rear_z_")
         if m.role not in ("frame", "rail", "tower") and not is_allowed_rear_z:
@@ -454,21 +455,32 @@ def _find_or_split_frame_node(
             continue
         u = vec / length
         proj = float(np.dot(p_target - p0, u))
-        if snap_tol_m < proj < length - snap_tol_m:
+        if -snap_tol_m <= proj <= length + snap_tol_m:
             perp = float(np.linalg.norm((p_target - p0) - proj * u))
             if perp < snap_tol_m:
-                split_id = f"fsplit_{len(nodes)}"
-                while split_id in nmap:
-                    split_id = f"fsplit_{len(nodes)}_{idx}"
-                node = _b.StructuralNode(
-                    id=split_id,
-                    position_m=(p0 + proj * u).copy(),
-                    role="frame",
-                )
-                nodes.append(node)
-                nmap[split_id] = node
-                _split_member_at_node(members, idx, split_id, proj / length)
-                return split_id
+                # Reuse an existing endpoint node if splitting would create a <4 mm sliver beam
+                # (which spikes K_ff condition number when gantry/bed nodes land near panel splits).
+                if proj <= min_seg_m:
+                    cand = nmap[m.start_id]
+                    if cand.role not in excluded_roles and cand.id not in excluded_ids and (allow_rear_z or cand.id != "z_col_bed_r"):
+                        return m.start_id
+                if proj >= length - min_seg_m:
+                    cand = nmap[m.end_id]
+                    if cand.role not in excluded_roles and cand.id not in excluded_ids and (allow_rear_z or cand.id != "z_col_bed_r"):
+                        return m.end_id
+                if snap_tol_m < proj < length - snap_tol_m:
+                    split_id = f"fsplit_{len(nodes)}"
+                    while split_id in nmap:
+                        split_id = f"fsplit_{len(nodes)}_{idx}"
+                    node = _b.StructuralNode(
+                        id=split_id,
+                        position_m=(p0 + proj * u).copy(),
+                        role="frame",
+                    )
+                    nodes.append(node)
+                    nmap[split_id] = node
+                    _split_member_at_node(members, idx, split_id, proj / length)
+                    return split_id
 
     # Fallback: closest frame/rail node
     non_panel = [

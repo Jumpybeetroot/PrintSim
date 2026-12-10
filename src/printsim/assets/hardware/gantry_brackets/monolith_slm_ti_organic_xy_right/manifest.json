@@ -1,0 +1,377 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_slm_ti_organic_xy_right",
+  "name": "SLM Ti-6Al-4V Organic Generative XY-Joint Right (Monolith 9mm \u00b7 LDO Hardware)",
+  "source_cad": "organic_gen_48g_polished/right_upper_assembly.stl + right_lower_assembly.stl",
+  "source_url": "local://300mm-Trident/cad/polish_organic_gen_48g.py",
+  "baked_at": "2026-12-09T04:37:46Z",
+  "reference_material_id": "slm_ti6al4v",
+  "reference_youngs_modulus_pa": 110000000000.0,
+  "reference_density_kg_m3": 4410.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": false,
+  "element_type": "Tet4",
+  "num_vertices": 18486,
+  "num_elements": 63015,
+  "num_dofs": 55458,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.016724,
+  "mass_kg": 0.023447,
+  "com_mm": [
+    -31.9206,
+    -11.733,
+    1.509
+  ],
+  "port0_mm": [
+    -18.0,
+    -18.5,
+    0.0
+  ],
+  "port1_mm": [
+    -45.0,
+    0.0,
+    0.0
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 41047.053,
+    "ky": 7338.182,
+    "kz": 6852.168
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 9210.738,
+    "kry": 8465.976,
+    "krz": 3233.767
+  },
+  "fixed_interface_freqs_hz": [
+    6566.57,
+    10994.08,
+    13452.13,
+    15029.25,
+    17784.63,
+    22445.82
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 33536,
+  "visual_bytes": 724876,
+  "cad_trust_pct": 90,
+  "subparts": [
+    {
+      "id": "SLM_Ti_Organic_Upper",
+      "name": "Slm Ti Organic Upper",
+      "material_id": "slm_ti6al4v",
+      "mass_g": 13.16,
+      "com_mm": [
+        -33.57,
+        -10.76,
+        13.45
+      ],
+      "num_elements": 35375
+    },
+    {
+      "id": "SLM_Ti_Organic_Lower",
+      "name": "Slm Ti Organic Lower",
+      "material_id": "slm_ti6al4v",
+      "mass_g": 10.28,
+      "com_mm": [
+        -29.81,
+        -12.98,
+        -13.77
+      ],
+      "num_elements": 27640
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        -30.94,
+        -14.16,
+        0.83
+      ],
+      "num_elements": 0
+    }
+  ],
+  "source_hash": "dd9b6721d58f720f1b2fa68ceb32e578725267d15bd240eac9f380d60adbbaa5",
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "SLM_Ti_Organic_Upper": {
+        "nodes": 10339,
+        "elements": 35375,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 13.16,
+        "solid_mass_g": 13.46,
+        "surface_roughness_um": 10.0
+      },
+      "SLM_Ti_Organic_Lower": {
+        "nodes": 8147,
+        "elements": 27640,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 10.28,
+        "solid_mass_g": 10.63,
+        "surface_roughness_um": 10.0
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M3x6_FHCS_MGN9H@[-22,-8,-7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_Ti_Organic_Lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_Ti_Organic_Lower",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 534864.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_Ti_Organic_Lower",
+          "to": "port0",
+          "length_mm": 5.8
+        }
+      },
+      {
+        "bolt": "M3x6_FHCS_MGN9H@[-22,-8,7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_Ti_Organic_Upper"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_Ti_Organic_Upper",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 534864.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_Ti_Organic_Upper",
+          "to": "port0",
+          "length_mm": 5.8
+        }
+      },
+      {
+        "bolt": "M3x6_FHCS_MGN9H@[-22,-24,-7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_Ti_Organic_Lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_Ti_Organic_Lower",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 534864.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_Ti_Organic_Lower",
+          "to": "port0",
+          "length_mm": 5.8
+        }
+      },
+      {
+        "bolt": "M3x6_FHCS_MGN9H@[-22,-24,7]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_Ti_Organic_Upper"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_Ti_Organic_Upper",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 5.02,
+            "k_normal_n_per_mm": 534864.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_Ti_Organic_Upper",
+          "to": "port0",
+          "length_mm": 5.8
+        }
+      },
+      {
+        "bolt": "M3x8_FHCS_Top@[-36,-31,18]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_Ti_Organic_Upper"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x8_FHCS_Bot@[-36,-31,-18]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_Ti_Organic_Lower"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M5_TopIn@[-36,0,13.5]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "SLM_Ti_Organic_Upper"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_Ti_Organic_Upper",
+              "port1"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 6.56,
+            "k_normal_n_per_mm": 617150.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "SLM_Ti_Organic_Upper",
+          "to": "port1",
+          "length_mm": 9.8
+        }
+      },
+      {
+        "bolt": "M5_TopOut@[-52,0,13.5]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "SLM_Ti_Organic_Upper"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_Ti_Organic_Upper",
+              "port1"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 6.56,
+            "k_normal_n_per_mm": 617150.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "SLM_Ti_Organic_Upper",
+          "to": "port1",
+          "length_mm": 11.8
+        }
+      },
+      {
+        "bolt": "M5_BotIn@[-36,0,-13.5]",
+        "d_mm": 5.0,
+        "preload_n": 2500.0,
+        "stack": [
+          "SLM_Ti_Organic_Lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_Ti_Organic_Lower",
+              "port1"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 6.56,
+            "k_normal_n_per_mm": 617150.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "SLM_Ti_Organic_Lower",
+          "to": "port1",
+          "length_mm": 9.8
+        }
+      }
+    ],
+    "spacers": [
+      {
+        "spacer": "LDO_Custom_M3x30@[-36,-31,0]",
+        "between": [
+          "SLM_Ti_Organic_Lower",
+          "SLM_Ti_Organic_Upper"
+        ],
+        "length_mm": 27.0,
+        "od_mm": 5.37,
+        "id_mm": 2.8,
+        "preload_n": 2167.0,
+        "k_axial_n_per_mm": 85281.0
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 0.75,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 2167.0,
+      "torque_nm_by_d_mm": {
+        "3.0": 1.3,
+        "4.0": 3.0,
+        "5.0": 2.5
+      },
+      "preload_n_by_d_mm": {
+        "3.0": 2167.0,
+        "4.0": 3750.0,
+        "5.0": 2500.0
+      },
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    }
+  },
+  "pulleys": [
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        -36.75,
+        -31.74,
+        7.0
+      ],
+      "outer_r_mm": 6.51,
+      "pitch_r_mm": 6.886,
+      "contact": "smooth",
+      "plane": "upper",
+      "id": "xy_joint_idler_0"
+    },
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        -32.5,
+        -18.5,
+        -6.75
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "xy_joint_idler_1"
+    }
+  ]
+}

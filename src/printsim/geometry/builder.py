@@ -237,8 +237,16 @@ class AssemblyModel:
     ballast_mass_kg: float = 0.0
     ballast_node_ids: list[str] = field(default_factory=list)
     mount_base_node_ids: list[str] = field(default_factory=list)
-    # Toolhead position in the build volume as fractions of X / Y / Z travel (belt branch lengths)
+    # Toolhead position in the build volume as fractions of X / Y / Z travel
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
+    # Whether toolhead_rel_pos targets the "gantry" centerline (legacy default) or the "nozzle" tip
+    position_ref: str = "gantry"
+    # Unclamped gantry/carriage XY required for the requested pose (m)
+    requested_gantry_xy_m: tuple[float, float] | None = None
+    # Target world XYZ of the nozzle tip for toolhead_rel_pos (m)
+    requested_nozzle_world_m: tuple[float, float, float] | None = None
+    # Effective nozzle offset (dx, dy, dz) from X-beam / effector base node to nozzle_tip (m)
+    nozzle_offset_actual_m: tuple[float, float, float] | None = None
     suspension_line_tension_n: float = 0.0
     foot_preload_stiffness_scale: float = 1.0
     foot_preload_loss_scale: float = 1.0
@@ -668,12 +676,15 @@ class AssemblyModel:
 
             if get_visual_glb_path is not None:
                 bkt_mat_obj = get_material(bkt_id)
+                xy_override_mat_id = xy_joint_meta.get("material_id")
+                xy_mat_obj = get_material(str(xy_override_mat_id)) if xy_override_mat_id else bkt_mat_obj
                 station_stiffs = bkt_resolved.get("cad_station_stiffnesses_n_per_mm") or {}
                 for st_key, aid in hw_kit_stations.items():
                     if not aid:
                         continue
                     if get_visual_glb_path("gantry_brackets", aid) is None:
                         continue
+                    st_mat_obj = xy_mat_obj if st_key in ("xy_left", "xy_right") else bkt_mat_obj
                     man = (
                         get_hardware_asset_manifest("gantry_brackets", aid)
                         if get_hardware_asset_manifest is not None
@@ -685,7 +696,7 @@ class AssemblyModel:
                         and not bool(man.get("is_multi_material", False))
                         and float(man.get("reference_density_kg_m3", 0.0)) > 0.0
                     ):
-                        raw_mass_kg *= float(bkt_mat_obj.density_kg_m3) / float(
+                        raw_mass_kg *= float(st_mat_obj.density_kg_m3) / float(
                             man["reference_density_kg_m3"]
                         )
                     st_k = station_stiffs.get(st_key)
@@ -700,7 +711,7 @@ class AssemblyModel:
                                 and float(man.get("reference_youngs_modulus_pa", 0.0)) > 0.0
                             ):
                                 k_planar *= float(
-                                    bkt_mat_obj.effective_modulus_pa(
+                                    st_mat_obj.effective_modulus_pa(
                                         float(self.spec.frame.chamber_temp_c)
                                     )
                                 ) / float(man["reference_youngs_modulus_pa"])
@@ -1107,6 +1118,36 @@ class AssemblyModel:
             "bed_node_id": self.bed_node_id,
             "cog_offset_mm": [round(v, 2) for v in th_acc["effective_cog_offset_mm"]],
             "nozzle_offset_mm": list(self.spec.toolhead.nozzle_offset_mm),
+            "nozzle_offset_actual_mm": (
+                [round(v * 1000.0, 2) for v in self.nozzle_offset_actual_m]
+                if self.nozzle_offset_actual_m is not None
+                else list(self.spec.toolhead.nozzle_offset_mm)
+            ),
+            "toolhead_rel_pos": [round(float(v), 4) for v in self.toolhead_rel_pos],
+            "position_ref": self.position_ref,
+            "nozzle_bed_pos_mm": [
+                round(float(self.toolhead_rel_pos[0]) * float(self.spec.kinematics.build_volume_mm[0]), 2),
+                round(float(self.toolhead_rel_pos[1]) * float(self.spec.kinematics.build_volume_mm[1]), 2),
+                round(float(self.toolhead_rel_pos[2]) * float(self.spec.kinematics.build_volume_mm[2]), 2),
+            ],
+            "gantry_xy_mm": (
+                [
+                    round(float(nmap[self.toolhead_node_id].position_m[0]) * 1000.0, 2),
+                    round(float(nmap[self.toolhead_node_id].position_m[1]) * 1000.0, 2),
+                ]
+                if self.toolhead_node_id in nmap
+                else None
+            ),
+            "gantry_xy_requested_mm": (
+                [round(self.requested_gantry_xy_m[0] * 1000.0, 2), round(self.requested_gantry_xy_m[1] * 1000.0, 2)]
+                if self.requested_gantry_xy_m is not None
+                else None
+            ),
+            "nozzle_world_mm": (
+                [round(float(v) * 1000.0, 2) for v in nmap[self.nozzle_node_id].position_m]
+                if self.nozzle_node_id in nmap
+                else None
+            ),
             "mount_material": self.spec.toolhead.mount_material,
             "internal_stiffness_n_per_mm": self.spec.toolhead.internal_stiffness_n_per_mm,
             "z_probe_type": self.spec.toolhead.z_probe_type,
@@ -1982,6 +2023,7 @@ def build_assembly(
     spec: PrinterSpec,
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5),
     panel_mesh_n: int = 2,
+    position_ref: str = "gantry",
 ) -> AssemblyModel:
     """Construct a 3D FEA-ready structural assembly from a PrinterSpec.
 
@@ -1995,19 +2037,25 @@ def build_assembly(
     panel_mesh_n:
         Subdivision grid density (n x n MITC4 shells per CoreXY panel bay). Defaults to 2
         for fast interactive solves; use 6 for deep offline verification.
+    position_ref:
+        ``"gantry"`` (default, legacy solver convention where ``(u, v)`` positions the
+        X-beam/carriage centerline) or ``"nozzle"`` (nozzle-driven positioning where ``(u, v, w)``
+        places the physical nozzle tip on the build plate and offsets the gantry/bed accordingly).
     """
+    pos_ref = "nozzle" if str(position_ref).lower().strip() == "nozzle" else "gantry"
     mesh_n = max(2, int(panel_mesh_n))
     if spec.frame.custom_nodes and spec.frame.custom_members:
         model = _build_custom_assembly(spec)
         model.panel_mesh_n = mesh_n
+        model.position_ref = pos_ref
         return model
 
     if spec.architecture in ("corexy", "box_cartesian"):
-        model = _build_corexy(spec, toolhead_rel_pos, panel_mesh_n=mesh_n)
+        model = _build_corexy(spec, toolhead_rel_pos, panel_mesh_n=mesh_n, position_ref=pos_ref)
     elif spec.architecture == "cartesian_bedslinger":
-        model = _build_cartesian_bedslinger(spec, toolhead_rel_pos)
+        model = _build_cartesian_bedslinger(spec, toolhead_rel_pos, position_ref=pos_ref)
     elif spec.architecture == "delta":
-        model = _build_delta(spec, toolhead_rel_pos)
+        model = _build_delta(spec, toolhead_rel_pos, position_ref=pos_ref)
     else:
         raise ValueError(f"Unsupported architecture: {spec.architecture}")
 
@@ -2017,6 +2065,7 @@ def build_assembly(
         float(toolhead_rel_pos[1]),
         float(toolhead_rel_pos[2]),
     )
+    model.position_ref = pos_ref
 
     # Append any supplemental custom nodes/members defined alongside a preset frame
     nmap = model.node_map
@@ -2318,14 +2367,74 @@ def _add_on_top_frame_y_rail_chains(
         )
 
 
+def corexy_gantry_xy_from_nozzle_rel(
+    spec: PrinterSpec,
+    u_rel: float,
+    v_rel: float,
+) -> dict[str, float]:
+    """Map normalized nozzle build-plate coordinates ``(u_rel, v_rel) in [0, 1]^2`` to gantry XY (m).
+
+    Because the nozzle tip is offset from the X-beam centreline by ``resolve_nozzle_offset_m(spec)``
+    (typically ``dy < 0``, sticking forward toward the front door), commanding the nozzle to
+    ``y_nozzle = orig_y + v * by`` requires the X-beam / Y-carriages to sit further back at
+    ``y_gantry = y_nozzle - noz_dy``. The returned ``x_tool`` and ``y_gantry`` keep FE beam
+    segments non-degenerate while ``x_tool_req`` and ``y_gantry_req`` preserve the exact unclamped
+    physical coordinates for collision / reach checks.
+    """
+    from printsim.geometry._builder_toolhead import resolve_nozzle_offset_m
+
+    w, d, _ = corexy_frame_centerlines_m(spec)
+    bx, by, _ = [float(val) * 1e-3 for val in spec.kinematics.build_volume_mm]
+    u = float(np.clip(u_rel, 0.0, 1.0))
+    v = float(np.clip(v_rel, 0.0, 1.0))
+
+    tri_layout = _trident_bed_y_layout_m(spec)
+    bed_center_y = tri_layout[0] if tri_layout is not None else d * 0.5
+    orig_x = (w - bx) * 0.5
+    orig_y = bed_center_y - 0.5 * by
+
+    noz_off = resolve_nozzle_offset_m(spec)
+    x_nozzle_req = orig_x + u * bx
+    y_nozzle_req = orig_y + v * by
+    x_tool_req = x_nozzle_req - float(noz_off[0])
+    y_gantry_req = y_nozzle_req - float(noz_off[1])
+
+    # Keep Y-rail and X-beam FE segments strictly positive length while allowing extreme poses
+    x_eps = min(0.030, 0.12 * w)
+    y_eps = min(0.012, 0.06 * d)
+    x_tool = float(np.clip(x_tool_req, x_eps, max(x_eps + 1e-3, w - x_eps)))
+    y_gantry = float(np.clip(y_gantry_req, y_eps, max(y_eps + 1e-3, d - y_eps)))
+    return {
+        "w": w,
+        "d": d,
+        "orig_x": orig_x,
+        "orig_y": orig_y,
+        "bed_center_y": bed_center_y,
+        "x_nozzle_req": x_nozzle_req,
+        "y_nozzle_req": y_nozzle_req,
+        "x_tool_req": x_tool_req,
+        "y_gantry_req": y_gantry_req,
+        "x_tool": x_tool,
+        "y_gantry": y_gantry,
+        "noz_dx": float(noz_off[0]),
+        "noz_dy": float(noz_off[1]),
+        "noz_dz": float(noz_off[2]),
+    }
+
+
 def _build_corexy(
     spec: PrinterSpec,
     toolhead_rel_pos: tuple[float, float, float],
     panel_mesh_n: int = 2,
+    position_ref: str = "gantry",
 ) -> AssemblyModel:
     w, d, h = corexy_frame_centerlines_m(spec)
     bx, by, bz = np.array(spec.kinematics.build_volume_mm) * 1e-3
-    u, v, w_rel = np.clip(toolhead_rel_pos, 0.05, 0.95)
+    use_nozzle_ref = position_ref == "nozzle"
+    if use_nozzle_ref:
+        u, v, w_rel = np.clip(toolhead_rel_pos, 0.0, 1.0)
+    else:
+        u, v, w_rel = np.clip(toolhead_rel_pos, 0.05, 0.95)
 
     z_motor_kg = spec.kinematics.z_stepper.motor_mass_g * 1e-3
     bkt_info = GANTRY_BRACKET_CATALOG.get(
@@ -2355,14 +2464,22 @@ def _build_corexy(
     toolhead_kg = _effective_toolhead_mass_kg(spec)
     bed_kg = spec.bed.mass_g * 1e-3
 
-    # Build origin centered in frame (or official Trident front-bar Y alignment when active)
-    tri_layout = _trident_bed_y_layout_m(spec)
-    bed_center_y = tri_layout[0] if tri_layout is not None else d * 0.5
-    orig_x = (w - bx) * 0.5
-    orig_y = bed_center_y - 0.5 * by
+    pose = corexy_gantry_xy_from_nozzle_rel(spec, float(u), float(v))
+    bed_center_y = pose["bed_center_y"]
+    orig_x = pose["orig_x"]
+    orig_y = pose["orig_y"]
     orig_z = 0.08
-    y_gantry = orig_y + v * by
-    x_tool = orig_x + u * bx
+    nozzle_drop_m = max(0.020, -pose["noz_dz"])
+    if use_nozzle_ref:
+        y_gantry = pose["y_gantry"]
+        x_tool = pose["x_tool"]
+        x_tool_req = pose["x_tool_req"]
+        y_gantry_req = pose["y_gantry_req"]
+    else:
+        y_gantry = orig_y + float(v) * by
+        x_tool = orig_x + float(u) * bx
+        x_tool_req = x_tool
+        y_gantry_req = y_gantry
 
     is_flying = spec.is_flying_gantry
     on_top_frame = bool(spec.frame.gantry_on_top_frame) and not is_flying
@@ -2375,29 +2492,52 @@ def _build_corexy(
     top_clear_m = min(float(spec.frame.gantry_top_clearance_mm) * 1e-3, max(h - 0.16, 0.025))
     if is_flying:
         # Real Voron 2.4: twin 2020 bed extrusions sit flush in the bottom frame plane (z = 0),
-        # and the heated bed sits directly above them on its standoffs. Keep z_gantry referenced
-        # to orig_z so gantry Z-travel envelope stays consistent across bed standoff heights.
+        # and the heated bed sits directly above them on its standoffs.
         z_subframe = 0.0
         z_bed = t_bed_m + h_standoff_m + half_subframe_m
-        z_gantry_min = min(orig_z + 0.055, max(h - 0.08, 0.06))
-        z_gantry_max = max(z_gantry_min + 0.02, h - top_clear_m)
-        z_gantry = float(
-            np.clip(
-                orig_z + 0.055 + w_rel * max(bz - 0.04, 0.05),
-                z_gantry_min,
-                z_gantry_max,
+        if use_nozzle_ref:
+            z_bed_top = z_bed + 0.5 * t_bed_m
+            z_gantry_min = min(z_bed_top + nozzle_drop_m, max(h - 0.08, 0.06))
+            z_gantry_max = max(z_gantry_min + 0.02, h - top_clear_m)
+            z_gantry = float(
+                np.clip(
+                    z_bed_top + nozzle_drop_m + float(w_rel) * bz,
+                    z_gantry_min,
+                    z_gantry_max,
+                )
             )
-        )
+            z_nozzle_req = z_bed_top + float(w_rel) * bz
+        else:
+            z_gantry_min = min(orig_z + 0.055, max(h - 0.08, 0.06))
+            z_gantry_max = max(z_gantry_min + 0.02, h - top_clear_m)
+            z_gantry = float(
+                np.clip(
+                    orig_z + 0.055 + float(w_rel) * max(bz - 0.04, 0.05),
+                    z_gantry_min,
+                    z_gantry_max,
+                )
+            )
+            z_nozzle_req = z_gantry - nozzle_drop_m
     else:
         # Gantry plane near top of CoreXY frame (or exactly on the top ring when the Y rails
-        # bolt straight onto the top-perimeter Y extrusions, e.g. VzBot inner-face MGN12)
+        # bolt straight onto the top-perimeter Y extrusions, e.g. VzBot inner-face MGN12).
         z_gantry = h if on_top_frame else h - top_clear_m
-        z_min_req = max(0.08, 0.030 + t_bed_m + h_standoff_m + half_subframe_m)
-        z_min = min(z_min_req, 0.5 * z_gantry)
-        z_max = max(z_min + 0.01, z_gantry - 0.045)
-        z_stroke = min(bz, max(z_gantry - 0.14, 0.02))
-        z_bed = float(np.clip(z_gantry - 0.045 - w_rel * z_stroke, z_min, z_max))
-        z_subframe = max(0.025, z_bed - t_bed_m - h_standoff_m - half_subframe_m)
+        if use_nozzle_ref:
+            z_min_req = max(0.06, 0.025 + t_bed_m + h_standoff_m + half_subframe_m)
+            z_min = min(z_min_req, 0.5 * z_gantry)
+            z_bed_at_zero = z_gantry - nozzle_drop_m - 0.5 * t_bed_m
+            z_max = max(z_min + 0.01, min(z_gantry - 0.025, z_bed_at_zero))
+            z_bed = float(np.clip(z_bed_at_zero - float(w_rel) * bz, z_min, z_max))
+            z_subframe = max(0.025, z_bed - t_bed_m - h_standoff_m - half_subframe_m)
+            z_nozzle_req = z_gantry - nozzle_drop_m
+        else:
+            z_min_req = max(0.08, 0.030 + t_bed_m + h_standoff_m + half_subframe_m)
+            z_min = min(z_min_req, 0.5 * z_gantry)
+            z_max = max(z_min + 0.01, z_gantry - 0.045)
+            z_stroke = min(bz, max(z_gantry - 0.14, 0.02))
+            z_bed = float(np.clip(z_gantry - 0.045 - float(w_rel) * z_stroke, z_min, z_max))
+            z_subframe = max(0.025, z_bed - t_bed_m - h_standoff_m - half_subframe_m)
+            z_nozzle_req = z_gantry - nozzle_drop_m
 
     is_awd = spec.gantry.drive_mode == "awd"
     if spec.architecture == "box_cartesian" and spec.gantry.y_drive_kind == "linear_motor":
@@ -3114,6 +3254,13 @@ def _build_corexy(
         gantry_node_ids=["y_car_l", "toolhead", "y_car_r"],
         bed_center_m=bed_center.copy(),
         build_origin_m=np.array([orig_x, orig_y, orig_z]),
+        requested_gantry_xy_m=(x_tool_req, y_gantry_req),
+        requested_nozzle_world_m=(
+            pose["x_nozzle_req"] if use_nozzle_ref else (x_tool + pose["noz_dx"]),
+            pose["y_nozzle_req"] if use_nozzle_ref else (y_gantry + pose["noz_dy"]),
+            z_nozzle_req,
+        ),
+        nozzle_offset_actual_m=(pose["noz_dx"], pose["noz_dy"], pose["noz_dz"]),
         x_moving_mass_kg=x_moving,
         y_moving_mass_kg=y_moving,
         x_beam_mass_kg=x_beam_mass,
