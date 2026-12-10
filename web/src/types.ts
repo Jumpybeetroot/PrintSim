@@ -22,6 +22,7 @@ export interface ProfileItem {
   model_status?: ModelStatus;
   model_status_label?: string;
   wip_notes?: string;
+  experimental?: boolean;
 }
 
 export type ModelStatus = "complete" | "wip_specific" | "generic_standin";
@@ -160,6 +161,8 @@ export interface GantryXYJointItem {
   printdb_id?: string | null;
   source?: string;
   notes?: string;
+  experimental?: boolean;
+  experimental_note?: string;
 }
 
 export interface GantryHardwareKitSettings {

@@ -611,9 +611,14 @@ def _xy_joint_diagnostics(spec: PrinterSpec, assembly: AssemblyModel) -> list[st
     target_g = float(opt["dressed_pair_mass_g"])
     dressed_g = float(assembly.y_carriage_joints_mass_kg) * 1e3
     if opt.get("stiffness_model") == "baked_cad":
+        exp_prefix = (
+            "HIGHLY EXPERIMENTAL (unbuilt generative concept) — "
+            if opt.get("experimental")
+            else ""
+        )
         out = [
-            f"XY-joints: {opt['short_name']} at {dressed_g:.1f} g dressed per pair ({opt['verification']} mass), "
-            "modeled with baked explicit bolted-contact CAD FEA superelements."
+            f"XY-joints: {exp_prefix}{opt['short_name']} at {dressed_g:.1f} g dressed per pair "
+            f"({opt['verification']} mass), modeled with baked explicit bolted-contact CAD FEA superelements."
         ]
     else:
         out = [

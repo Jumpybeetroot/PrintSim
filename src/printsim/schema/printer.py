@@ -4238,8 +4238,14 @@ GANTRY_XY_JOINT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "slm_ti_organic_mgn9h": {
         "id": "slm_ti_organic_mgn9h",
-        "name": "SLM Ti-6Al-4V Organic Generative XY-Joints (MGN9H · LDO Hardware)",
-        "short_name": "SLM Ti Organic (48 g)",
+        "name": "[Highly Experimental] SLM Ti-6Al-4V Organic Generative XY-Joints (MGN9H · LDO Hardware)",
+        "short_name": "SLM Ti Organic (48 g · Exp.)",
+        "experimental": True,
+        "experimental_note": (
+            "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, "
+            "assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, "
+            "and resonance behavior are unverified."
+        ),
         "description": (
             "3D topology-optimized organic SLM Ti-6Al-4V XY-joints (48.2 g/pair body mass) for the "
             "Monolith 9/10 mm gantry on MGN9H Y carriages, reusing 100% of the LDO kit pulleys, "
@@ -4280,8 +4286,14 @@ GANTRY_XY_JOINT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "apex_f1_al_mono_mgn9h": {
         "id": "apex_f1_al_mono_mgn9h",
-        "name": "Apex F1 SLM AlSi10Mg Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
-        "short_name": "Apex F1 Al Mono (125 g)",
+        "name": "[Highly Experimental] Apex F1 SLM AlSi10Mg Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
+        "short_name": "Apex F1 Al Mono (125 g · Exp.)",
+        "experimental": True,
+        "experimental_note": (
+            "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, "
+            "assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, "
+            "and resonance behavior are unverified."
+        ),
         "description": (
             "1-piece monolithic F1 rib-and-web SLM AlSi10Mg XY-joints (28.3 g/pair body mass, "
             "zero split seam, X-braced gothic MGN9H spine) with hollow 7075-T6 Al live-shafts, "
@@ -4322,8 +4334,14 @@ GANTRY_XY_JOINT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "apex_f1_ti_mono_mgn9h": {
         "id": "apex_f1_ti_mono_mgn9h",
-        "name": "Apex F1 SLM Ti-6Al-4V Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
-        "short_name": "Apex F1 Ti Mono (137 g)",
+        "name": "[Highly Experimental] Apex F1 SLM Ti-6Al-4V Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
+        "short_name": "Apex F1 Ti Mono (137 g · Exp.)",
+        "experimental": True,
+        "experimental_note": (
+            "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, "
+            "assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, "
+            "and resonance behavior are unverified."
+        ),
         "description": (
             "1-piece monolithic F1 rib-and-web SLM Ti-6Al-4V XY-joints (40.5 g/pair body mass, "
             "zero split seam, open sculptural teardrop windows, X-braced gothic MGN9H spine) with "
@@ -4363,8 +4381,14 @@ GANTRY_XY_JOINT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "apex_f1_al_split_mgn9h": {
         "id": "apex_f1_al_split_mgn9h",
-        "name": "Apex F1 V2 SLM AlSi10Mg Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
-        "short_name": "Apex F1 Al Split V2 (130 g)",
+        "name": "[Highly Experimental] Apex F1 V2 SLM AlSi10Mg Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
+        "short_name": "Apex F1 Al Split V2 (130 g · Exp.)",
+        "experimental": True,
+        "experimental_note": (
+            "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, "
+            "assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, "
+            "and resonance behavior are unverified."
+        ),
         "description": (
             "Audit-verified V2 2-piece clamshell split SLM AlSi10Mg/6061 XY-joints (27.4 g/pair bodies, "
             "0.000 mm³ volumetric clash vs real LDO STEP + Carbonara v5/v7, 0 degenerate STL tris, "
@@ -4407,8 +4431,14 @@ GANTRY_XY_JOINT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "apex_f1_ti_split_mgn9h": {
         "id": "apex_f1_ti_split_mgn9h",
-        "name": "Apex F1 V2 SLM Ti-6Al-4V Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
-        "short_name": "Apex F1 Ti Split V2 (145 g)",
+        "name": "[Highly Experimental] Apex F1 V2 SLM Ti-6Al-4V Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
+        "short_name": "Apex F1 Ti Split V2 (145 g · Exp.)",
+        "experimental": True,
+        "experimental_note": (
+            "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, "
+            "assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, "
+            "and resonance behavior are unverified."
+        ),
         "description": (
             "Audit-verified V2 heavy-duty 2-piece clamshell split SLM Ti-6Al-4V XY-joints "
             "(42.73 g/pair bodies, >= 1.50 mm TC4 walls, 0 degenerate STL tris, 0.000 mm³ volumetric clash "
@@ -4449,8 +4479,14 @@ GANTRY_XY_JOINT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "apex_f1_unibody_simp_al_mgn9h": {
         "id": "apex_f1_unibody_simp_al_mgn9h",
-        "name": "Apex F1 Pure SIMP Monolithic Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 161 g)",
-        "short_name": "Apex F1 SIMP Unibody (161 g)",
+        "name": "[Highly Experimental] Apex F1 Pure SIMP Monolithic Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 161 g)",
+        "short_name": "Apex F1 SIMP Unibody (161 g · Exp.)",
+        "experimental": True,
+        "experimental_note": (
+            "HIGHLY EXPERIMENTAL — AI/solver-generated 400 mm monolithic SLM unibody concept CAD. "
+            "Never physically printed, assembled, or ADXL-tested; real-world SLM warp, powder removal, "
+            "fitment, fatigue, and resonance behavior are unverified."
+        ),
         "description": (
             "1-piece monolithic SLM AlSi10Mg X-beam + XY-joints (161.2 g full 400 mm span) "
             "generated directly from 8-load-case moving-toolhead 3D SIMP topology optimization "
@@ -4494,8 +4530,14 @@ GANTRY_XY_JOINT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "apex_f1_unibody_gen_al_mgn9h": {
         "id": "apex_f1_unibody_gen_al_mgn9h",
-        "name": "Apex F1 Generative Monocoque Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 131 g)",
-        "short_name": "Apex F1 Gen Monocoque (131 g)",
+        "name": "[Highly Experimental] Apex F1 Generative Monocoque Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 131 g)",
+        "short_name": "Apex F1 Gen Monocoque (131 g · Exp.)",
+        "experimental": True,
+        "experimental_note": (
+            "HIGHLY EXPERIMENTAL — AI/solver-generated 400 mm thin-wall (0.84 mm skin) monolithic SLM "
+            "monocoque concept CAD. Never physically printed, assembled, or ADXL-tested; real-world SLM "
+            "warp, powder removal, fitment, fatigue, and resonance behavior are unverified."
+        ),
         "description": (
             "1-piece monolithic SLM AlSi10Mg closed-cell hollow parabolic aero-monocoque X-beam + "
             "XY-joints (130.5 g full 400 mm span, compact 25.3 mm tall x 33.5 mm deep, 0.84 mm skin "

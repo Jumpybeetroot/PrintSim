@@ -539,6 +539,14 @@ PROFILE_MODEL_STATUS: dict[str, tuple[ModelStatus, str | None]] = {
         "wip_specific",
         "Monolith Zero 12×12×1.0 Al X-beam section; dedicated M0 CAD pending.",
     ),
+    "unibody_pure_simp_al": (
+        "wip_specific",
+        "HIGHLY EXPERIMENTAL — AI/solver-generated SLM AlSi10Mg SIMP unibody concept CAD; never physically manufactured or ADXL-tested.",
+    ),
+    "unibody_gen_monocoque_al": (
+        "wip_specific",
+        "HIGHLY EXPERIMENTAL — AI/solver-generated SLM AlSi10Mg monocoque unibody concept CAD; never physically manufactured or ADXL-tested.",
+    ),
     # All standard extrusions, generic tubes, rods, flat bar, and bare rail default to generic_standin
 }
 

@@ -32,6 +32,10 @@ class ProfileSpec(BaseModel):
     shear_kappa_z: float | None = Field(
         None, gt=0, description="Optional Tet10-calibrated Timoshenko shear factor kappa_z (local Z)"
     )
+    experimental: bool = Field(
+        False,
+        description="True for highly experimental AI/solver-generated concept profiles never physically manufactured or ADXL-tested.",
+    )
 
     @property
     def max_c_y(self) -> float:
@@ -318,7 +322,7 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
     #                               Iz = 9,040 mm^4 + baked krz = 1,968 Nm/rad SE matches 265k-DOF Hex8 FEA to 0.07%.
     "unibody_pure_simp_al": ProfileSpec(
         id="unibody_pure_simp_al",
-        name="Apex F1 Pure SIMP Unibody X-Beam (SLM AlSi10Mg, 161 g total)",
+        name="[Highly Experimental] Apex F1 Pure SIMP Unibody X-Beam (SLM AlSi10Mg, 161 g total)",
         shape="extrusion",
         width_m=0.020,
         height_m=0.020,
@@ -329,10 +333,11 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
         wall_thickness_m=0.0018,
         shear_kappa_y=0.72,
         shear_kappa_z=0.58,
+        experimental=True,
     ),
     "unibody_gen_monocoque_al": ProfileSpec(
         id="unibody_gen_monocoque_al",
-        name="Apex F1 Generative Monocoque Unibody X-Beam (SLM AlSi10Mg, 131 g total)",
+        name="[Highly Experimental] Apex F1 Generative Monocoque Unibody X-Beam (SLM AlSi10Mg, 131 g total)",
         shape="extrusion",
         width_m=0.020,
         height_m=0.020,
@@ -343,6 +348,7 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
         wall_thickness_m=0.00084,
         shear_kappa_y=0.75,
         shear_kappa_z=0.75,
+        experimental=True,
     ),
     "cf_tube_20x20x2": _hollow_square_tube(
         "cf_tube_20x20x2",

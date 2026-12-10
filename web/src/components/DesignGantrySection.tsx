@@ -1473,15 +1473,60 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       );
                     }}
                   >
-                    {xyJointChoices.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.name}
-                      </option>
-                    ))}
+                    {(() => {
+                      const standardChoices = xyJointChoices.filter((o) => !o.experimental);
+                      const experimentalChoices = xyJointChoices.filter((o) => o.experimental);
+                      if (experimentalChoices.length === 0) {
+                        return standardChoices.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.name}
+                          </option>
+                        ));
+                      }
+                      return (
+                        <>
+                          <optgroup label="Kit &amp; Community Hardware">
+                            {standardChoices.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Highly Experimental — Generated SLM Concepts (Unbuilt)">
+                            {experimentalChoices.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </>
+                      );
+                    })()}
                   </select>
+                  {selectedXYJoint?.experimental && (
+                    <div className="belt-theory-callout theoretical">
+                      <div className="belt-theory-header">
+                        <span className="belt-tier-badge theoretical">
+                          HIGHLY EXPERIMENTAL — GENERATED CONCEPT (UNBUILT)
+                        </span>
+                      </div>
+                      <div className="belt-theory-summary">
+                        {selectedXYJoint.experimental_note ??
+                          "AI/solver-generated SLM concept CAD. Never physically printed, assembled, or ADXL-tested on a real machine; real-world fitment, SLM tolerances, fatigue, and resonance behavior are unverified."}
+                      </div>
+                    </div>
+                  )}
                   <PresetAffectsStrip
                     visible={currentXYJoints !== "kit" && selectedXYJoint != null}
                     items={[
+                      ...(selectedXYJoint?.experimental
+                        ? [
+                            {
+                              label: "Status",
+                              value: "Highly Experimental (Unbuilt Concept)",
+                            },
+                          ]
+                        : []),
                       {
                         label: "Dressed Pair Mass",
                         value: `${selectedXYJoint?.dressed_pair_mass_g ?? "?"} g`,
@@ -1689,8 +1734,9 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
 
               {currentXYJoints.includes("_unibody_") ? (
                 <div className="hint-line">
-                  Integrated 1-piece Monolithic Unibody X-Beam ({profileLabel(spec.gantry.x_beam_profile)} ·{" "}
-                  {materialLabel(spec.gantry.x_beam_material)}). Switch XY-Joints to select a separate X-beam.
+                  <strong>[Highly Experimental]</strong> Integrated 1-piece Monolithic Unibody X-Beam (
+                  {profileLabel(spec.gantry.x_beam_profile)} · {materialLabel(spec.gantry.x_beam_material)}).
+                  Unbuilt generative SLM concept — switch XY-Joints to select a separate X-beam.
                 </div>
               ) : (
               <div className="field-grid-2 stack">
@@ -1757,7 +1803,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                             ] as const
                           ).map(([statusKey, groupLabel]) => {
                             const groupItems = xBeamProfiles.filter(
-                              (p) => (p.model_status ?? "generic_standin") === statusKey
+                              (p) => !p.experimental && (p.model_status ?? "generic_standin") === statusKey
                             );
                             if (groupItems.length === 0) return null;
                             return (
@@ -1770,6 +1816,19 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                               </optgroup>
                             );
                           })}
+                          {(() => {
+                            const expItems = xBeamProfiles.filter((p) => p.experimental);
+                            if (expItems.length === 0) return null;
+                            return (
+                              <optgroup label="Highly Experimental — Generated Unibody Concepts (Unbuilt)">
+                                {expItems.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            );
+                          })()}
                         </>
                       );
                     })()}

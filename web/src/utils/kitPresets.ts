@@ -538,8 +538,11 @@ export const FALLBACK_GANTRY_XY_JOINTS: GantryXYJointItem[] = [
   },
   {
     id: "slm_ti_organic_mgn9h",
-    name: "SLM Ti-6Al-4V Organic Generative XY-Joints (MGN9H · LDO Hardware)",
-    short_name: "SLM Ti Organic (48 g)",
+    name: "[Highly Experimental] SLM Ti-6Al-4V Organic Generative XY-Joints (MGN9H · LDO Hardware)",
+    short_name: "SLM Ti Organic (48 g · Exp.)",
+    experimental: true,
+    experimental_note:
+      "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, and resonance behavior are unverified.",
     compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
     pair_mass_g: 158.4,
     dressed_pair_mass_g: 166.6,
@@ -552,8 +555,11 @@ export const FALLBACK_GANTRY_XY_JOINTS: GantryXYJointItem[] = [
   },
   {
     id: "apex_f1_al_mono_mgn9h",
-    name: "Apex F1 SLM AlSi10Mg Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
-    short_name: "Apex F1 Al Mono (125 g)",
+    name: "[Highly Experimental] Apex F1 SLM AlSi10Mg Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
+    short_name: "Apex F1 Al Mono (125 g · Exp.)",
+    experimental: true,
+    experimental_note:
+      "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, and resonance behavior are unverified.",
     compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
     pair_mass_g: 115.9,
     dressed_pair_mass_g: 124.7,
@@ -566,8 +572,11 @@ export const FALLBACK_GANTRY_XY_JOINTS: GantryXYJointItem[] = [
   },
   {
     id: "apex_f1_ti_mono_mgn9h",
-    name: "Apex F1 SLM Ti-6Al-4V Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
-    short_name: "Apex F1 Ti Mono (137 g)",
+    name: "[Highly Experimental] Apex F1 SLM Ti-6Al-4V Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
+    short_name: "Apex F1 Ti Mono (137 g · Exp.)",
+    experimental: true,
+    experimental_note:
+      "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, and resonance behavior are unverified.",
     compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
     pair_mass_g: 128.1,
     dressed_pair_mass_g: 136.9,
@@ -580,8 +589,11 @@ export const FALLBACK_GANTRY_XY_JOINTS: GantryXYJointItem[] = [
   },
   {
     id: "apex_f1_al_split_mgn9h",
-    name: "Apex F1 V2 SLM AlSi10Mg Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
-    short_name: "Apex F1 Al Split V2 (130 g)",
+    name: "[Highly Experimental] Apex F1 V2 SLM AlSi10Mg Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
+    short_name: "Apex F1 Al Split V2 (130 g · Exp.)",
+    experimental: true,
+    experimental_note:
+      "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, and resonance behavior are unverified.",
     compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
     pair_mass_g: 122.6,
     dressed_pair_mass_g: 130.0,
@@ -594,8 +606,11 @@ export const FALLBACK_GANTRY_XY_JOINTS: GantryXYJointItem[] = [
   },
   {
     id: "apex_f1_ti_split_mgn9h",
-    name: "Apex F1 V2 SLM Ti-6Al-4V Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
-    short_name: "Apex F1 Ti Split V2 (145 g)",
+    name: "[Highly Experimental] Apex F1 V2 SLM Ti-6Al-4V Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
+    short_name: "Apex F1 Ti Split V2 (145 g · Exp.)",
+    experimental: true,
+    experimental_note:
+      "HIGHLY EXPERIMENTAL — AI/solver-generated SLM concept CAD. Never physically printed, assembled, or ADXL-tested on a real machine; real-world fitment, SLM distortion, fatigue, and resonance behavior are unverified.",
     compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
     pair_mass_g: 137.9,
     dressed_pair_mass_g: 145.3,
@@ -608,8 +623,11 @@ export const FALLBACK_GANTRY_XY_JOINTS: GantryXYJointItem[] = [
   },
   {
     id: "apex_f1_unibody_simp_al_mgn9h",
-    name: "Apex F1 Pure SIMP Monolithic Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 161 g)",
-    short_name: "Apex F1 SIMP Unibody (161 g)",
+    name: "[Highly Experimental] Apex F1 Pure SIMP Monolithic Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 161 g)",
+    short_name: "Apex F1 SIMP Unibody (161 g · Exp.)",
+    experimental: true,
+    experimental_note:
+      "HIGHLY EXPERIMENTAL — AI/solver-generated 400 mm monolithic SLM unibody concept CAD. Never physically printed, assembled, or ADXL-tested; real-world SLM warp, powder removal, fitment, fatigue, and resonance behavior are unverified.",
     compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
     pair_mass_g: 128.0,
     dressed_pair_mass_g: 128.0,
@@ -628,8 +646,11 @@ export const FALLBACK_GANTRY_XY_JOINTS: GantryXYJointItem[] = [
   },
   {
     id: "apex_f1_unibody_gen_al_mgn9h",
-    name: "Apex F1 Generative Monocoque Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 131 g)",
-    short_name: "Apex F1 Gen Monocoque (131 g)",
+    name: "[Highly Experimental] Apex F1 Generative Monocoque Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 131 g)",
+    short_name: "Apex F1 Gen Monocoque (131 g · Exp.)",
+    experimental: true,
+    experimental_note:
+      "HIGHLY EXPERIMENTAL — AI/solver-generated 400 mm thin-wall (0.84 mm skin) monolithic SLM monocoque concept CAD. Never physically printed, assembled, or ADXL-tested; real-world SLM warp, powder removal, fitment, fatigue, and resonance behavior are unverified.",
     compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
     pair_mass_g: 137.3,
     dressed_pair_mass_g: 137.3,

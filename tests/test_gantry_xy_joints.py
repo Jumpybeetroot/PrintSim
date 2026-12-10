@@ -337,3 +337,38 @@ def test_apex_f1_monolithic_xy_joints_beat_dderg_with_baked_cad() -> None:
             assert res["modal_fea"]["shaper_y"]["effective_freq_hz"] > 101.0
         entry = next(e for e in res["model_confidence"]["entries"] if e["id"] == "gantry_bracket")
         assert "stand-in" not in entry["caveat"]
+
+
+def test_generated_slm_and_unibody_options_are_marked_highly_experimental() -> None:
+    """All solver/AI-generated SLM XY-joints and unibody beams must carry explicit Highly Experimental flags & caveats."""
+    from printsim.schema.profiles import PROFILE_CATALOG
+
+    generated_xy_ids = {
+        "slm_ti_organic_mgn9h",
+        "apex_f1_al_mono_mgn9h",
+        "apex_f1_ti_mono_mgn9h",
+        "apex_f1_al_split_mgn9h",
+        "apex_f1_ti_split_mgn9h",
+        "apex_f1_unibody_simp_al_mgn9h",
+        "apex_f1_unibody_gen_al_mgn9h",
+    }
+    for oid, meta in GANTRY_XY_JOINT_CATALOG.items():
+        if oid in generated_xy_ids:
+            assert meta.get("experimental") is True, f"{oid} must be marked experimental=True"
+            assert "[Highly Experimental]" in meta["name"]
+            assert "HIGHLY EXPERIMENTAL" in meta.get("experimental_note", "")
+        else:
+            assert not meta.get("experimental"), f"{oid} should not be marked experimental"
+
+    for pid in ("unibody_pure_simp_al", "unibody_gen_monocoque_al"):
+        prof = PROFILE_CATALOG[pid]
+        assert prof.experimental is True
+        assert "[Highly Experimental]" in prof.name
+
+    spec = _monolith()
+    spec.apply_gantry_xy_joints("apex_f1_unibody_gen_al_mgn9h")
+    res = evaluate_printer(spec).to_dict()
+    diag_xy = [d for d in res["diagnostics"] if d.startswith("XY-joints:")]
+    assert len(diag_xy) == 1 and "HIGHLY EXPERIMENTAL" in diag_xy[0]
+    entry = next(e for e in res["model_confidence"]["entries"] if e["id"] == "gantry_bracket")
+    assert "HIGHLY EXPERIMENTAL" in entry["caveat"]

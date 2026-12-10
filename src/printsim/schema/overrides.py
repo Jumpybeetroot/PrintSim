@@ -2116,6 +2116,12 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
                 f"{float(xy_meta['dressed_pair_mass_g']):.1f} g dressed ({xy_meta['verification']}), "
                 "using baked explicit bolted-contact CAD FEA superelements."
             )
+            if xy_meta.get("experimental"):
+                exp_note = str(
+                    xy_meta.get("experimental_note")
+                    or "HIGHLY EXPERIMENTAL: solver/AI-generated SLM concept CAD; never physically manufactured, assembled, or ADXL-tested."
+                )
+                bkt_caveat = f"{bkt_caveat} {exp_note}".strip()
         else:
             bkt_trust = max(int(bkt_trust) - XY_JOINT_STAND_IN_TRUST_PENALTY_PCT, 0)
             if bkt_cad_trust is not None:
