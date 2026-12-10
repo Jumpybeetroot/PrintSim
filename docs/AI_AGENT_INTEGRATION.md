@@ -509,4 +509,10 @@ uv run printsim sweep sweeps/example_parametric_sweep.yaml --workers 4
 uv run printsim calibrate-from-kalico examples/voron_monolith_awd.yaml \
     --res-x res_x.csv --res-y res_y.csv --ring-log ring.json --iq-log iq.csv \
     --out-spec calibrated.yaml --out-kalico-cfg awd_calibrated.cfg --report fit_report.md --json
+
+# 6. Export a ready-to-paste Kalico State+Shape configuration directly from PrintSim's 3D FEA
+#    (bed-center-anchored [input_shaper], 5x5 XY + optional 3-height Z [belt_frequency_map],
+#    CoreXY cross-coupling, secondary mode, bedslinger bed_mass_y_g, and [shape_aware_shaping])
+uv run printsim export-kalico docs/dual_ouroboros_reference_spec.yaml \
+    --shaper-profile auto --include-z --out kalico_state_shape.cfg
 ```

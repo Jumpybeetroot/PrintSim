@@ -4143,5 +4143,44 @@ def planner_crosscheck_cmd(
     console.print(report.summary_markdown())
 
 
+@app.command("export-kalico")
+def export_kalico_cmd(
+    spec_path: Path = typer.Argument(..., exists=True, help="Path to printer YAML spec"),
+    shaper_profile: str = typer.Option(
+        "auto",
+        "--shaper-profile",
+        help="Shaper profile: auto (smooth_flatness on FOC/AWD, smooth_mzv on 2WD), smooth_flatness, smooth_mzv, etc.",
+    ),
+    include_z: bool = typer.Option(
+        False,
+        "--include-z",
+        help="Run 3-height Z FEA sweep to populate z_points / z_freq_scale_x/y",
+    ),
+    out: Optional[Path] = typer.Option(
+        None, "--out", "-o", help="Write Kalico printer.cfg snippet to file"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Export pre-seeded Kalico [input_shaper], [belt_frequency_map], and [shape_aware_shaping] from 3D FEA."""
+    from printsim.engine.kalico_calibrator import export_kalico_state_shape_config
+
+    spec = PrinterSpec.from_yaml(spec_path)
+    result = export_kalico_state_shape_config(
+        spec,
+        shaper_profile=shaper_profile,
+        include_z_sweep=include_z,
+    )
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(result.config_text, encoding="utf-8")
+        if not json_out:
+            console.print(f"[green]Wrote Kalico FEA config -> {out}[/green]")
+    if json_out:
+        typer.echo(json.dumps(result.to_dict(), indent=2))
+        return
+    if out is None:
+        typer.echo(result.config_text)
+
+
 if __name__ == "__main__":
     app()

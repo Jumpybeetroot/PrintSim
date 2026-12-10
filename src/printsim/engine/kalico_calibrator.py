@@ -2126,3 +2126,343 @@ def calibrate_printer_files_from_kalico(
             report_path.write_text(report.markdown_report, encoding="utf-8")
 
     return report
+
+
+@dataclass
+class KalicoStateShapeExport:
+    """PrintSim 3D FEA -> Kalico state- & shape-aware shaping config export."""
+
+    printer_name: str
+    architecture: str
+    shaper_type_x: str
+    shaper_type_y: str
+    freq_x_hz: float
+    freq_y_hz: float
+    damping_ratio_x: float
+    damping_ratio_y: float
+    x_points_mm: list[float]
+    y_points_mm: list[float]
+    freq_x_grid_hz: list[list[float]]
+    freq_y_grid_hz: list[list[float]]
+    z_points_mm: list[float] | None
+    z_freq_scale_x: list[float] | None
+    z_freq_scale_y: list[float] | None
+    spatial_spread_pct: float
+    corexy_cross_coupling_gain: float
+    bed_mass_y_g: float | None
+    secondary_mode_freq_x_hz: float | None
+    secondary_mode_freq_y_hz: float | None
+    config_text: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "printer_name": self.printer_name,
+            "architecture": self.architecture,
+            "shaper_type_x": self.shaper_type_x,
+            "shaper_type_y": self.shaper_type_y,
+            "freq_x_hz": round(float(self.freq_x_hz), 2),
+            "freq_y_hz": round(float(self.freq_y_hz), 2),
+            "damping_ratio_x": round(float(self.damping_ratio_x), 4),
+            "damping_ratio_y": round(float(self.damping_ratio_y), 4),
+            "x_points_mm": [round(float(x), 1) for x in self.x_points_mm],
+            "y_points_mm": [round(float(y), 1) for y in self.y_points_mm],
+            "freq_x_grid_hz": [
+                [round(float(v), 2) for v in row] for row in self.freq_x_grid_hz
+            ],
+            "freq_y_grid_hz": [
+                [round(float(v), 2) for v in row] for row in self.freq_y_grid_hz
+            ],
+            "z_points_mm": (
+                [round(float(z), 1) for z in self.z_points_mm]
+                if self.z_points_mm is not None
+                else None
+            ),
+            "z_freq_scale_x": (
+                [round(float(s), 4) for s in self.z_freq_scale_x]
+                if self.z_freq_scale_x is not None
+                else None
+            ),
+            "z_freq_scale_y": (
+                [round(float(s), 4) for s in self.z_freq_scale_y]
+                if self.z_freq_scale_y is not None
+                else None
+            ),
+            "spatial_spread_pct": round(float(self.spatial_spread_pct), 2),
+            "corexy_cross_coupling_gain": round(
+                float(self.corexy_cross_coupling_gain), 3
+            ),
+            "bed_mass_y_g": (
+                round(float(self.bed_mass_y_g), 1)
+                if self.bed_mass_y_g is not None
+                else None
+            ),
+            "secondary_mode_freq_x_hz": (
+                round(float(self.secondary_mode_freq_x_hz), 2)
+                if self.secondary_mode_freq_x_hz is not None
+                else None
+            ),
+            "secondary_mode_freq_y_hz": (
+                round(float(self.secondary_mode_freq_y_hz), 2)
+                if self.secondary_mode_freq_y_hz is not None
+                else None
+            ),
+            "config_text": self.config_text,
+        }
+
+
+def _extract_secondary_mode_from_report(
+    report: Any, axis: str, ref_freq_hz: float
+) -> float | None:
+    """Extract strongest FEA secondary mode within [0.35*f1, 2.5*f1] with share >= 0.15."""
+    amp = getattr(report, "axis_modes_by_position", None)
+    if not isinstance(amp, dict):
+        return None
+    best_share = 0.0
+    best_freq = None
+    for pos_entry in amp.get("positions", ()):
+        ax_info = pos_entry.get(axis) if isinstance(pos_entry, dict) else None
+        if not isinstance(ax_info, dict):
+            continue
+        for mode in ax_info.get("modes", ()):
+            f_m = float(mode.get("freq_hz", 0.0) or 0.0)
+            sh = float(
+                mode.get("toolhead_share", mode.get("nozzle_share", 0.0)) or 0.0
+            )
+            if (
+                f_m > 0.0
+                and abs(f_m - ref_freq_hz) / max(ref_freq_hz, 1.0) >= 0.12
+                and 0.35 * ref_freq_hz <= f_m <= 2.5 * ref_freq_hz
+                and sh >= 0.15
+                and sh > best_share
+            ):
+                best_share = sh
+                best_freq = f_m
+    return best_freq
+
+
+def export_kalico_state_shape_config(
+    spec_or_report: Any,
+    *,
+    shaper_profile: str = "auto",
+    include_z_sweep: bool = False,
+    blend_time_s: float = 0.020,
+) -> KalicoStateShapeExport:
+    """Export a ready-to-paste Kalico ``printer.cfg`` block from PrintSim's 3D FEA.
+
+    Emits ``[input_shaper]``, ``[belt_frequency_map]`` (with ``time_scale_shapers``,
+    spatial XY grid, optional Z stiffness profile, CoreXY off-diagonal
+    ``corexy_cross_coupling_gain``, and bedslinger ``bed_mass_y_g``), and
+    ``[shape_aware_shaping]`` (G1 curve pre-expansion, 35-165 deg corner flare,
+    short-flank apex boost, 2.5D Z-ramp lookahead, ``smooth_dual_flatness``
+    tall-Z/multi-mode guard, and bedslinger mass/tall-Z accel tapers).
+    """
+    from printsim.engine.evaluator import SimulationReport, evaluate_printer
+
+    if isinstance(spec_or_report, SimulationReport):
+        report = spec_or_report
+        spec = report.spec
+        if report.workspace_frf is None:
+            report = evaluate_printer(
+                spec, include_advanced_analysis=True, part_fields=False
+            )
+    else:
+        spec = spec_or_report
+        report = evaluate_printer(
+            spec, include_advanced_analysis=True, part_fields=False
+        )
+
+    arch = str(spec.architecture).lower()
+    is_corexy = "corexy" in arch
+    is_bedslinger = "bedslinger" in arch
+    bx_mm, by_mm, bz_mm = (float(v) for v in spec.kinematics.build_volume_mm)
+
+    sx = report.modal_fea.shaper_x
+    sy = report.modal_fea.shaper_y
+    fx_hz = float(sx.effective_freq_hz or 100.0)
+    fy_hz = float(sy.effective_freq_hz or 80.0)
+    zx = max(0.01, min(0.25, float(sx.damping_ratio or 0.05)))
+    zy = max(0.01, min(0.25, float(sy.damping_ratio or 0.05)))
+
+    wfrf = report.workspace_frf
+    if wfrf is not None and wfrf.u_coords and wfrf.v_coords:
+        x_pts = [round(float(u) * bx_mm, 1) for u in wfrf.u_coords]
+        y_pts = [round(float(v) * by_mm, 1) for v in wfrf.v_coords]
+        raw_fx = [[float(val) for val in row] for row in wfrf.freq_x_grid_hz]
+        raw_fy = [[float(val) for val in row] for row in wfrf.freq_y_grid_hz]
+        # Anchor the workspace spatial ratio grid to modal_fea.shaper_x/y at bed
+        # center so time_scale_shapers yields s == 1.000 at the reference pose
+        # while preserving PrintSim's exact relative spatial compliance profile.
+        ic_y = len(raw_fx) // 2
+        ic_x = len(raw_fx[0]) // 2 if raw_fx else 0
+        c_fx = raw_fx[ic_y][ic_x] if (raw_fx and raw_fx[ic_y][ic_x] > 1e-6) else fx_hz
+        c_fy = raw_fy[ic_y][ic_x] if (raw_fy and raw_fy[ic_y][ic_x] > 1e-6) else fy_hz
+        fx_grid = [[val * (fx_hz / c_fx) for val in row] for row in raw_fx]
+        fy_grid = [[val * (fy_hz / c_fy) for val in row] for row in raw_fy]
+        spread_pct = float(wfrf.is_spatial_spread_pct or 0.0)
+        raw_cross = float(wfrf.max_cross_coupling_pct or 0.0) / 100.0
+        cross_gain = (
+            round(min(0.35, raw_cross), 3)
+            if (is_corexy and raw_cross >= 0.04)
+            else 0.0
+        )
+    else:
+        x_pts = [round(0.10 * bx_mm, 1), round(0.50 * bx_mm, 1), round(0.90 * bx_mm, 1)]
+        y_pts = [round(0.10 * by_mm, 1), round(0.50 * by_mm, 1), round(0.90 * by_mm, 1)]
+        fx_grid = [[fx_hz] * 3 for _ in range(3)]
+        fy_grid = [[fy_hz] * 3 for _ in range(3)]
+        spread_pct = 0.0
+        cross_gain = 0.0
+
+    # Optional 3-point Z-height FEA sweep (bottom / mid / top)
+    z_pts: list[float] | None = None
+    z_sx: list[float] | None = None
+    z_sy: list[float] | None = None
+    if include_z_sweep and bz_mm >= 80.0:
+        from printsim.fea.modal import solve_modal_fea
+        from printsim.geometry.builder import build_assembly
+
+        z_rels = (0.10, 0.50, 0.90)
+        z_fx_vals: list[float] = []
+        z_fy_vals: list[float] = []
+        for zr in z_rels:
+            asm_z = build_assembly(spec, toolhead_rel_pos=(0.5, 0.5, zr), panel_mesh_n=2)
+            mf_z = solve_modal_fea(asm_z, include_adxl_diagnostic=False)
+            z_fx_vals.append(float(mf_z.shaper_x.effective_freq_hz or fx_hz))
+            z_fy_vals.append(float(mf_z.shaper_y.effective_freq_hz or fy_hz))
+        base_fx = max(z_fx_vals[0], 1e-6)
+        base_fy = max(z_fy_vals[0], 1e-6)
+        z_pts = [round(zr * bz_mm, 1) for zr in z_rels]
+        z_sx = [round(max(0.50, min(1.20, v / base_fx)), 4) for v in z_fx_vals]
+        z_sy = [round(max(0.50, min(1.20, v / base_fy)), 4) for v in z_fy_vals]
+
+    # Choose shaper profile
+    prof = str(shaper_profile or "auto").strip().lower()
+    drive_mode = str(getattr(spec.gantry, "drive_mode", "2wd")).lower()
+    ctrl_mode = str(getattr(spec.kinematics, "drive_control_mode", "open_loop")).lower()
+    if prof == "auto":
+        if is_corexy and (drive_mode == "awd" or "foc" in ctrl_mode or "closed" in ctrl_mode):
+            shaper_x = shaper_y = "smooth_flatness"
+        else:
+            shaper_x = shaper_y = "smooth_mzv"
+    elif prof in ("smooth_flatness", "smooth_mzv", "smooth_zv", "smooth_ei", "mzv", "zv", "ei"):
+        shaper_x = shaper_y = prof
+    else:
+        raise ValueError(
+            f"Unsupported shaper_profile '{shaper_profile}'; expected auto, "
+            "smooth_flatness, smooth_mzv, smooth_zv, smooth_ei, mzv, zv, or ei."
+        )
+
+    sec_fx = _extract_secondary_mode_from_report(report, "x", fx_hz)
+    sec_fy = _extract_secondary_mode_from_report(report, "y", fy_hz)
+    bed_mass_y_g = (
+        round(float(sy.moving_mass_kg) * 1000.0, 1)
+        if (is_bedslinger and sy.moving_mass_kg and sy.moving_mass_kg > 0.0)
+        else None
+    )
+
+    # Render ready-to-paste Kalico printer.cfg sections
+    freq_key_x = "smoother_freq_x" if shaper_x.startswith("smooth_") else "shaper_freq_x"
+    freq_key_y = "smoother_freq_y" if shaper_y.startswith("smooth_") else "shaper_freq_y"
+    lines: list[str] = [
+        f"# ===========================================================================",
+        f"# PrintSim 3D FEA -> Kalico State- & Shape-Aware Shaping Config",
+        f"# Printer: {spec.name} ({arch}, {bx_mm:.0f}x{by_mm:.0f}x{bz_mm:.0f} mm)",
+        f"# FEA Spatial Spread: +/-{spread_pct:.1f}% | Cross-Coupling: {cross_gain*100:.1f}%",
+        f"# Day-1 Bring-Up: paste below, then run BELT_STATE_CALIBRATE APPLY=1 SAVE=1",
+        f"# on hardware to replace the FEA-predicted grid with measured ADXL values.",
+        f"# ===========================================================================",
+        "",
+        "[input_shaper]",
+        f"shaper_type_x: {shaper_x}",
+        f"{freq_key_x}: {fx_hz:.2f}",
+        f"damping_ratio_x: {zx:.4f}",
+        f"shaper_type_y: {shaper_y}",
+        f"{freq_key_y}: {fy_hz:.2f}",
+        f"damping_ratio_y: {zy:.4f}",
+        "enabled_extruders: extruder",
+        f"blend_time: {float(blend_time_s):.3f}",
+        "",
+        "[belt_frequency_map]",
+        "x_points: " + ", ".join(f"{x:.1f}" for x in x_pts),
+        "y_points: " + ", ".join(f"{y:.1f}" for y in y_pts),
+        "freq_x: " + ",\n        ".join(
+            ", ".join(f"{v:.2f}" for v in row) for row in fx_grid
+        ),
+        "freq_y: " + ",\n        ".join(
+            ", ".join(f"{v:.2f}" for v in row) for row in fy_grid
+        ),
+    ]
+    if z_pts is not None and z_sx is not None and z_sy is not None:
+        lines.append("z_points: " + ", ".join(f"{z:.1f}" for z in z_pts))
+        lines.append("z_freq_scale_x: " + ", ".join(f"{s:.4f}" for s in z_sx))
+        lines.append("z_freq_scale_y: " + ", ".join(f"{s:.4f}" for s in z_sy))
+    if cross_gain > 0.0:
+        lines.append(f"corexy_cross_coupling_gain: {cross_gain:.3f}")
+    if bed_mass_y_g is not None:
+        lines.append(f"bed_mass_y_g: {bed_mass_y_g:.1f}")
+        lines.append("filament_diameter: 1.75")
+        lines.append("filament_density_g_cm3: 1.24")
+        lines.append("min_mass_update_g: 25.0")
+    lines.append("time_scale_shapers: True")
+    lines.append("")
+
+    lines.extend([
+        "[shape_aware_shaping]",
+        "enabled: True",
+        "curve_pre_expand_gain: 1.0",
+        "corner_flare_gain: 0.55",
+        "corner_flare_lead_mm: 1.0",
+        "corner_flare_min_angle_deg: 35.0",
+        "corner_flare_max_angle_deg: 165.0",
+        "short_tip_boost_gain: 0.75",
+        "max_z_ramp_slope: 0.15",
+        "robust_shaper_type_x: smooth_dual_flatness",
+        "robust_shaper_type_y: smooth_dual_flatness",
+        "multi_mode_guard_enabled: True",
+    ])
+    if sec_fx is not None:
+        lines.append(f"secondary_mode_freq_x: {sec_fx:.2f}")
+    if sec_fy is not None:
+        lines.append(f"secondary_mode_freq_y: {sec_fy:.2f}")
+    if is_bedslinger:
+        lines.extend([
+            f"tall_z_threshold_mm: {max(60.0, round(0.45 * bz_mm, 1)):.1f}",
+            "tall_z_accel_min_ratio: 0.40",
+            f"tall_z_accel_end_mm: {round(0.90 * bz_mm, 1):.1f}",
+            "mass_accel_scaling: True",
+            "mass_accel_min_ratio: 0.35",
+        ])
+    else:
+        if bz_mm >= 180.0:
+            lines.append(f"tall_z_threshold_mm: {round(0.60 * bz_mm, 1):.1f}")
+        lines.append("mass_accel_scaling: False")
+    lines.extend([
+        "zigzag_guard_enabled: True",
+        f"blend_time: {float(blend_time_s):.3f}",
+        "",
+    ])
+
+    cfg_text = "\n".join(lines)
+    return KalicoStateShapeExport(
+        printer_name=spec.name,
+        architecture=arch,
+        shaper_type_x=shaper_x,
+        shaper_type_y=shaper_y,
+        freq_x_hz=fx_hz,
+        freq_y_hz=fy_hz,
+        damping_ratio_x=zx,
+        damping_ratio_y=zy,
+        x_points_mm=x_pts,
+        y_points_mm=y_pts,
+        freq_x_grid_hz=fx_grid,
+        freq_y_grid_hz=fy_grid,
+        z_points_mm=z_pts,
+        z_freq_scale_x=z_sx,
+        z_freq_scale_y=z_sy,
+        spatial_spread_pct=spread_pct,
+        corexy_cross_coupling_gain=cross_gain,
+        bed_mass_y_g=bed_mass_y_g,
+        secondary_mode_freq_x_hz=sec_fx,
+        secondary_mode_freq_y_hz=sec_fy,
+        config_text=cfg_text,
+    )
