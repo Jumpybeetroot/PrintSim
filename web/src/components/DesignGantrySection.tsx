@@ -133,6 +133,8 @@ const X_BEAM_LIGHTWEIGHT_TUBE_IDS = new Set([
   "cf_tube_20x20x1_5",
   "cf_tube_20x20_carbonara",
   "cf_tube_20x20_carbonara_2_5",
+  "unibody_pure_simp_al",
+  "unibody_gen_monocoque_al",
   "cf_tube_20x20x2",
   "cf_tube_30x20x2",
   "cf_tube_25x25x2",
@@ -145,6 +147,8 @@ const X_BEAM_MATERIAL_IDS = new Set([
   "aluminum_6063_t5",
   "aluminum_6061_t6",
   "aluminum_7075_t6",
+  "slm_aluminum",
+  "slm_ti6al4v",
   "carbon_fiber_3k_twill",
   "carbon_fiber_tube",
   "carbon_fiber_high_tg",
@@ -1493,7 +1497,14 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                         value:
                           selectedXYJoint?.stiffness_model === "kit_cad_stand_in"
                             ? "Kit CAD joint (stand-in, not measured)"
-                            : "Kit CAD joint",
+                            : selectedXYJoint?.stiffness_model === "baked_cad"
+                              ? currentXYJoints === "apex_f1_al_mono_mgn9h" ||
+                                currentXYJoints === "apex_f1_al_split_mgn9h" ||
+                                currentXYJoints === "apex_f1_unibody_simp_al_mgn9h" ||
+                                currentXYJoints === "apex_f1_unibody_gen_al_mgn9h"
+                                ? "Baked CAD FEA (SLM AlSi10Mg)"
+                                : "Baked CAD FEA (SLM Ti-6Al-4V)"
+                              : "Kit CAD joint",
                       },
                     ]}
                   />
@@ -1672,10 +1683,16 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                 </div>
               )}
 
-              {showHints && (
+              {showHints && !currentXYJoints.includes("_unibody_") && (
                 <div className="hint-line">Lighter X-beam = faster Y acceleration &amp; less ringing</div>
               )}
 
+              {currentXYJoints.includes("_unibody_") ? (
+                <div className="hint-line">
+                  Integrated 1-piece Monolithic Unibody X-Beam ({profileLabel(spec.gantry.x_beam_profile)} ·{" "}
+                  {materialLabel(spec.gantry.x_beam_material)}). Switch XY-Joints to select a separate X-beam.
+                </div>
+              ) : (
               <div className="field-grid-2 stack">
                 <div className="field-row">
                   <label htmlFor="dp-x-beam-profile-2">X Beam Profile</label>
@@ -1686,11 +1703,26 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       const autoMat = inferAutoXBeamMaterial(nextVal, spec.gantry.x_beam_material);
                       const shouldPairMat =
                         autoMat != null && autoMat !== spec.gantry.x_beam_material;
+                      const matchedUnibodyJoint: GantryXYJointType | null =
+                        nextVal === "unibody_pure_simp_al"
+                          ? "apex_f1_unibody_simp_al_mgn9h"
+                          : nextVal === "unibody_gen_monocoque_al"
+                            ? "apex_f1_unibody_gen_al_mgn9h"
+                            : null;
                       update(
                         (d) => {
                           d.gantry.x_beam_profile = nextVal;
                           if (shouldPairMat && autoMat) {
                             d.gantry.x_beam_material = autoMat;
+                          }
+                          if (matchedUnibodyJoint) {
+                            applyGantryXYJoints(
+                              d,
+                              matchedUnibodyJoint,
+                              effectiveHardwareKitId,
+                              gantryXYJoints,
+                              gantryHardwareKits
+                            );
                           }
                         },
                         shouldPairMat && autoMat
@@ -1782,6 +1814,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   </select>
                 </div>
               </div>
+              )}
 
               {spec.architecture !== "delta" && isHollowTubeXBeam && (
                 <div className="field-row stack">

@@ -124,12 +124,21 @@ export type GantryHardwareKitType =
 export type GantryXYJointType =
   | "kit"
   | "dderg_milled_mgn9h_ti"
-  | "dderg_milled_mgn9h_ldo_shaft";
+  | "dderg_milled_mgn9h_ldo_shaft"
+  | "slm_ti_organic_mgn9h"
+  | "apex_f1_al_mono_mgn9h"
+  | "apex_f1_ti_mono_mgn9h"
+  | "apex_f1_al_split_mgn9h"
+  | "apex_f1_ti_split_mgn9h"
+  | "apex_f1_unibody_simp_al_mgn9h"
+  | "apex_f1_unibody_gen_al_mgn9h";
 
 export interface GantryXYJointSettings {
   y_rail_profile?: string;
   rail_block_type?: RailBlockType;
   carriage_mass_g?: number;
+  x_beam_profile?: string;
+  x_beam_material?: string;
 }
 
 /** Aftermarket XY-joints that replace a gantry kit's own (masses per pair). */
@@ -3124,6 +3133,13 @@ export interface GeometryData {
   toolhead_junction_node_id?: string;
   cog_offset_mm?: [number, number, number];
   nozzle_offset_mm?: [number, number, number];
+  nozzle_offset_actual_mm?: [number, number, number];
+  toolhead_rel_pos?: [number, number, number];
+  position_ref?: "gantry" | "nozzle" | string;
+  nozzle_bed_pos_mm?: [number, number, number];
+  gantry_xy_mm?: [number, number] | null;
+  gantry_xy_requested_mm?: [number, number] | null;
+  nozzle_world_mm?: [number, number, number] | null;
   mount_material?: string;
   toolhead_envelope_mm: [number, number, number];
   nodes: GeometryNode[];
@@ -3891,6 +3907,19 @@ export interface VirtualPrintReport {
   segments: ToolpathSegment[];
 }
 
+export interface PoseClearanceData {
+  has_pose_collision: boolean;
+  min_clearance_mm: number;
+  clearances_mm: Record<string, number>;
+  issues: string[];
+  nozzle_bed_mm: [number, number, number];
+  nozzle_world_mm: [number, number, number];
+  nozzle_offset_mm: [number, number, number];
+  gantry_xy_mm: [number, number];
+  gantry_xy_requested_mm: [number, number];
+  gantry_clamped_mm: number;
+}
+
 export interface SimulationResponse {
   printer_name: string;
   architecture: string;
@@ -3912,6 +3941,7 @@ export interface SimulationResponse {
     clearance_y_mm: number;
     clearance_z_mm: number;
     issues: string[];
+    pose_clearance?: PoseClearanceData | null;
   };
   static_fea: StaticFeaData;
   modal_fea: ModalFeaData;

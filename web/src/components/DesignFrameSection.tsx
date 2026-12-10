@@ -418,17 +418,6 @@ const FRAME_FEET_OPTIONS: Array<{
   },
 ];
 
-const TEST_POS_PRESETS: Array<{
-  id: string;
-  label: string;
-  pos: [number, number, number];
-}> = [
-  { id: "center", label: "Center", pos: [0.5, 0.5, 0.5] },
-  { id: "front_left", label: "Front-Left", pos: [0.15, 0.15, 0.5] },
-  { id: "top_z", label: "Top Z", pos: [0.5, 0.5, 0.85] },
-  { id: "low_z", label: "Low Z", pos: [0.5, 0.5, 0.15] },
-];
-
 export interface DesignFrameSectionProps {
   spec: PrinterSpecData;
   catalog: CatalogResponse;
@@ -3116,135 +3105,25 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
 
 export interface DesignAnchoringSectionProps {
   showHints: boolean;
-  toolheadRelPos: [number, number, number];
-  onToolheadRelPosChange: (pos: [number, number, number], changeLabel?: string) => void;
   panelMeshN: number;
   onPanelMeshNChange: (n: number) => void;
 }
 
 export const DesignAnchoringSection: React.FC<DesignAnchoringSectionProps> = ({
   showHints,
-  toolheadRelPos,
-  onToolheadRelPosChange,
   panelMeshN,
   onPanelMeshNChange,
 }) => {
-  const [posDraft, setPosDraft] = useState<[number, number, number]>(toolheadRelPos);
-  const posTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    setPosDraft(toolheadRelPos);
-  }, [toolheadRelPos[0], toolheadRelPos[1], toolheadRelPos[2]]);
-
-  useEffect(() => {
-    return () => {
-      if (posTimerRef.current != null) window.clearTimeout(posTimerRef.current);
-    };
-  }, []);
-
-  const commitToolheadRelPos = (nextPos: [number, number, number], label?: string) => {
-    if (posTimerRef.current != null) {
-      window.clearTimeout(posTimerRef.current);
-      posTimerRef.current = null;
-    }
-    if (
-      Math.abs(nextPos[0] - toolheadRelPos[0]) < 0.005 &&
-      Math.abs(nextPos[1] - toolheadRelPos[1]) < 0.005 &&
-      Math.abs(nextPos[2] - toolheadRelPos[2]) < 0.005
-    ) {
-      return;
-    }
-    onToolheadRelPosChange(nextPos, label);
-  };
-
-  const handlePosAxisSlider = (axisIdx: 0 | 1 | 2, pctVal: number) => {
-    const frac = Math.max(0.1, Math.min(0.9, Math.round(pctVal) / 100));
-    const next: [number, number, number] = [posDraft[0], posDraft[1], posDraft[2]];
-    next[axisIdx] = frac;
-    setPosDraft(next);
-    if (posTimerRef.current != null) window.clearTimeout(posTimerRef.current);
-    posTimerRef.current = window.setTimeout(() => commitToolheadRelPos(next), 240);
-  };
-
   return (
     <div className="section-card" data-design-section="sim">
       <details className="sub-accordion">
         <summary>
-          <span>Simulation &amp; Mesh</span>
+          <span>Panel Shell Mesh</span>
           <span className="sub-accordion-tag">
-            {Math.round(posDraft[0] * 100)}/{Math.round(posDraft[1] * 100)}/
-            {Math.round(posDraft[2] * 100)}% · {panelMeshN}×{panelMeshN}
+            MITC4 · {panelMeshN}×{panelMeshN}
           </span>
         </summary>
         <div className="sub-accordion-body">
-          <div className="sub-block">
-            <div className="sub-block-title">
-              <span>Test Position (X, Y, Z)</span>
-              <span className="sub-block-tag">
-                {Math.round(posDraft[0] * 100)} / {Math.round(posDraft[1] * 100)} /{" "}
-                {Math.round(posDraft[2] * 100)}%
-              </span>
-            </div>
-
-            <div className="chip-group">
-              {TEST_POS_PRESETS.map((preset) => {
-                const isActive =
-                  Math.abs(posDraft[0] - preset.pos[0]) < 0.03 &&
-                  Math.abs(posDraft[1] - preset.pos[1]) < 0.03 &&
-                  Math.abs(posDraft[2] - preset.pos[2]) < 0.03;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`chip-btn ${isActive ? "active" : ""}`}
- aria-pressed={isActive}
-                    onClick={() => {
-                      setPosDraft(preset.pos);
-                      commitToolheadRelPos(preset.pos, `Test Position: ${preset.label}`);
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="pos-slider-grid">
-              {(
-                [
-                  [0, "X"],
-                  [1, "Y"],
-                  [2, "Z"],
-                ] as Array<[0 | 1 | 2, string]>
-              ).map(([idx, axisName]) => {
-                const pct = Math.round(posDraft[idx] * 100);
-                return (
-                  <div key={axisName} className="pos-slider-row">
-                    <span className="pos-axis-lbl">{axisName}</span>
-                    <input aria-label={`Toolhead test position ${axisName} (%)`}
-                      type="range"
-                      min={10}
-                      max={90}
-                      step={5}
-                      value={pct}
-                      onChange={(e) => handlePosAxisSlider(idx, Number(e.target.value))}
-                      onPointerUp={() => commitToolheadRelPos(posDraft)}
-                      onKeyUp={() => commitToolheadRelPos(posDraft)}
-                    />
-                    <span className="pos-axis-val">{pct}%</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {showHints && (
-              <div className="hint-line">
-                Probe corners or Top/Low Z to reveal cantilever bed droop, Z-column flex, or
-                asymmetric gantry modes.
-              </div>
-            )}
-          </div>
-
           <div className="field-row">
             <label id="df-panel-shell-mesh-mitc4-24">Panel Shell Mesh (MITC4)</label>
             <div role="group" aria-labelledby="df-panel-shell-mesh-mitc4-24"
@@ -3270,6 +3149,13 @@ export const DesignAnchoringSection: React.FC<DesignAnchoringSectionProps> = ({
                 </button>
               ))}
             </div>
+            {showHints && (
+              <div className="hint-line">
+                Refines the bolted enclosure shell mesh (MITC4) per wall bay. To move the nozzle and
+                check collisions or position-dependent shaper frequencies, use Move Head in the 3D
+                viewport.
+              </div>
+            )}
           </div>
         </div>
       </details>

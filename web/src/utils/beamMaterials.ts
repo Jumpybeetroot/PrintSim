@@ -21,6 +21,11 @@ export function inferAutoXBeamMaterial(profileId: string, currentMaterial: strin
   if (profileId.startsWith("cf_tube_")) {
     return isCarbonTubeMaterial(currentMaterial) ? null : "carbon_fiber_torsional_45";
   }
+  if (profileId.startsWith("unibody_")) {
+    return currentMaterial === "slm_aluminum" || currentMaterial === "slm_ti6al4v"
+      ? null
+      : "slm_aluminum";
+  }
   if (profileId.startsWith("ti_tube_")) return "titanium_grade5";
   if (
     profileId === "unsupported_rail" ||

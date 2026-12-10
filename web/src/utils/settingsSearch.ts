@@ -366,10 +366,19 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     minMode: "engineer",
   },
   {
+    id: "move-head-position",
+    label: "Move Head / Nozzle Position & Collision Check",
+    description: "Jog the nozzle across X, Y, Z to check clearances, collisions, and input shaper by bed location",
+    keywords: ["move", "head", "gantry", "nozzle", "position", "jog", "collision", "clearance", "corner", "shaper", "coordinates"],
+    sectionId: "viewport_head_pos",
+    sectionLabel: "3D View",
+    minMode: "guided",
+  },
+  {
     id: "sim-settings",
-    label: "Simulation Mesh & Toolhead Test Position",
-    description: "Toolhead X/Y/Z evaluation coordinates and panel FEA mesh density",
-    keywords: ["mesh", "position", "coordinates", "fea", "sim", "test point", "solver"],
+    label: "Panel Shell Mesh (MITC4)",
+    description: "Enclosure panel FEA shell mesh density (2×2 to 8×8 per bay)",
+    keywords: ["mesh", "mitc4", "panel", "fea", "sim", "solver"],
     sectionId: "sim",
     sectionLabel: "Sim",
     minMode: "engineer",
@@ -437,6 +446,22 @@ export function jumpToSettingInDom(
   sectionId: string,
   labelMatch?: string
 ): boolean {
+  if (sectionId === "viewport_head_pos") {
+    const trigger = document.querySelector<HTMLButtonElement>(
+      '[data-head-pos-control="viewport"] > button'
+    );
+    if (!trigger) return false;
+    if (trigger.getAttribute("aria-expanded") !== "true") {
+      trigger.click();
+    }
+    trigger.focus({ preventScroll: true });
+    trigger.classList.remove("search-target-pulse");
+    void trigger.offsetWidth;
+    trigger.classList.add("search-target-pulse");
+    window.setTimeout(() => trigger.classList.remove("search-target-pulse"), 1600);
+    return true;
+  }
+
   const sectionEl = document.querySelector<HTMLElement>(
     `[data-design-section="${sectionId}"]`
   );

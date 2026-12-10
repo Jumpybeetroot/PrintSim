@@ -396,6 +396,25 @@ export function buildCadGantryStationMeshes({
           port1Mm: hit.asset.port1_mm ?? [0, -24, 0],
         })
       : undefined;
+    // Monolithic unibody X-beam + XY-joint GLBs are natively baked for a 440 mm frame (220 mm half-span).
+    // On wider/narrower frames (e.g. 460 mm Siboor Trident 300, 390 mm 250-spec, 510 mm 350-spec),
+    // smoothly stretch ONLY the beam span beyond the XY-joint shoulder (|x| > 56 mm) so the two halves
+    // always meet seamlessly at the exact gantry centerline while keeping every bearing/pulley/bolt 1:1.
+    const isUnibodyXyStation =
+      isXyStation && hit.asset.asset_id.includes("_unibody_");
+    const unibodyLeftOrigin = basePos["y_rail_car_l"];
+    const unibodyRightOrigin = basePos["y_rail_car_r"];
+    const unibodyTargetHalfSpanM =
+      isUnibodyXyStation && unibodyLeftOrigin && unibodyRightOrigin
+        ? (0.5 * Math.abs(unibodyRightOrigin.x - unibodyLeftOrigin.x)) / CAD_M_TO_THREE
+        : null;
+    const NATIVE_UNIBODY_HALF_SPAN_M = 0.22;
+    const UNIBODY_SHOULDER_M = 0.056;
+    const needsUnibodySpanStretch =
+      unibodyTargetHalfSpanM != null &&
+      unibodyTargetHalfSpanM > UNIBODY_SHOULDER_M + 0.02 &&
+      Math.abs(unibodyTargetHalfSpanM - NATIVE_UNIBODY_HALF_SPAN_M) > 1e-4;
+
     const cadObj = cloneCachedCadGlb(hit.root, {
       isHeatMode,
       heatColor: heat.color,
@@ -403,13 +422,38 @@ export function buildCadGantryStationMeshes({
       heatEmissiveIntensity: heat.emissiveIntensity,
       inspectInfo,
       tagInspectable,
-      cloneGeometry: viewMode === "fea_stress" || viewMode === "modal",
+      cloneGeometry: viewMode === "fea_stress" || viewMode === "modal" || needsUnibodySpanStretch,
       resolveSubmesh: stationVertexColorFn
         ? () => ({
             vertexColorFn: stationVertexColorFn,
           })
         : undefined,
     });
+    if (needsUnibodySpanStretch && unibodyTargetHalfSpanM != null) {
+      const denom = NATIVE_UNIBODY_HALF_SPAN_M - UNIBODY_SHOULDER_M;
+      const targetSpan = unibodyTargetHalfSpanM - UNIBODY_SHOULDER_M;
+      cadObj.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+        const posAttr = obj.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+        if (!posAttr || posAttr.count === 0) return;
+        let modified = false;
+        for (let i = 0; i < posAttr.count; i++) {
+          const vx = posAttr.getX(i);
+          const ax = Math.abs(vx);
+          if (ax > UNIBODY_SHOULDER_M) {
+            const t = (ax - UNIBODY_SHOULDER_M) / denom;
+            const newAx = UNIBODY_SHOULDER_M + t * targetSpan;
+            posAttr.setX(i, vx >= 0 ? newAx : -newAx);
+            modified = true;
+          }
+        }
+        if (modified) {
+          posAttr.needsUpdate = true;
+          obj.geometry.computeBoundingBox();
+          obj.geometry.computeBoundingSphere();
+        }
+      });
+    }
     cadObj.scale.setScalar(CAD_M_TO_THREE);
     cadObj.rotation.x = -Math.PI * 0.5;
     // Station GLBs are baked about a frame datum (e.g. Y-extrusion axis). When the FEA anchor or

@@ -90,8 +90,6 @@ interface Props {
   savedBuildsCount?: number;
   lastAutoSavedAt?: string | null;
   onOpenSavedBuilds?: () => void;
-  toolheadRelPos: [number, number, number];
-  onToolheadRelPosChange: (pos: [number, number, number], changeLabel?: string) => void;
   panelMeshN: number;
   onPanelMeshNChange: (n: number) => void;
   yamlText: string;
@@ -171,8 +169,6 @@ const DesignPanelInner: React.FC<Props> = ({
   savedBuildsCount = 0,
   lastAutoSavedAt = null,
   onOpenSavedBuilds,
-  toolheadRelPos,
-  onToolheadRelPosChange,
   panelMeshN,
   onPanelMeshNChange,
   yamlText,
@@ -826,8 +822,6 @@ const DesignPanelInner: React.FC<Props> = ({
 
                 <DesignAnchoringSection
                   showHints={showHints}
-                  toolheadRelPos={toolheadRelPos}
-                  onToolheadRelPosChange={onToolheadRelPosChange}
                   panelMeshN={panelMeshN}
                   onPanelMeshNChange={onPanelMeshNChange}
                 />

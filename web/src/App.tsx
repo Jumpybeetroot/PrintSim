@@ -999,12 +999,25 @@ export default function App() {
   const [beltSimLoading, setBeltSimLoading] = useState<boolean>(false);
   const [beltSimError, setBeltSimError] = useState<string | null>(null);
   const [beltTabFocusNonce, setBeltTabFocusNonce] = useState<number>(0);
+  const [shaperTabFocusNonce, setShaperTabFocusNonce] = useState<number>(0);
   const beltSimReqIdRef = useRef<number>(0);
   const beltSimAbortRef = useRef<AbortController | null>(null);
   const [beltPlayback] = useState<BeltPlaybackStore>(() => createBeltPlaybackStore());
   useEffect(() => () => beltPlayback.dispose(), [beltPlayback]);
   const handleOpenBeltSimTab = useCallback(() => {
     setBeltTabFocusNonce((n) => n + 1);
+    setNarrowPane("results");
+  }, []);
+  const handleOpenShaperTab = useCallback(() => {
+    setStudioMode((cur) => {
+      if (cur === "guided") {
+        saveStudioModePreference("standard");
+        return "standard";
+      }
+      return cur;
+    });
+    setRightSidebarCollapsed(false);
+    setShaperTabFocusNonce((n) => n + 1);
     setNarrowPane("results");
   }, []);
   const [exportingStep, setExportingStep] = useState<boolean>(false);
@@ -1406,6 +1419,7 @@ export default function App() {
             filament_id: filament,
             gcode_text: gcode && gcode.trim().length > 0 ? gcode : null,
             toolhead_rel_pos: toolheadRelPosRef.current,
+            position_ref: "nozzle",
             panel_mesh_n: panelMeshNRef.current,
           }),
           signal,
@@ -1493,6 +1507,7 @@ export default function App() {
             filament_id: activeFil,
             gcode_text: customGcode && customGcode.trim().length > 0 ? customGcode : null,
             toolhead_rel_pos: activeRelPos,
+            position_ref: "nozzle",
             panel_mesh_n: activePanelMeshN,
           }),
           signal: abortCtl.signal,
@@ -2607,9 +2622,9 @@ export default function App() {
         }
         if (Array.isArray(cmd.toolhead_rel_pos) && cmd.toolhead_rel_pos.length === 3) {
           const clamped: [number, number, number] = [
-            Math.max(0.1, Math.min(0.9, Number(cmd.toolhead_rel_pos[0].toFixed(2)))),
-            Math.max(0.1, Math.min(0.9, Number(cmd.toolhead_rel_pos[1].toFixed(2)))),
-            Math.max(0.1, Math.min(0.9, Number(cmd.toolhead_rel_pos[2].toFixed(2)))),
+            Math.max(0, Math.min(1, Number(cmd.toolhead_rel_pos[0].toFixed(3)))),
+            Math.max(0, Math.min(1, Number(cmd.toolhead_rel_pos[1].toFixed(3)))),
+            Math.max(0, Math.min(1, Number(cmd.toolhead_rel_pos[2].toFixed(3)))),
           ];
           setToolheadRelPos(clamped);
           toolheadRelPosRef.current = clamped;
@@ -2865,18 +2880,19 @@ export default function App() {
 
   const handleToolheadRelPosChange = (nextPos: [number, number, number], changeLabel?: string) => {
     const clamped: [number, number, number] = [
-      Math.max(0.1, Math.min(0.9, Number(nextPos[0].toFixed(2)))),
-      Math.max(0.1, Math.min(0.9, Number(nextPos[1].toFixed(2)))),
-      Math.max(0.1, Math.min(0.9, Number(nextPos[2].toFixed(2)))),
+      Math.max(0, Math.min(1, Number(nextPos[0].toFixed(3)))),
+      Math.max(0, Math.min(1, Number(nextPos[1].toFixed(3)))),
+      Math.max(0, Math.min(1, Number(nextPos[2].toFixed(3)))),
     ];
     setToolheadRelPos(clamped);
     toolheadRelPosRef.current = clamped;
     if (spec) {
-      const pctLabel = `Test Pos: (${Math.round(clamped[0] * 100)}%, ${Math.round(
-        clamped[1] * 100
-      )}%, ${Math.round(clamped[2] * 100)}%)`;
+      const [bx, by, bz] = spec.kinematics.build_volume_mm;
+      const mmLabel = `Nozzle: (${Math.round(clamped[0] * bx)}, ${Math.round(
+        clamped[1] * by
+      )}, ${Math.round(clamped[2] * bz)} mm)`;
       void runSimulate({ spec }, gcodeText, undefined, {
-        changeLabel: changeLabel || pctLabel,
+        changeLabel: changeLabel || mmLabel,
         toolheadRelPosOverride: clamped,
       });
     }
@@ -4060,8 +4076,6 @@ export default function App() {
             savedBuildsCount={savedBuilds.length}
             lastAutoSavedAt={lastAutoSavedAt}
             onOpenSavedBuilds={handleOpenSavedBuilds}
-            toolheadRelPos={toolheadRelPos}
-            onToolheadRelPosChange={handleToolheadRelPosChange}
             panelMeshN={panelMeshN}
             onPanelMeshNChange={handlePanelMeshNChange}
             yamlText={yamlText}
@@ -4128,6 +4142,9 @@ export default function App() {
           onToggleLeftSidebar={handleToggleLeftSidebar}
           onToggleRightSidebar={handleToggleRightSidebar}
           onToggleFocus3d={handleToggleFocus3d}
+          toolheadRelPos={toolheadRelPos}
+          onToolheadRelPosChange={handleToolheadRelPosChange}
+          onOpenShaperTab={handleOpenShaperTab}
         />
 
         <MetricsPanel
@@ -4187,6 +4204,9 @@ export default function App() {
           onCancelBeltSim={cancelBeltSim}
           beltPlayback={beltPlayback}
           beltTabFocusNonce={beltTabFocusNonce}
+          shaperTabFocusNonce={shaperTabFocusNonce}
+          toolheadRelPos={toolheadRelPos}
+          onToolheadRelPosChange={handleToolheadRelPosChange}
           specYaml={yamlText}
           onOpenRunLocal={handleOpenRunLocal}
           onOpenCompareDrawer={handleOpenCompareDrawer}

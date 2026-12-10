@@ -20,6 +20,7 @@ import {
   computeAxisWeightCutGain,
 } from "../viewport/motionAmplification";
 import { KlipperShaperPsdCard } from "./KlipperShaperCard";
+import { ShaperLocationBar } from "./NozzlePositionControl";
 import { WorkspaceHeatmapBlock } from "./WorkspaceHeatmapBlock";
 import { heatupText, ThermalOperatingMetrics } from "./ThermalOperatingMetrics";
 import { ShaperIsolationCard, activeRigidItems } from "./ShaperIsolationCard";
@@ -135,6 +136,9 @@ interface Props {
   onCancelBeltSim?: () => void;
   beltPlayback?: BeltPlaybackStore;
   beltTabFocusNonce?: number;
+  shaperTabFocusNonce?: number;
+  toolheadRelPos?: [number, number, number];
+  onToolheadRelPosChange?: (pos: [number, number, number], changeLabel?: string) => void;
   /** Unified Studio detail level (Simple / Advanced / Engineer), shared with the 3D viewport. */
   detailLevel?: MotionAmpViewLevel;
   /** Active top-level Studio mode (Guided / Standard / Engineer). */
@@ -2630,6 +2634,9 @@ const MetricsPanelInner: React.FC<Props> = ({
   onCancelBeltSim,
   beltPlayback,
   beltTabFocusNonce = 0,
+  shaperTabFocusNonce = 0,
+  toolheadRelPos,
+  onToolheadRelPosChange,
   detailLevel = "simple",
   studioMode,
   catalog = null,
@@ -2664,6 +2671,12 @@ const MetricsPanelInner: React.FC<Props> = ({
       setRightTab("belts");
     }
   }, [beltTabFocusNonce, showBeltsTab]);
+
+  useEffect(() => {
+    if (shaperTabFocusNonce > 0 && detailLevel !== "simple") {
+      setRightTab("shaper");
+    }
+  }, [shaperTabFocusNonce, detailLevel]);
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({
     fea_thermal_struct: true,
     print_settings_rec: true,
@@ -4244,6 +4257,13 @@ const MetricsPanelInner: React.FC<Props> = ({
 
         {rightTab === "shaper" && (
           <>
+            {toolheadRelPos && onToolheadRelPosChange && (
+              <ShaperLocationBar
+                sim={sim}
+                toolheadRelPos={toolheadRelPos}
+                onToolheadRelPosChange={onToolheadRelPosChange}
+              />
+            )}
             {onApplyFittedSpec && (
               <ShaperIsolationCard
                 spec={sim.spec}

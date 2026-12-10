@@ -136,9 +136,9 @@ function sanitizeToolheadPos(val: unknown): [number, number, number] {
     val.every((n) => typeof n === "number" && Number.isFinite(n))
   ) {
     return [
-      Number(clamp(val[0], 0.1, 0.9).toFixed(2)),
-      Number(clamp(val[1], 0.1, 0.9).toFixed(2)),
-      Number(clamp(val[2], 0.1, 0.9).toFixed(2)),
+      Number(clamp(val[0], 0, 1).toFixed(3)),
+      Number(clamp(val[1], 0, 1).toFixed(3)),
+      Number(clamp(val[2], 0, 1).toFixed(3)),
     ];
   }
   return [0.5, 0.5, 0.5];

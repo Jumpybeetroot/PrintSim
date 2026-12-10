@@ -17,6 +17,7 @@ import {
   stepSoftBodyCable,
 } from "../viewport/softBodyCable";
 import { shaperDisplayName } from "../constants/printerLabels";
+import { ViewportHeadPositionMenu } from "./NozzlePositionControl";
 import {
   boltedFaceGap,
   computeStaticCarriagePose,
@@ -234,6 +235,9 @@ interface Props {
   onToggleLeftSidebar?: () => void;
   onToggleRightSidebar?: () => void;
   onToggleFocus3d?: () => void;
+  toolheadRelPos?: [number, number, number];
+  onToolheadRelPosChange?: (pos: [number, number, number], changeLabel?: string) => void;
+  onOpenShaperTab?: () => void;
 }
 
 type FeaVisLayer =
@@ -436,6 +440,9 @@ const PrinterViewportInner: React.FC<Props> = ({
   onToggleLeftSidebar,
   onToggleRightSidebar,
   onToggleFocus3d,
+  toolheadRelPos,
+  onToolheadRelPosChange,
+  onOpenShaperTab,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const beltSimRef = useRef<BeltSimRun | null>(beltSim);
@@ -4279,9 +4286,24 @@ const PrinterViewportInner: React.FC<Props> = ({
 
         const isPrimaryXBeamChain =
           m.role === "gantry" &&
-          (m.id.startsWith("x_gantry") || m.id.startsWith("x_beam")) &&
-          !m.id.includes("rail") &&
-          !m.id.includes("backer");
+          chain.members.some(
+            (cm) =>
+              (cm.id.startsWith("x_gantry") || cm.id.startsWith("x_beam")) &&
+              !cm.id.includes("rail") &&
+              !cm.id.includes("backer")
+          );
+        const hasMonolithicUnibodyCad = Boolean(
+          geom.gantry_brackets?.cad_assets?.xy_left?.asset_id?.includes("_unibody_") ||
+            geom.gantry_brackets?.cad_assets?.xy_right?.asset_id?.includes("_unibody_") ||
+            geom.gantry_brackets?.xy_joints?.includes("_unibody_") ||
+            sim.spec.gantry.xy_joints?.includes("_unibody_")
+        );
+        // Monolithic unibody X-beam + XY-joints render their full 400 mm span directly via the
+        // seamless left+right baked CAD GLBs across ALL view modes; never draw the redundant regular X-beam!
+        if (isPrimaryXBeamChain && hasMonolithicUnibodyCad) {
+          mat.dispose();
+          continue;
+        }
         const xBeamVis = isPrimaryXBeamChain ? (geom.x_beam_visual ?? null) : null;
         // Extend the visual CoreXY X-beam ends from the FEA XY-joint port1 boundary nodes
         // to the full physical beam cut length (corexy_x_beam_span_m) so the tube/beam
@@ -7033,7 +7055,10 @@ const PrinterViewportInner: React.FC<Props> = ({
     const bvLine = new THREE.LineSegments(
       bvEdges,
       new THREE.LineBasicMaterial({
-        color: sim.collision.has_collision ? 0xef4444 : 0x38bdf8,
+        color:
+          sim.collision.has_collision || sim.collision.pose_clearance?.has_pose_collision
+            ? 0xef4444
+            : 0x38bdf8,
         transparent: true,
         opacity: toolheadPunchIn ? 0.06 : viewMode === "toolpath" ? 0.45 : 0.25,
       })
@@ -13226,6 +13251,15 @@ const PrinterViewportInner: React.FC<Props> = ({
             >
               {rightSidebarCollapsed ? "‹" : "›"}
             </button>
+          )}
+
+          {isPrinterAssemblyView && sim && toolheadRelPos && onToolheadRelPosChange && (
+            <ViewportHeadPositionMenu
+              sim={sim}
+              toolheadRelPos={toolheadRelPos}
+              onToolheadRelPosChange={onToolheadRelPosChange}
+              onOpenShaperTab={onOpenShaperTab}
+            />
           )}
 
           {motionAmpLevel !== "simple" && (

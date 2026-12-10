@@ -536,6 +536,116 @@ export const FALLBACK_GANTRY_XY_JOINTS: GantryXYJointItem[] = [
     notes:
       "141.2 g per pair is the weighed 45.4 g joint plus the weighed 25.2 g MGN9H carriage, summed; + 7.6 g X-beam fasteners. Same stiffness stand-in and torsional-load caveat as the Ti-shaft build.",
   },
+  {
+    id: "slm_ti_organic_mgn9h",
+    name: "SLM Ti-6Al-4V Organic Generative XY-Joints (MGN9H · LDO Hardware)",
+    short_name: "SLM Ti Organic (48 g)",
+    compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+    pair_mass_g: 158.4,
+    dressed_pair_mass_g: 166.6,
+    mass_saving_vs_kit_mgn9h_pair_g: 43.8,
+    settings: { y_rail_profile: "mgn9_rail", rail_block_type: "H", carriage_mass_g: 180.6 },
+    stiffness_model: "baked_cad",
+    verification: "calculated",
+    notes:
+      "48.17 g/pair SLM Grade 5 Ti-6Al-4V organic generative bodies reusing 100% LDO Monolith 9 mm hardware (166.6 g dressed pair on MGN9H, saving 43.8 g/pair vs stock LDO CNC). Uses baked explicit bolted-contact SLM Ti-6Al-4V CAD FEA superelements and 3D visual GLB.",
+  },
+  {
+    id: "apex_f1_al_mono_mgn9h",
+    name: "Apex F1 SLM AlSi10Mg Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
+    short_name: "Apex F1 Al Mono (125 g)",
+    compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+    pair_mass_g: 115.9,
+    dressed_pair_mass_g: 124.7,
+    mass_saving_vs_kit_mgn9h_pair_g: 85.1,
+    settings: { y_rail_profile: "mgn9_rail", rail_block_type: "H", carriage_mass_g: 138.7 },
+    stiffness_model: "baked_cad",
+    verification: "calculated",
+    notes:
+      "1-piece monolithic SLM AlSi10Mg F1 rib-and-web XY-joints (28.3 g/pair bodies, 124.7 g dressed pair — 17.5 g lighter than dderg Ti). Uses baked explicit bolted-contact SLM AlSi10Mg CAD FEA superelements and 3D visual GLB.",
+  },
+  {
+    id: "apex_f1_ti_mono_mgn9h",
+    name: "Apex F1 SLM Ti-6Al-4V Monolithic XY-Joints (MGN9H · Hollow 7075 Shafts)",
+    short_name: "Apex F1 Ti Mono (137 g)",
+    compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+    pair_mass_g: 128.1,
+    dressed_pair_mass_g: 136.9,
+    mass_saving_vs_kit_mgn9h_pair_g: 72.9,
+    settings: { y_rail_profile: "mgn9_rail", rail_block_type: "H", carriage_mass_g: 150.9 },
+    stiffness_model: "baked_cad",
+    verification: "calculated",
+    notes:
+      "1-piece monolithic SLM Ti-6Al-4V F1 rib-and-web XY-joints (40.5 g/pair bodies, 136.9 g dressed pair — 5.3 g lighter than dderg milled 6082 Al in pure Titanium). Uses baked explicit bolted-contact SLM Ti-6Al-4V CAD FEA superelements and 3D visual GLB.",
+  },
+  {
+    id: "apex_f1_al_split_mgn9h",
+    name: "Apex F1 V2 SLM AlSi10Mg Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
+    short_name: "Apex F1 Al Split V2 (130 g)",
+    compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+    pair_mass_g: 122.6,
+    dressed_pair_mass_g: 130.0,
+    mass_saving_vs_kit_mgn9h_pair_g: 79.6,
+    settings: { y_rail_profile: "mgn9_rail", rail_block_type: "H", carriage_mass_g: 144.0 },
+    stiffness_model: "baked_cad",
+    verification: "calculated",
+    notes:
+      "Audit-verified V2 2-piece split SLM AlSi10Mg/6061 (27.4 g/pair bodies, 0 degenerate STL tris, krx = 8,567 N·m/rad, 2.53x-3.48x real-CoreXY 100k FoS, 0.000 mm³ clash vs real LDO STEP; 130.0 g dressed on stock LDO steel bearings + hollow Gr5 Ti shafts, 12.2 g lighter than dderg Ti).",
+  },
+  {
+    id: "apex_f1_ti_split_mgn9h",
+    name: "Apex F1 V2 SLM Ti-6Al-4V Split 2-Piece XY-Joints (MGN9H · Steel Brgs · Hollow Ti)",
+    short_name: "Apex F1 Ti Split V2 (145 g)",
+    compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+    pair_mass_g: 137.9,
+    dressed_pair_mass_g: 145.3,
+    mass_saving_vs_kit_mgn9h_pair_g: 64.3,
+    settings: { y_rail_profile: "mgn9_rail", rail_block_type: "H", carriage_mass_g: 159.3 },
+    stiffness_model: "baked_cad",
+    verification: "calculated",
+    notes:
+      "Audit-verified V2 heavy-duty 2-piece split SLM Ti-6Al-4V (42.73 g/pair bodies, >= 1.50 mm TC4 walls, 0 degenerate STL tris, 0.000 mm³ clash vs real LDO STEP, krx = 11,431 N·m/rad; 145.3 g dressed on stock steel bearings + hollow Gr5 Ti shafts).",
+  },
+  {
+    id: "apex_f1_unibody_simp_al_mgn9h",
+    name: "Apex F1 Pure SIMP Monolithic Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 161 g)",
+    short_name: "Apex F1 SIMP Unibody (161 g)",
+    compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+    pair_mass_g: 128.0,
+    dressed_pair_mass_g: 128.0,
+    mass_saving_vs_kit_mgn9h_pair_g: 81.6,
+    settings: {
+      y_rail_profile: "mgn9_rail",
+      rail_block_type: "H",
+      carriage_mass_g: 142.0,
+      x_beam_profile: "unibody_pure_simp_al",
+      x_beam_material: "slm_aluminum",
+    },
+    stiffness_model: "baked_cad",
+    verification: "calculated",
+    notes:
+      "1-piece monolithic Pure SIMP SLM AlSi10Mg X-beam + XY-joints (121.0 g full 400 mm part, zero hand-drawn struts, 0.000 mm³ clash across 45 solids, 11.16x 100k accel FoS, -29.0 g vs Carbonara+SplitV2). Auto-selects unibody_pure_simp_al beam profile and renders as one seamless 400 mm 3D GLB.",
+  },
+  {
+    id: "apex_f1_unibody_gen_al_mgn9h",
+    name: "Apex F1 Generative Monocoque Unibody X-Beam + XY-Joints (SLM AlSi10Mg · 131 g)",
+    short_name: "Apex F1 Gen Monocoque (131 g)",
+    compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+    pair_mass_g: 137.3,
+    dressed_pair_mass_g: 137.3,
+    mass_saving_vs_kit_mgn9h_pair_g: 72.3,
+    settings: {
+      y_rail_profile: "mgn9_rail",
+      rail_block_type: "H",
+      carriage_mass_g: 151.3,
+      x_beam_profile: "unibody_gen_monocoque_al",
+      x_beam_material: "slm_aluminum",
+    },
+    stiffness_model: "baked_cad",
+    verification: "calculated",
+    notes:
+      "1-piece monolithic Closed-Cell Generative Monocoque SLM AlSi10Mg X-beam + XY-joints (130.5 g full 400 mm part, compact 25.3 mm x 33.5 mm 0.84 mm skin + bulkheads, 3.61x quarter-span Y & 2.61x torsion vs Pure SIMP, 0.000 mm³ clash, 6.20x FoS). Auto-selects unibody_gen_monocoque_al and renders seamlessly in 3D.",
+  },
 ];
 
 export function resolveXYJointOption(
@@ -563,7 +673,13 @@ export function applyGantryXYJoints(
   const option = resolveXYJointOption(optionId, catalogXYJoints);
   if (!option) return [];
 
-  let settings: { y_rail_profile?: string; rail_block_type?: string; carriage_mass_g?: number };
+  let settings: {
+    y_rail_profile?: string;
+    rail_block_type?: string;
+    carriage_mass_g?: number;
+    x_beam_profile?: string;
+    x_beam_material?: string;
+  };
   if (optionId === "kit") {
     const wasFitted = (g.xy_joints ?? "kit") !== "kit";
     g.xy_joints = "kit";
@@ -595,6 +711,17 @@ export function applyGantryXYJoints(
   ) {
     g.carriage_mass_g = settings.carriage_mass_g;
     changes.push(`Y-Carriages ${settings.carriage_mass_g} g`);
+  }
+  if (settings.x_beam_profile && g.x_beam_profile !== settings.x_beam_profile) {
+    g.x_beam_profile = settings.x_beam_profile;
+    changes.push(`X-Beam ${settings.x_beam_profile}`);
+  } else if (!settings.x_beam_profile && g.x_beam_profile?.startsWith("unibody_")) {
+    g.x_beam_profile = "cf_tube_20x20_carbonara";
+    g.x_beam_material = "carbon_fiber_torsional_45";
+    changes.push("X-Beam cf_tube_20x20_carbonara");
+  }
+  if (settings.x_beam_material && g.x_beam_material !== settings.x_beam_material) {
+    g.x_beam_material = settings.x_beam_material;
   }
   return changes;
 }
