@@ -1487,3 +1487,167 @@ corner_flare_auto_lead: True
             assert st["spi"] > 5_000
             assert st["tim6_irqs"] >= 500
             assert st["tim6_overlaps"] == 0
+
+
+def test_live_klippy_control_mpc_power_law_pa_and_cpap_lookahead_droop() -> None:
+    """Verify live klippy.py ControlMPC + power_law PA + [cpap_lookahead] cuts
+    dynamic-flow nozzle droop vs PID and never deadlocks objects/query."""
+    import threading
+    import time
+
+    from printsim.sil.virtual_peripherals import HeaterThermalChannel
+
+    repo = _require_kalico()
+
+    def _run(mode: str) -> dict[str, float]:
+        if mode == "pid":
+            ctrl_block = (
+                "control: pid\npid_Kp: 22.0\npid_Ki: 1.5\npid_Kd: 85.0\n"
+                "pressure_advance: 0.035\npressure_advance_smooth_time: 0.040\n"
+            )
+            cpap_block = ""
+        else:
+            ctrl_block = (
+                "control: mpc\nheater_power: 100.0\nblock_heat_capacity: 12.0\n"
+                "ambient_transfer: 0.14\nsensor_responsiveness: 0.90\n"
+                "cooling_fan: fan\nfan_ambient_transfer: 0.14, 0.17, 0.20\n"
+                "filament_density: 1.24\nfilament_heat_capacity: 1.8\n"
+                "pressure_advance_model: power_law\npressure_advance: 0.035\n"
+                "power_law_exponent: 0.72\npressure_advance_smooth_time: 0.008\n"
+            )
+            cpap_block = "[cpap_lookahead]\nfan: fan\nspinup_lead_time: 0.200\nspindown_lead_time: 0.100\n"
+
+        cfg = f"""
+[mcu]
+serial: {{serial}}
+
+[force_move]
+enable_force_move: True
+
+[printer]
+kinematics: corexy
+max_velocity: 500
+max_accel: 20000
+max_z_velocity: 20
+max_z_accel: 200
+
+[stepper_x]
+step_pin: PA0
+dir_pin: PA1
+enable_pin: !PA2
+microsteps: 16
+rotation_distance: 40
+endstop_pin: PB0
+position_endstop: 0
+position_max: 300
+
+[stepper_y]
+step_pin: PA3
+dir_pin: PA4
+enable_pin: !PA5
+microsteps: 16
+rotation_distance: 40
+endstop_pin: PB1
+position_endstop: 0
+position_max: 300
+
+[stepper_z]
+step_pin: PA6
+dir_pin: PA7
+enable_pin: !PA8
+microsteps: 16
+rotation_distance: 8
+endstop_pin: PB2
+position_endstop: 0
+position_max: 250
+
+[extruder]
+step_pin: PC0
+dir_pin: PC1
+enable_pin: !PC2
+microsteps: 16
+rotation_distance: 4.637
+nozzle_diameter: 0.4
+filament_diameter: 1.75
+max_extrude_only_distance: 500
+max_extrude_cross_section: 50
+heater_pin: PE0
+sensor_type: Generic 3950
+sensor_pin: PF0
+min_temp: 0
+max_temp: 320
+min_extrude_temp: 0
+{ctrl_block}
+
+[fan]
+pin: PE5
+
+{cpap_block}
+"""
+        plant = VirtualPrinterPlant(kinematics="corexy")
+        plant.hotend_thermal = HeaterThermalChannel(
+            name="extruder",
+            heater_power_w=100.0,
+            heat_capacity_j_per_k=12.0,
+            ambient_loss_w_per_k=0.14,
+            sensor_responsiveness_1_per_s=0.90,
+            ambient_temp_c=25.0,
+            block_temp_c=220.0,
+            sensor_temp_c=220.0,
+            fan_loss_gain_w_per_k=0.06,
+            use_melt_pde=False,
+        )
+        temps: list[float] = []
+        with LiveKlippySession(repo, cfg, plant=plant, time_scale=3.0, ready_timeout_s=25.0) as sess:
+            assert sess.api is not None
+            sess.api.run_gcode("SET_KINEMATIC_POSITION X=100 Y=100 Z=10", timeout_s=15.0)
+            sess.api.run_gcode("M104 S220", timeout_s=10.0)
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                st = sess.api.query_objects({"extruder": None})
+                if abs(float(st["extruder"]["temperature"]) - 220.0) < 0.8:
+                    break
+                time.sleep(0.1)
+            time.sleep(0.3)
+
+            stop_ev = threading.Event()
+
+            def _poll() -> None:
+                while not stop_ev.is_set():
+                    temps.append(plant.hotend_thermal.block_temp_c)
+                    time.sleep(0.01)
+
+            th = threading.Thread(target=_poll, daemon=True)
+            th.start()
+            try:
+                sess.api.run_gcode(
+                    "G90\nM83\nM204 S15000\nG1 X160 Y100 E2.5 F1800\n"
+                    "M106 S255\nG1 X240 Y100 E12.0 F18000\nG1 X240 Y180 E12.0 F18000\n"
+                    "G1 X160 Y180 E12.0 F18000\nG1 X160 Y100 E12.0 F18000\n"
+                    "M106 S51\nG1 X160 Y180 E4.0 F3600\nM400",
+                    timeout_s=40.0,
+                )
+            finally:
+                stop_ev.set()
+                th.join(timeout=1.0)
+
+            q_objs = {"extruder": None}
+            if mode == "mpc":
+                q_objs["cpap_lookahead"] = None
+            st_final = sess.api.query_objects(q_objs)
+            if mode == "mpc":
+                assert "control_stats" in st_final["extruder"]
+                assert "thermal_margin" in st_final["extruder"]["control_stats"]
+                cpap_updates = int(st_final["cpap_lookahead"]["updates_total"])
+            else:
+                cpap_updates = 0
+            return {
+                "droop_c": 220.0 - min(temps),
+                "cpap_updates": float(cpap_updates),
+            }
+
+    r_pid = _run("pid")
+    r_mpc = _run("mpc")
+    assert r_pid["droop_c"] >= 3.0
+    assert r_mpc["droop_c"] < 0.60 * r_pid["droop_c"]
+    assert r_mpc["cpap_updates"] >= 2.0

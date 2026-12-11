@@ -833,3 +833,54 @@ def test_live_klippy_virtual_print_3d_state_shape_improves_holes_and_speed() -> 
     assert wr_full.sim_duration_s < wr_stock.sim_duration_s
     assert vp_full.scorecard.id_hole_abs_error_um < vp_stock.scorecard.id_hole_abs_error_um
     assert vp_full.scorecard.ringing_peak_um < vp_stock.scorecard.ringing_peak_um
+
+
+def test_live_klippy_virtual_print_3d_fleet_global_c2_and_power_law_pa() -> None:
+    """Verify Global C^2 + State+Shape beats stock across Bedslinger and Voron 2.4
+    and that pa_model='power_law' wires Kalico's power_law_exponent cleanly."""
+    from printsim.schema import PrinterSpec
+    from printsim.sil.kalico_bridge import resolve_kalico_repo
+    from printsim.sil.klippy_batch import is_klippy_batch_available
+    from printsim.sil.virtual_print_3d import run_live_klippy_virtual_print_3d
+
+    kalico_repo = resolve_kalico_repo(None)
+    if not is_klippy_batch_available(kalico_repo):
+        pytest.skip("Sibling Kalico checkout not available for live klippy.py virtual print")
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for rel_yaml, feed_mm_s, accel_mm_s2 in (
+        ("examples/ldo_voron_24_revd_300.yaml", 200.0, 10000.0),
+        ("examples/cartesian_bedslinger.yaml", 160.0, 6000.0),
+    ):
+        spec = PrinterSpec.from_yaml(root / rel_yaml)
+        vp_stock, _ = run_live_klippy_virtual_print_3d(
+            spec,
+            kalico_repo,
+            layers=2,
+            feed_mm_s=feed_mm_s,
+            max_accel_mm_s2=accel_mm_s2,
+            shaper_type_x="mzv",
+            pa_model="linear",
+            cpap_lookahead=False,
+        )
+        vp_c2, wr_c2 = run_live_klippy_virtual_print_3d(
+            spec,
+            kalico_repo,
+            layers=2,
+            feed_mm_s=feed_mm_s,
+            max_accel_mm_s2=accel_mm_s2,
+            shaper_type_x="smooth_flatness",
+            enable_belt_map=True,
+            time_scale_shapers=True,
+            enable_shape_aware_shaping=True,
+            corner_spline_tolerance_mm=0.015,
+            max_jerk_mm_s3=40_000_000.0,
+            pa_model="power_law",
+            cpap_lookahead=True,
+        )
+        assert wr_c2.klippy_batch_passed
+        assert wr_c2.missed_steps == 0
+        assert vp_c2.scorecard.id_hole_abs_error_um < vp_stock.scorecard.id_hole_abs_error_um
+        assert vp_c2.scorecard.overhang_droop_max_um < vp_stock.scorecard.overhang_droop_max_um
+        assert vp_c2.scorecard.ringing_rms_um <= vp_stock.scorecard.ringing_rms_um + 0.2
+        assert vp_c2.scorecard.bead_width_err_p95_pct < vp_stock.scorecard.bead_width_err_p95_pct

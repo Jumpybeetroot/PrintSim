@@ -459,9 +459,11 @@ def generate_dual_ouroboros_batch_cfg(
     ])
     if pa_model == "power_law":
         if pa_power_exponent is not None:
-            lines.append(f"pressure_advance_power_exponent: {float(pa_power_exponent):.4f}")
+            lines.append(f"power_law_exponent: {float(pa_power_exponent):.4f}")
         if pa_flow_ref is not None:
-            lines.append(f"pressure_advance_flow_ref: {float(pa_flow_ref):.4f}")
+            lines.append(f"linearization_velocity: {float(pa_flow_ref):.4f}")
+        else:
+            lines.append(f"linearization_velocity: {linearization_velocity:.3f}")
     elif pa_model != "linear":
         lines.extend([
             f"nonlinear_offset: {nonlinear_offset:.4f}",
