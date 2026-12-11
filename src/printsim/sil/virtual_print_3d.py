@@ -2794,13 +2794,18 @@ def run_live_klippy_virtual_print_3d(
         use_spatial_fea_stiffness=True,
         bed_origin_xy_mm=(float(origin_xyz[0]), float(origin_xyz[1])),
     )
+    resolved_plant_mode = str(plant_mode or "auto").strip().lower()
+    if resolved_plant_mode == "auto":
+        drv = str(getattr(getattr(spec, "electronics", None), "stepper_driver", "") or "").lower()
+        is_foc_spec = "tmc4671" in drv or "foc" in drv or "ouroboros" in str(getattr(spec, "name", "")).lower()
+        resolved_plant_mode = "foc" if is_foc_spec else "open_loop_stepper"
     wire_res = replay_klippy_batch_to_plant(
         repo,
         cfg_text,
         gcode_text,
         params=params,
         config=wcfg,
-        plant_mode=plant_mode,
+        plant_mode=resolved_plant_mode,
         timeout_s=timeout_s,
     )
     if not wire_res.klippy_batch_passed:
@@ -2839,7 +2844,7 @@ def run_live_klippy_virtual_print_3d(
         nominal_od_mm=nom_od,
         nominal_id_hole_mm=nom_id,
     )
-    vp_res.source = f"live_klippy:{shaper_type_x}:{plant_mode}"
+    vp_res.source = f"live_klippy:{shaper_type_x}:{resolved_plant_mode}"
     return vp_res, wire_res
 
 
