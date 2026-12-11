@@ -77,7 +77,7 @@ Add to `~/.gemini/settings.json`:
 
 ---
 
-## 2. MCP Tool Reference (19 of 26 Tools Documented)
+## 2. MCP Tool Reference (23 of 33 Tools Documented)
 
 | # | Tool Name | Key Inputs | When to Use |
 | :--- | :--- | :--- | :--- |
@@ -98,10 +98,15 @@ Add to `~/.gemini/settings.json`:
 | 15 | `shaper_zv_readiness` | `csv_text`, `axis?`, `shaper_firmware?`, `shaper_ei_defs?`, `scv_mm_s?`, `max_smoothing_mm?` | Read one axis's resonances CSV (or raw ADXL log) the way SHAPER_CALIBRATE does. Returns the shaper that firmware recommends and `zv_readiness`: what stands between the graph and ZV (each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak width against ZV's limit) and ordered causes and fixes. |
 | 16 | `calibrate_adxl_csv` | `yaml_spec`, `axis_x_csv?`, `axis_y_csv?`, `max_freq_hz?`, `fit_parameters?` | Compare measured resonances CSVs (or raw ADXL logs) with the simulated graphs: peak, damping ratio, overlay correlation, both shaper picks, `zv_readiness`, and root-cause diagnostics. With `fit_parameters=true` it also fits belt tension and the rail/corner knobs and returns `fitted_spec`. The measured side is read the way SHAPER_CALIBRATE reads it (see below). |
 | 17 | `check_kalico_fine_detail` | `yaml_text`, `speed_mm_s?` | Run Kalico's fine-detail path check (reimplemented `sim_awd_corexy.py --paths`) on a printer for the usable-acceleration figures of belt-stretch compensation instead of the interpolated tables: per axis stock, corner, whole-chain, fine-detail and expected usable acceleration (with what sets it), at PrintSim's own bed spread and Kalico's ±12.3%, with and without the map, and the second mode's share at the nozzle by bed position. About half a minute. Simulated, not hardware-verified. |
+| 18 | `run_virtual_printer_session` | `yaml_text`, `gcode_lines`, `kalico_repo?`, `printer_cfg_text?` | Boot a live closed-loop Virtual MCU (`klippy.py` over UDS) against PrintSim's 3D plant (`G28`, `QGL`, `PROBE`, `BED_MESH_CALIBRATE`, `PID`/`ControlMPC`/runaway, `ADXL345`/`SHAPER_CALIBRATE`, TMC2209 UART/sensorless homing). |
+| 19 | `compare_firmwares_sil` | `yaml_text`, `gcode_text`, `firmwares?` | Run side-by-side multi-firmware SIL A/B comparisons (Kalico, Klipper, Marlin, RepRapFirmware) on the shared 3D multiphysics plant. |
+| 20 | `run_virtual_print_metrology` | `yaml_text`, `gcode_text`, `filament_id?`, `replay_out_path?` | Run a 3D virtual print simulation with layer-by-layer geometric, bead-width, ringing, and thermal metrology and optionally emit a deterministic SIL Replay Bundle. |
+| 21 | `inspect_sil_replay_bundle` | `bundle_path`, `time_s?`, `layer_index?` | Load and inspect a recorded SIL Replay Bundle for deterministic time-travel debugging and Studio playback. |
 | 18 | `belt_sim` | `yaml_text`, `scenario?` (`corner` \| `line` \| `shaker` \| `gcode`), `axis?`, `gcode_text?`, `speed_mm_s?`, `accel_mm_s2?`, `shaper?`, `shaper_freq_hz?`, `include_series?`, `enable_yaw?` | CoreXY only. Time-domain belt drive simulation along the exact belt path: tension of every span over the move (min / max / mean, slack %), each free span's flapping (peak, ringing frequency, frequency at rest), nozzle error during and after the move (for the full belt and for today's lumped one-spring-per-branch belt), loop-length change across the bed, and optional gantry beam-yaw DOF (`enable_yaw=true`) reporting dynamic racking (`yaw_peak_mrad`) and static A/B mismatch parallelogram skew (`static_skew`). Rigid frame. Same as `printsim belt-sim` and `POST /api/belt-sim`. |
 | 19 | `run_kalico_sil` | `spec_yaml?` or `spec_path?`, `kalico_repo?`, `frame_profile?`, `gcode_text?`, `printer_cfg_text?`, `advanced?`, `monte_carlo_trials?`, `wire_plant?`, `plant_mode?` (`foc` \| `open_loop_stepper`), `nonlinear_belt?` | Run PrintSim's Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench coupling a printer's 25 kHz multiphysics plant to a local Kalico checkout's real Python host extras and compiled `src/tmc4671_sync.c` C-ISR. Returns `printer_name`, `kalico_repo`, `passed`, `plant`, `scenarios`, optional `advanced` (5 suites), optional `wire_plant` (real `klippy.py` `queue_step`/`PWM`/`FF` wire replay into FOC or open-loop stepper plant), and optional `nonlinear_belt_sil` (`belt_drive_sim.py` + yaw-racking comparison). Same contract as `POST /api/sil/run` and `printsim sil`. |
 | 20 | `evaluate_serval_trajectory` | `spec_path?`, `trajectory_path?`, `drive_type?` (`open_loop_stepper` \| `foc_closed_loop`), `bowden_length_mm?`, `fleet?` | Evaluate a Serval (`dderg/kalico`) or planner-agnostic piecewise-cubic `.json`/`.jsonl`, sampled `.csv`, or `.npz` trajectory on PrintSim's coupled 2D open-loop stepper or closed-loop FOC plant. Audits $C^0/C^1/C^2$ continuity, `shaped_corner` claimed-vs-actual geometric error, `mode_inverse` `df ∈ [-6%, +6%]` + bed-corner mistuning, missed steps, and follower-axis PA saturation. Same contract as `POST /api/sil/serval` and `printsim sil-serval`. |
 | 21 | `compare_serval_trajectories` | `baseline_path`, `candidate_path`, `spec_path?`, `drive_type?`, `report_html_path?` | Run an A/B Pareto diff between two trajectories on the coupled 2D stepper/FOC plant, returning `delta_duration_ms`, `delta_worst_geom_err_um`, `delta_mistuned_err_um`, `pareto_verdict`, and an optional self-contained dark HTML/SVG overlay report. |
+| 22 | `export_kalico_state_shape` | `yaml_text`, `shaper_profile?`, `include_z_sweep?`, `blend_time_s?` | Export a ready-to-paste Kalico state- & shape-aware shaping `printer.cfg` block (`[input_shaper]`, `[belt_frequency_map]`, `[shape_aware_shaping]`) from PrintSim's 3D FEA model, including bed-center-anchored 5×5 XY grid, optional 3-height Z sweep, CoreXY off-diagonal cross-coupling gain, secondary modes, and bedslinger Y moving mass. Same contract as `POST /api/export-kalico` and `printsim export-kalico`. |
 
 ---
 
@@ -512,7 +517,9 @@ uv run printsim calibrate-from-kalico examples/voron_monolith_awd.yaml \
 
 # 6. Export a ready-to-paste Kalico State+Shape configuration directly from PrintSim's 3D FEA
 #    (bed-center-anchored [input_shaper], 5x5 XY + optional 3-height Z [belt_frequency_map],
-#    CoreXY cross-coupling, secondary mode, bedslinger bed_mass_y_g, and [shape_aware_shaping])
+#    CoreXY cross-coupling, secondary mode, bedslinger bed_mass_y_g, and [shape_aware_shaping]).
+#    Also exposed via POST /api/export-kalico, Pyodide WASM dispatch, MCP tool
+#    `export_kalico_state_shape`, and the Studio Shaper tab "Export Kalico Config" modal.
 uv run printsim export-kalico docs/dual_ouroboros_reference_spec.yaml \
     --shaper-profile auto --include-z --out kalico_state_shape.cfg
 ```

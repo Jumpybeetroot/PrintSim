@@ -60,6 +60,8 @@ def test_torture_corpus_and_extended_batch_cfg_generation():
         "high_speed_taper_asymmetric_brake",
         "shaped_corner_precision_pareto",
         "track5c_arc_pre_expand_holes",
+        "scurve_c2_corner_spline_pareto",
+        "state_shape_full_stack_pareto",
     ]
     by_id = {j.job_id: j for j in corpus}
     for job in corpus:
@@ -199,6 +201,8 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
         "high_speed_taper_asymmetric_brake",
         "shaped_corner_precision_pareto",
         "track5c_arc_pre_expand_holes",
+        "scurve_c2_corner_spline_pareto",
+        "state_shape_full_stack_pareto",
     }
     for j in report.jobs:
         assert j.passed, f"Job {j.job_id} failed: {j.to_dict()}"

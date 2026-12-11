@@ -66,4 +66,10 @@ jobs:
           else
             echo "Running standalone CI-safe SIL suite (no sibling Kalico checkout)"
           fi
-          uv run pytest tests/test_sil*.py -q --tb=short
+          uv run pytest \
+            tests/test_sil*.py \
+            tests/test_kalico_full_sim_wiring.py \
+            tests/test_kalico_calibrator.py \
+            tests/test_export_kalico.py \
+            tests/test_pressure_advance_benchmarks.py \
+            -q --tb=short

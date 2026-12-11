@@ -34,6 +34,7 @@ def test_export_kalico_corexy_anchored_grid_cross_coupling_and_real_klippy_boot(
     cfg = exp.config_text
     assert "[input_shaper]" in cfg
     assert "[belt_frequency_map]" in cfg
+    assert "[belt_frequency_check]" in cfg
     assert "time_scale_shapers: True" in cfg
     assert "corexy_cross_coupling_gain:" in cfg
     assert "[shape_aware_shaping]" in cfg
@@ -88,3 +89,83 @@ def test_export_kalico_bedslinger_emits_mass_and_tall_z_accel_scaling():
     assert "mass_accel_scaling: True" in cfg
     assert "tall_z_accel_min_ratio: 0.40" in cfg
     assert "corexy_cross_coupling_gain" not in cfg
+
+
+def test_export_kalico_fastapi_endpoint():
+    """POST /api/export-kalico returns KalicoStateShapeExport.to_dict() and rejects invalid profile."""
+    from fastapi.testclient import TestClient
+
+    from printsim.api.server import create_app
+
+    client = TestClient(create_app())
+    yaml_text = (REPO_ROOT / "examples" / "cartesian_bedslinger.yaml").read_text(encoding="utf-8")
+
+    resp = client.post(
+        "/api/export-kalico",
+        json={
+            "yaml_text": yaml_text,
+            "shaper_profile": "auto",
+            "include_z_sweep": False,
+            "blend_time_s": 0.025,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert "bedslinger" in data["architecture"]
+    assert data["shaper_type_x"] == "smooth_mzv"
+    assert data["freq_x_hz"] > 0.0
+    assert data["freq_y_hz"] > 0.0
+    assert data["bed_mass_y_g"] is not None and data["bed_mass_y_g"] > 100.0
+    assert "blend_time: 0.025" in data["config_text"]
+    assert "[shape_aware_shaping]" in data["config_text"]
+
+    # Invalid shaper_profile returns 422
+    bad_resp = client.post(
+        "/api/export-kalico",
+        json={"yaml_text": yaml_text, "shaper_profile": "invalid_shaper"},
+    )
+    assert bad_resp.status_code == 422
+
+
+def test_export_kalico_wasm_dispatch():
+    """POST /api/export-kalico works via pure-Python Pyodide WASM dispatcher."""
+    import json
+
+    from printsim.wasm_dispatch import dispatch_api_request
+
+    yaml_text = (REPO_ROOT / "examples" / "cartesian_bedslinger.yaml").read_text(encoding="utf-8")
+    env = dispatch_api_request(
+        "POST",
+        "/api/export-kalico",
+        json.dumps({"yaml_text": yaml_text, "shaper_profile": "smooth_mzv"}),
+    )
+    assert env["status"] == 200, env
+    data = json.loads(env["body_text"])
+    assert data["shaper_type_x"] == "smooth_mzv"
+    assert "[belt_frequency_map]" in data["config_text"]
+    assert len(data["freq_x_grid_hz"]) >= 3
+
+
+def test_export_kalico_mcp_tool():
+    """MCP tool export_kalico_state_shape is listed in TOOLS_SCHEMA and returns export dict."""
+    from printsim.mcp_server import TOOLS_SCHEMA, dispatch_tool
+
+    tool_names = {t["name"] for t in TOOLS_SCHEMA}
+    assert "export_kalico_state_shape" in tool_names
+
+    yaml_text = (REPO_ROOT / "examples" / "cartesian_bedslinger.yaml").read_text(encoding="utf-8")
+    out = dispatch_tool(
+        "export_kalico_state_shape",
+        {
+            "yaml_text": yaml_text,
+            "shaper_profile": "auto",
+            "include_z_sweep": False,
+            "blend_time_s": 0.020,
+        },
+    )
+    assert "bedslinger" in out["architecture"]
+    assert out["shaper_type_x"] == "smooth_mzv"
+    assert out["bed_mass_y_g"] is not None and out["bed_mass_y_g"] > 100.0
+    assert "[input_shaper]" in out["config_text"]
+    assert "[belt_frequency_map]" in out["config_text"]
+    assert "[shape_aware_shaping]" in out["config_text"]

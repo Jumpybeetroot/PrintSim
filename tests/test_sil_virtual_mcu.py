@@ -1,0 +1,907 @@
+"""End-to-end & lockstep tests for PrintSim's Live Bidirectional VirtualMCU & VirtualPeripherals."""
+
+from __future__ import annotations
+
+import json
+import math
+import pathlib
+import re
+import socket
+import struct
+import time
+import zlib
+
+import numpy as np
+import pytest
+
+from printsim.schema import PrinterSpec
+from printsim.sil.klippy_batch import is_klippy_batch_available
+from printsim.sil.plant import PlantParams
+from printsim.sil.virtual_mcu import (
+    MESSAGE_DEST,
+    MESSAGE_HEADER_SIZE,
+    MESSAGE_MIN,
+    MESSAGE_SYNC,
+    MESSAGE_TRAILER_SIZE,
+    KlippyApiError,
+    LiveKlippySession,
+    MsgProtoCodec,
+    VirtualMCU,
+    build_virtual_mcu_dict,
+    crc16_ccitt,
+    frame_msgblock,
+)
+from printsim.sil.virtual_peripherals import (
+    ADXL345_DEV_ID,
+    ADXL345_SCALE_XY_MM_S2_PER_LSB,
+    ADXL345_SCALE_Z_MM_S2_PER_LSB,
+    GRAVITY_MM_S2,
+    LIS2DW_DEV_ID,
+    LIS2DW_SCALE_MM_S2_PER_LSB,
+    TMC4671_CHIPINFO_SI_TYPE,
+    BedSurfaceModel,
+    HeaterThermalChannel,
+    StepperChannelConfig,
+    VirtualADXL345,
+    VirtualEndstopConfig,
+    VirtualLIS2DW,
+    VirtualLoadCell,
+    VirtualPrinterPlant,
+    VirtualThermistor,
+    VirtualTMC2209,
+    VirtualTMC4671,
+    VirtualTMC5160,
+    _tmc_uart_add_serial_bits,
+    _tmc_uart_crc8,
+)
+
+KALICO_REPO = pathlib.Path("/Users/jumpybeetroot/Projects/kalico")
+EXAMPLES_DIR = pathlib.Path(__file__).resolve().parent.parent / "examples"
+
+
+def _require_kalico() -> pathlib.Path:
+    if not is_klippy_batch_available(KALICO_REPO):
+        pytest.skip(f"Local Kalico checkout unavailable at {KALICO_REPO}")
+    return KALICO_REPO
+
+
+def _unpack_frames(raw: bytes) -> list[tuple[int, bytes]]:
+    """Extract all valid Klipper frames from raw bytes as (seq, payload)."""
+    frames: list[tuple[int, bytes]] = []
+    pos = 0
+    while pos < len(raw):
+        if raw[pos] == MESSAGE_SYNC:
+            pos += 1
+            continue
+        msglen = raw[pos]
+        assert MESSAGE_MIN <= msglen <= 64
+        pkt = raw[pos : pos + msglen]
+        assert len(pkt) == msglen
+        assert pkt[-1] == MESSAGE_SYNC
+        crc_wire = (pkt[-3] << 8) | pkt[-2]
+        assert crc_wire == crc16_ccitt(pkt[:-3])
+        frames.append((pkt[1], pkt[MESSAGE_HEADER_SIZE : msglen - MESSAGE_TRAILER_SIZE]))
+        pos += msglen
+    return frames
+
+
+# ---------------------------------------------------------------------------
+# 1. Deterministic Protocol, Framing & Lockstep Socketpair Tests
+# ---------------------------------------------------------------------------
+
+
+def test_virtual_mcu_identify_clock_and_socketpair_lockstep() -> None:
+    """Verify full msgproto identify, NAK recovery, clock/uptime, and socketpair lockstep."""
+    mcu = VirtualMCU(clock_freq_hz=480_000_000, clock_mode="lockstep")
+    codec = mcu.codec
+
+    # Bootstrap IDs must match Klipper DefaultMessages exactly
+    assert mcu.mcu_dict["responses"]["identify_response offset=%u data=%.*s"] == 0
+    assert mcu.mcu_dict["commands"]["identify offset=%u count=%c"] == 1
+
+    # Out-of-sequence packet triggers NAK with expected seq 0x10
+    bad_pkt = frame_msgblock(0x15, codec.encode_command("get_clock"))
+    nak_raw = mcu.feed_bytes(bad_pkt)
+    nak_frames = _unpack_frames(nak_raw)
+    assert len(nak_frames) == 1
+    assert nak_frames[0] == (MESSAGE_DEST, b"")
+    assert mcu.naks_sent == 1
+
+    # Stream full zlib-compressed identify dictionary over a real socketpair
+    host_sock, mcu_sock = socket.socketpair()
+    try:
+        mcu.attach_socket(mcu_sock, start_thread=False)
+        host_sock.settimeout(1.0)
+        seq = MESSAGE_DEST
+        identified = bytearray()
+        while True:
+            cmd = codec.encode_command("identify", offset=len(identified), count=40)
+            host_sock.sendall(frame_msgblock(seq, cmd))
+            mcu.poll_socket_once()
+            rx = host_sock.recv(4096)
+            frames = _unpack_frames(rx)
+            assert frames
+            seq = frames[-1][0]
+            got_chunk = None
+            for _, payload in frames:
+                if payload:
+                    for name, params in codec.decode_response_block(payload):
+                        if name == "identify_response":
+                            got_chunk = params["data"]
+            assert got_chunk is not None
+            if not got_chunk:
+                break
+            identified.extend(got_chunk)
+
+        decoded_dict = json.loads(zlib.decompress(bytes(identified)).decode("utf-8"))
+        assert decoded_dict["config"]["CLOCK_FREQ"] == 480_000_000
+        assert "queue_step_hp oid=%c interval=%u count=%hu add=%hi add2=%hi shift=%hi" in decoded_dict["commands"]
+
+        # Advance lockstep clock by 0.25 s and query get_uptime + get_clock
+        mcu.step(0.25)
+        cmd_block = codec.encode_command("get_uptime") + codec.encode_command("get_clock")
+        host_sock.sendall(frame_msgblock(seq, cmd_block))
+        mcu.poll_socket_once()
+        rx = host_sock.recv(4096)
+        responses = []
+        for _, payload in _unpack_frames(rx):
+            if payload:
+                responses.extend(codec.decode_response_block(payload))
+        names = [n for n, _ in responses]
+        assert names == ["uptime", "clock"]
+        assert responses[0][1]["clock"] == 120_000_000
+        assert responses[1][1]["clock"] == 120_000_000
+    finally:
+        host_sock.close()
+        mcu.stop()
+
+
+def test_virtual_peripherals_thermistor_melt_pde_bed_fem_and_tmc() -> None:
+    """Verify thermistor ADC curves, melt_pde thermal coupling, bed_plate_fem warp, and TMC drivers."""
+    # 1. Thermistor accuracy across Generic 3950, ATC Semitec 104NT, PT1000
+    for s_type in ("Generic 3950", "ATC Semitec 104NT-4-R025H42G", "PT1000"):
+        th = VirtualThermistor(s_type)
+        for t_c in (25.0, 100.0, 210.0, 260.0):
+            frac = th.temp_c_to_adc_fraction(t_c)
+            t_back = th.adc_fraction_to_temp_c(frac)
+            assert abs(t_back - t_c) < 0.8
+
+    # 2. Hotend thermal ODE coupled to melt_pde: heating rises, extrusion & fan draw extra power
+    hotend = HeaterThermalChannel(
+        name="extruder",
+        heater_power_w=80.0,
+        heat_capacity_j_per_k=12.0,
+        sensor_responsiveness_1_per_s=0.5,
+        use_melt_pde=True,
+    )
+    hotend.pwm_duty = 1.0
+    hotend.step(15.0)
+    assert hotend.block_temp_c > 110.0
+    assert hotend.sensor_temp_c > 80.0
+    assert hotend.block_temp_c > hotend.sensor_temp_c  # physical sensor lag
+
+    # Extruding filament at 20 mm^3/s invokes melt_pde and extracts positive melt power
+    hotend.block_temp_c = 220.0
+    hotend.volumetric_flow_m3_s = 20.0e-9  # 20 mm^3/s
+    hotend.step(0.5)
+    assert hotend.last_melt_power_w > 1.0
+    assert hotend.last_loss_power_w > 1.0
+
+    # 3. BedSurfaceModel backed by real solve_bed_plate_fem from voron_trident_300 preset
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml")
+    bed = BedSurfaceModel.from_printer_spec(
+        spec,
+        z_corner_offsets_mm=[0.30, -0.20, 0.25, -0.15],
+        mesh_n=6,
+    )
+    assert bed.bed_fea is not None
+    w_cold = bed.warp_mm(150.0, 150.0, bed_temp_c=25.0)
+    w_hot = bed.warp_mm(150.0, 150.0, bed_temp_c=110.0)
+    assert abs(w_hot - w_cold) > 1e-4  # thermal taco warp activates with bed temp
+    assert bed.tap_compliance_mm(150.0, 150.0, force_n=6.0) > 0.0
+    # Tilt converges to zero (completely flat) when Z corners move to cancel offsets
+    corners = ((0.0, 0.0), (0.0, 300.0), (300.0, 300.0), (300.0, 0.0))
+    span_before = max(bed.tilt_error_mm(x, y, [0.0, 0.0, 0.0, 0.0]) for x, y in corners) - min(
+        bed.tilt_error_mm(x, y, [0.0, 0.0, 0.0, 0.0]) for x, y in corners
+    )
+    span_after = max(bed.tilt_error_mm(x, y, [0.30, -0.20, 0.25, -0.15]) for x, y in corners) - min(
+        bed.tilt_error_mm(x, y, [0.30, -0.20, 0.25, -0.15]) for x, y in corners
+    )
+    assert span_before > 0.45
+    assert span_after < 1e-6
+
+    # 4. ADXL345 5-byte packing & LIS2DW 6-byte packing exact round-trip
+    adxl = VirtualADXL345(cs_pin="PA4")
+    assert adxl.handle_spi(bytes([0x80 | 0x00, 0x00]), (0.0, 0.0, GRAVITY_MM_S2))[1] == ADXL345_DEV_ID
+    packed = adxl.pack_sample_5bytes((1234.0, -2500.0, GRAVITY_MM_S2))
+    xlow, ylow, zlow, xzhigh, yzhigh = packed
+    assert (yzhigh & 0x80) == 0
+    rx = (xlow | ((xzhigh & 0x1F) << 8)) - ((xzhigh & 0x10) << 9)
+    ry = (ylow | ((yzhigh & 0x1F) << 8)) - ((yzhigh & 0x10) << 9)
+    rz = (zlow | ((xzhigh & 0xE0) << 3) | ((yzhigh & 0xE0) << 6)) - ((yzhigh & 0x40) << 7)
+    assert abs(rx * ADXL345_SCALE_XY_MM_S2_PER_LSB - 1234.0) < 40.0
+    assert abs(ry * ADXL345_SCALE_XY_MM_S2_PER_LSB - (-2500.0)) < 40.0
+    assert abs(rz * ADXL345_SCALE_Z_MM_S2_PER_LSB - GRAVITY_MM_S2) < 45.0
+
+    lis = VirtualLIS2DW(cs_pin="PB0")
+    assert lis.handle_spi(bytes([0x80 | 0x0F, 0x00]), (0.0, 0.0, GRAVITY_MM_S2))[1] == LIS2DW_DEV_ID
+    lpacked = lis.pack_sample_6bytes((1500.0, -900.0, GRAVITY_MM_S2))
+    lrx, lry, lrz = struct.unpack("<hhh", lpacked)
+    assert abs(lrx * LIS2DW_SCALE_MM_S2_PER_LSB - 1500.0) < 25.0
+    assert abs(lry * LIS2DW_SCALE_MM_S2_PER_LSB - (-900.0)) < 25.0
+    assert abs(lrz * LIS2DW_SCALE_MM_S2_PER_LSB - GRAVITY_MM_S2) < 25.0
+
+    # 5. TMC2209 UART, TMC5160 pipelined SPI, TMC4671 direct SPI + sub-registers
+    t2209 = VirtualTMC2209(uart_pin="PC10", uart_address=0, axis="x", diag_pin="PC0")
+    t2209.update_from_plant(velocity_mm_s=30.0, load_fraction=0.95, stalled=True)
+    assert t2209.stall_triggered is True
+    assert t2209.sg_result < 30
+    read_req = bytearray([0xF5, 0x00, 0x41])
+    read_req.append(_tmc_uart_crc8(read_req))
+    reply = t2209.handle_uart_datagram(_tmc_uart_add_serial_bits(read_req), 10)
+    assert len(reply) == 10
+
+    t5160 = VirtualTMC5160(cs_pin="PC4", axis="x", diag_pin="PC1")
+    t5160.update_from_plant(velocity_mm_s=20.0, load_fraction=0.1, stalled=False)
+    t5160.handle_spi(bytes([0x6F, 0, 0, 0, 0]))  # pipeline address DRV_STATUS
+    resp5 = t5160.handle_spi(bytes([0x6F, 0, 0, 0, 0]))
+    drv_status = (resp5[1] << 24) | (resp5[2] << 16) | (resp5[3] << 8) | resp5[4]
+    assert (drv_status & 0x3FF) == t5160.sg_result
+
+    t4671 = VirtualTMC4671(cs_pin="PB12", axis="x")
+    # Write CHIPINFO_ADDR=0, read CHIPINFO_DATA -> "4671"
+    t4671.handle_spi(bytes([0x80 | 0x01, 0, 0, 0, 0]))
+    ci = t4671.handle_spi(bytes([0x00, 0, 0, 0, 0]))
+    ci_val = (ci[1] << 24) | (ci[2] << 16) | (ci[3] << 8) | ci[4]
+    assert ci_val == TMC4671_CHIPINFO_SI_TYPE
+    t4671.update_from_plant(
+        target_pos_mm=20.0, actual_pos_mm=20.0, actual_vel_mm_s=100.0, iq_actual_a=1.5
+    )
+    tf = t4671.handle_spi(bytes([0x69, 0, 0, 0, 0]))
+    iq_lsb = struct.unpack(">h", tf[1:3])[0]
+    assert abs(iq_lsb * 1.272 - 1500.0) < 5.0
+
+
+def test_virtual_mcu_lockstep_tmc4671_sync_and_load_cell_probe() -> None:
+    """Verify TMC4671 sync commands and HX71x + load_cell_probe trigger in lockstep mode."""
+    plant = VirtualPrinterPlant()
+    plant.register_stepper(
+        StepperChannelConfig(
+            role="stepper_z",
+            step_pin="PD0",
+            step_distance_mm=0.0025,
+            initial_pos_mm=0.5,
+        )
+    )
+    t_ldr = VirtualTMC4671(cs_pin="PB12", axis="x", role="leader")
+    t_flw = VirtualTMC4671(cs_pin="PB13", axis="x", role="follower")
+    plant.register_tmc4671(t_ldr)
+    plant.register_tmc4671(t_flw)
+    lc = VirtualLoadCell(
+        dout_pin="PE0",
+        sclk_pin="PE1",
+        sample_rate_hz=80.0,
+        tare_counts=100_000,
+        counts_per_gram=500.0,
+        noise_counts_rms=0.0,
+    )
+    plant.register_load_cell(lc)
+
+    mcu = VirtualMCU(plant=plant, clock_freq_hz=48_000_000, clock_mode="lockstep")
+    c = mcu.codec
+    seq = MESSAGE_DEST
+
+    def send_cmd(name: str, **kw: object) -> list[tuple[str, dict]]:
+        nonlocal seq
+        raw = mcu.feed_bytes(frame_msgblock(seq, c.encode_command(name, **kw)))
+        frames = _unpack_frames(raw)
+        if frames:
+            seq = frames[-1][0]
+        out = []
+        for _, payload in frames:
+            if payload:
+                out.extend(c.decode_response_block(payload))
+        return out
+
+    send_cmd("allocate_oids", count=16)
+    # Configure TMC4671 SPI OIDs + sync engine
+    send_cmd("config_spi", oid=0, pin=28, cs_active_high=0)  # PB12 = 16 + 12 = 28
+    send_cmd("config_spi", oid=1, pin=29, cs_active_high=0)  # PB13 = 16 + 13 = 29
+    send_cmd(
+        "config_tmc4671_sync",
+        oid=2,
+        leader_spi_oid=0,
+        follower_spi_oid=1,
+        traj_decim=1,
+        sync_mode=1,
+        eq_gain_q16=100,
+        eq_deadband=20,
+        max_trim=500,
+        slosh_gain_q8=0,
+    )
+    # Configure stepper_z + HX71x + SOS filter + load_cell_probe + trsync
+    send_cmd("config_stepper", oid=7, step_pin=48, dir_pin=49, invert_step=0, step_pulse_ticks=100)  # PD0=48
+    send_cmd("config_trsync", oid=3)
+    send_cmd("config_sos_filter", oid=4, max_sections=2)
+    send_cmd("config_load_cell_probe", oid=5, sos_filter_oid=4)
+    send_cmd("config_hx71x", oid=6, gain_channel=1, dout_pin=64, sclk_pin=65)  # PE0/PE1
+    send_cmd("hx71x_attach_load_cell_probe", oid=6, load_cell_probe_oid=5)
+    send_cmd("finalize_config", crc=12345)
+
+    # Start TMC4671 sync, queue FF knot, advance 0.05 s, check status
+    send_cmd("tmc4671_sync_config_ff_table", oid=2, enable=1, max_gap_ticks=3, polarity=1, guard_ticks=4, min_delta=10)
+    send_cmd("tmc4671_sync_start", oid=2, clock=0, rest_ticks=48_000, pos_offset=0)
+    send_cmd("tmc4671_sync_queue_ff", oid=2, motor=0, clock=480_000, vel=25000, torque=400)
+    mcu.step(0.05)
+    resp = send_cmd("tmc4671_sync_status", oid=2)
+    assert resp[0][0] == "tmc4671_sync_status_response"
+    assert resp[0][1]["cycle_count"] >= 45
+    assert resp[0][1]["last_torque_ff"] == 400
+    ff_resp = send_cmd("tmc4671_sync_ff_table_status", oid=2, motor=0)
+    assert ff_resp[0][1]["applied"] == 1
+
+    # Arm load_cell_probe (passthrough SOS filter) and push nozzle into bed (-0.1 mm -> ~50 N)
+    send_cmd("sos_filter_set_active", oid=4, n_sections=0, coeff_int_bits=2)
+    # grams_per_count = 1/500 = 0.002 in Q2.29 = round(0.002 * 2^29)
+    gpc_q2 = int(round(0.002 * (1 << 29)))
+    send_cmd(
+        "load_cell_probe_set_range",
+        oid=5,
+        safety_counts_min=-500_000,
+        safety_counts_max=1_500_000,
+        tare_counts=100_000,
+        trigger_grams=100,
+        grams_per_count=gpc_q2,
+    )
+    send_cmd("trsync_start", oid=3, report_clock=mcu.clock64 + 100_000, report_ticks=100_000, expire_reason=4)
+    send_cmd("stepper_stop_on_trigger", oid=7, trsync_oid=3)
+    send_cmd(
+        "load_cell_probe_home",
+        oid=5,
+        trsync_oid=3,
+        trigger_reason=1,
+        error_reason=5,
+        clock=mcu.clock64,
+        rest_ticks=480_000,
+        timeout=10,
+    )
+    send_cmd("query_hx71x", oid=6, rest_ticks=100_000)
+    # Queue gentle downward Z steps (220 steps * 0.0025 mm = 0.55 mm down from +0.50 mm -> -0.05 mm)
+    send_cmd("reset_step_clock", oid=7, clock=mcu.clock64 & 0xFFFFFFFF)
+    send_cmd("set_next_step_dir", oid=7, dir=0)
+    send_cmd("queue_step", oid=7, interval=24000, count=220, add=0)
+    trig_raw = mcu.step(0.15)
+    trig_msgs = []
+    for _, payload in _unpack_frames(trig_raw):
+        if payload:
+            trig_msgs.extend(c.decode_response_block(payload))
+    assert any(
+        n == "trsync_state" and p["can_trigger"] == 0 and p["trigger_reason"] == 1
+        for n, p in trig_msgs
+    )
+    lcp_state = send_cmd("load_cell_probe_query_state", oid=5)
+    assert lcp_state[0][1]["is_homing_trigger"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 2. Real Live `klippy.py` End-to-End Closed-Loop Tests
+# ---------------------------------------------------------------------------
+
+
+_LIVE_HOMING_QGL_MESH_CFG = """\
+[mcu]
+serial: {serial}
+
+[printer]
+kinematics: corexy
+max_velocity: 300
+max_accel: 5000
+max_z_velocity: 30
+max_z_accel: 500
+
+[stepper_x]
+step_pin: PA0
+dir_pin: PA1
+enable_pin: !PA2
+rotation_distance: 40
+microsteps: 16
+endstop_pin: PA3
+position_endstop: 0
+position_max: 300
+homing_speed: 80
+homing_retract_dist: 3
+
+[stepper_y]
+step_pin: PA4
+dir_pin: PA5
+enable_pin: !PA6
+rotation_distance: 40
+microsteps: 16
+endstop_pin: PA7
+position_endstop: 0
+position_max: 300
+homing_speed: 80
+homing_retract_dist: 3
+
+[stepper_z]
+step_pin: PB0
+dir_pin: PB1
+enable_pin: !PB2
+rotation_distance: 8
+microsteps: 16
+endstop_pin: probe:z_virtual_endstop
+position_min: -5
+position_max: 250
+homing_speed: 15
+homing_retract_dist: 2
+
+[stepper_z1]
+step_pin: PB3
+dir_pin: PB4
+enable_pin: !PB5
+rotation_distance: 8
+microsteps: 16
+
+[stepper_z2]
+step_pin: PB6
+dir_pin: PB7
+enable_pin: !PB8
+rotation_distance: 8
+microsteps: 16
+
+[stepper_z3]
+step_pin: PB9
+dir_pin: PB10
+enable_pin: !PB11
+rotation_distance: 8
+microsteps: 16
+
+[probe]
+pin: PC0
+z_offset: 0.0
+speed: 15.0
+samples: 1
+lift_speed: 25.0
+
+[safe_z_home]
+home_xy_position: 150, 150
+speed: 150
+z_hop: 5
+z_hop_speed: 25
+
+[quad_gantry_level]
+gantry_corners:
+    0, 0
+    300, 300
+points:
+    30, 30
+    30, 270
+    270, 270
+    270, 30
+speed: 200
+horizontal_move_z: 8
+retries: 5
+retry_tolerance: 0.02
+
+[bed_mesh]
+speed: 200
+horizontal_move_z: 5
+mesh_min: 30, 30
+mesh_max: 270, 270
+probe_count: 3, 3
+
+[extruder]
+step_pin: PC1
+dir_pin: PC2
+enable_pin: !PC3
+rotation_distance: 22.67895
+microsteps: 16
+nozzle_diameter: 0.4
+filament_diameter: 1.75
+heater_pin: PD0
+sensor_type: Generic 3950
+sensor_pin: PC4
+control: pid
+pid_Kp: 20.0
+pid_Ki: 1.0
+pid_Kd: 50.0
+min_temp: 0
+max_temp: 300
+
+[heater_bed]
+heater_pin: PD1
+sensor_type: Generic 3950
+sensor_pin: PC5
+control: pid
+pid_Kp: 50.0
+pid_Ki: 1.0
+pid_Kd: 100.0
+min_temp: 0
+max_temp: 130
+"""
+
+
+def test_live_klippy_homing_qgl_probe_accuracy_and_bed_mesh() -> None:
+    """Boot real klippy.py and execute G28, QUAD_GANTRY_LEVEL, PROBE_ACCURACY, and BED_MESH_CALIBRATE."""
+    repo = _require_kalico()
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "ldo_voron_24_revd_300.yaml")
+    plant = VirtualPrinterPlant.from_printer_spec(
+        spec,
+        z_corner_offsets_mm=[0.40, -0.30, 0.35, -0.25],
+    )
+    # Heat bed in plant state so thermal taco warp is visible in BED_MESH_CALIBRATE
+    plant.bed_thermal.block_temp_c = 100.0
+    plant.bed_thermal.sensor_temp_c = 100.0
+
+    with LiveKlippySession(
+        repo,
+        _LIVE_HOMING_QGL_MESH_CFG,
+        plant=plant,
+        time_scale=3.0,
+        probe_kind="probe_tap",
+    ) as sess:
+        assert sess.api is not None
+        # 1. Live G28 homing
+        sess.api.run_gcode("G28", timeout_s=30.0)
+        st = sess.api.query_objects({"toolhead": None, "quad_gantry_level": None})
+        assert st["toolhead"]["homed_axes"] == "xyz"
+        assert st["quad_gantry_level"]["applied"] is False
+
+        # 2. Live QUAD_GANTRY_LEVEL against 4-corner mechanical misalignment
+        qgl_out = sess.api.run_gcode("QUAD_GANTRY_LEVEL", timeout_s=45.0)
+        st_qgl = sess.api.query_objects({"quad_gantry_level": None})
+        assert st_qgl["quad_gantry_level"]["applied"] is True, f"QGL output: {qgl_out}"
+        # Verify residual corner tilt across bed converged below tolerance
+        z_positions = plant.get_z_stepper_positions_mm()
+        residual_corners = [
+            plant.bed_surface.tilt_error_mm(x, y, z_positions)
+            for x, y in ((30.0, 30.0), (30.0, 270.0), (270.0, 270.0), (270.0, 30.0))
+        ]
+        assert max(residual_corners) - min(residual_corners) < 0.03
+
+        # Lift nozzle clear of bed surface after QGL before running PROBE_ACCURACY
+        sess.api.run_gcode("G0 Z8 F1500", timeout_s=15.0)
+
+        # 3. Re-home Z after QGL (standard Voron 2.4 sequence), lift clear, and run PROBE_ACCURACY
+        sess.api.run_gcode("G28 Z\nG0 Z5 F600", timeout_s=20.0)
+        pa_out = sess.api.run_gcode("PROBE_ACCURACY SAMPLES=3", timeout_s=20.0)
+        pa_text = "\n".join(pa_out)
+        assert "probe accuracy results" in pa_text
+
+        # 4. Live BED_MESH_CALIBRATE capturing BedPlateFEAResult warp
+        sess.api.run_gcode("BED_MESH_CALIBRATE", timeout_s=45.0)
+        bm = sess.api.query_objects({"bed_mesh": None})["bed_mesh"]
+        matrix = bm["probed_matrix"]
+        assert len(matrix) == 3 and len(matrix[0]) == 3
+        flat = [v for row in matrix for v in row]
+        # Non-trivial finite mesh captured from PrintSim bed_plate_fem
+        assert all(math.isfinite(v) for v in flat)
+        assert max(flat) - min(flat) > 0.002
+
+
+_LIVE_THERMAL_CFG = """\
+[mcu]
+serial: {serial}
+
+[printer]
+kinematics: none
+max_velocity: 300
+max_accel: 3000
+
+[extruder]
+step_pin: PC1
+dir_pin: PC2
+enable_pin: !PC3
+rotation_distance: 22.67895
+microsteps: 16
+nozzle_diameter: 0.4
+filament_diameter: 1.75
+heater_pin: PD0
+sensor_type: Generic 3950
+sensor_pin: PC4
+control: pid
+pid_Kp: 20.0
+pid_Ki: 1.0
+pid_Kd: 50.0
+min_temp: 0
+max_temp: 300
+
+[verify_heater extruder]
+max_error: 40
+check_gain_time: 4
+hysteresis: 5
+heating_gain: 2
+
+[heater_bed]
+heater_pin: PD1
+sensor_type: Generic 3950
+sensor_pin: PC5
+control: mpc
+heater_power: 150
+block_heat_capacity: 18.0
+ambient_transfer: 0.80
+sensor_responsiveness: 2.0
+smoothing: 0.5
+smooth_time: 0.25
+min_temp: 0
+max_temp: 130
+
+[verify_heater heater_bed]
+max_error: 60
+check_gain_time: 10
+hysteresis: 5
+heating_gain: 2
+
+[fan]
+pin: PD2
+"""
+
+
+def test_live_klippy_thermal_pid_mpc_and_runaway() -> None:
+    """Boot real klippy.py and verify closed-loop PID_CALIBRATE, MPC_CALIBRATE, and thermal runaway."""
+    repo = _require_kalico()
+    # Balanced fast-response virtual hotend (melt_pde coupled) & bed so full
+    # PID_CALIBRATE + MPC_CALIBRATE converge cleanly in seconds.
+    hotend = HeaterThermalChannel(
+        name="extruder",
+        heater_power_w=38.0,
+        heat_capacity_j_per_k=3.0,
+        ambient_loss_w_per_k=0.35,
+        sensor_responsiveness_1_per_s=1.0,
+        use_melt_pde=True,
+        max_part_cooling_cfm=10.0,
+    )
+    bed = HeaterThermalChannel(
+        name="heater_bed",
+        heater_power_w=150.0,
+        heat_capacity_j_per_k=18.0,
+        ambient_loss_w_per_k=0.80,
+        sensor_responsiveness_1_per_s=2.0,
+        sensor_noise_c_rms=0.03,
+        use_melt_pde=False,
+    )
+    plant = VirtualPrinterPlant(hotend_thermal=hotend, bed_thermal=bed)
+
+    with LiveKlippySession(
+        repo,
+        _LIVE_THERMAL_CFG,
+        plant=plant,
+        time_scale=3.0,
+    ) as sess:
+        assert sess.api is not None
+        # 1. Closed-loop PID_CALIBRATE on extruder (part fan at 50% gives balanced cooling)
+        sess.api.run_gcode("M106 S128", timeout_s=5.0)
+        pid_out = sess.api.run_gcode(
+            "PID_CALIBRATE HEATER=extruder TARGET=180 TOLERANCE=0.05", timeout_s=60.0
+        )
+        pid_text = "\n".join(pid_out)
+        m = re.search(r"pid_Kp=([0-9.]+)\s+pid_Ki=([0-9.]+)\s+pid_Kd=([0-9.]+)", pid_text)
+        assert m is not None, f"PID_CALIBRATE did not emit PID gains:\n{pid_text}"
+        kp, ki, kd = float(m.group(1)), float(m.group(2)), float(m.group(3))
+        assert kp > 0.5 and ki > 0.01 and kd > 0.1
+
+        # 2. Closed-loop ControlMPC regulation & MPC_SET on heater_bed
+        sess.api.run_gcode(
+            "MPC_SET HEATER=heater_bed BLOCK_HEAT_CAPACITY=18.0 AMBIENT_TRANSFER=0.80",
+            timeout_s=5.0,
+        )
+        sess.api.run_gcode(
+            "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=85\n"
+            "TEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=83 MAXIMUM=88",
+            timeout_s=20.0,
+        )
+        m105_out = sess.api.run_gcode("M105", timeout_s=5.0)
+        m105_text = "\n".join(m105_out)
+        assert "B:" in m105_text, f"Expected bed temperature in M105:\n{m105_text}"
+        # Allow 2s for MPC to settle at steady state and verify temperature & power tracking
+        time.sleep(2.0)
+        assert abs(plant.bed_thermal.sensor_temp_c - 85.0) < 3.0
+        # Expected steady-state duty = 0.80 * (85 - 25) / 150 = 0.32
+        assert 0.10 < plant.bed_thermal.pwm_duty < 0.65
+        sess.api.run_gcode("SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=0", timeout_s=5.0)
+
+        # 3. Closed-loop thermal runaway verification: open heater circuit while demanding 220 C
+        plant.hotend_thermal.fault_heater_open = True
+        sess.api.run_gcode("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=220", timeout_s=5.0)
+        deadline = time.monotonic() + 15.0
+        shutdown_seen = False
+        while time.monotonic() < deadline:
+            info = sess.api.info(timeout_s=3.0)
+            if info.get("state") == "shutdown":
+                assert "not heating at expected rate" in str(info.get("state_message", "")).lower()
+                shutdown_seen = True
+                break
+            time.sleep(0.2)
+        assert shutdown_seen, "Expected verify_heater thermal runaway shutdown when heater is open"
+
+
+_LIVE_ADXL_RESONANCE_CFG = """\
+[mcu]
+serial: {serial}
+
+[printer]
+kinematics: corexy
+max_velocity: 400
+max_accel: 10000
+max_z_velocity: 20
+max_z_accel: 200
+
+[stepper_x]
+step_pin: PA0
+dir_pin: PA1
+enable_pin: !PA2
+rotation_distance: 40
+microsteps: 16
+endstop_pin: PA3
+position_endstop: 0
+position_max: 300
+homing_speed: 80
+homing_retract_dist: 2
+
+[stepper_y]
+step_pin: PA4
+dir_pin: PA5
+enable_pin: !PA6
+rotation_distance: 40
+microsteps: 16
+endstop_pin: PA7
+position_endstop: 0
+position_max: 300
+homing_speed: 80
+homing_retract_dist: 2
+
+[stepper_z]
+step_pin: PB0
+dir_pin: PB1
+enable_pin: !PB2
+rotation_distance: 8
+microsteps: 16
+endstop_pin: PB3
+position_endstop: 0
+position_max: 250
+homing_speed: 20
+homing_retract_dist: 2
+
+[adxl345]
+cs_pin: PC4
+spi_bus: spi1
+rate: 3200
+
+[resonance_tester]
+accel_chip: adxl345
+probe_points: 150, 150, 20
+min_freq: 70
+max_freq: 115
+hz_per_sec: 2.0
+
+[input_shaper]
+"""
+
+
+def test_live_klippy_adxl345_and_shaper_calibrate() -> None:
+    """Boot real klippy.py and verify ACCELEROMETER_QUERY and live SHAPER_CALIBRATE peak recovery."""
+    repo = _require_kalico()
+    target_fx_hz = 92.0
+    pp = PlantParams(
+        name="live_adxl_test",
+        f_x_hz=target_fx_hz,
+        zeta_x=0.055,
+        f_y_hz=76.0,
+        zeta_y=0.065,
+    )
+    plant = VirtualPrinterPlant(kinematics="corexy", plant_params=pp)
+
+    with LiveKlippySession(
+        repo,
+        _LIVE_ADXL_RESONANCE_CFG,
+        plant=plant,
+        time_scale=3.0,
+    ) as sess:
+        assert sess.api is not None
+        # 1. ACCELEROMETER_QUERY verifies gravity vector (~9806 mm/s^2 on Z)
+        aq_out = sess.api.run_gcode("ACCELEROMETER_QUERY", timeout_s=15.0)
+        aq_text = "\n".join(aq_out)
+        m_vec = re.search(
+            r"accelerometer values \(x, y, z\):\s*([-0-9.]+),\s*([-0-9.]+),\s*([-0-9.]+)",
+            aq_text,
+        )
+        assert m_vec is not None, f"Unexpected ACCELEROMETER_QUERY output:\n{aq_text}"
+        az = float(m_vec.group(3))
+        assert abs(az - GRAVITY_MM_S2) < 350.0
+
+        # 2. Home and run live SHAPER_CALIBRATE AXIS=X
+        sess.api.run_gcode("G28", timeout_s=20.0)
+        sc_out = sess.api.run_gcode("SHAPER_CALIBRATE AXIS=X", timeout_s=45.0)
+        sc_text = "\n".join(sc_out)
+        # Check that MZV / smooth_mzv recommendation locks onto PrintSim's 92 Hz structural mode
+        m_mzv = re.search(
+            r"Fitted (?:smoother|shaper) '(?:smooth_)?mzv' frequency = ([0-9.]+) Hz",
+            sc_text,
+        )
+        assert m_mzv is not None, f"SHAPER_CALIBRATE output missing MZV fit:\n{sc_text}"
+        fitted_hz = float(m_mzv.group(1))
+        assert abs(fitted_hz - target_fx_hz) < 8.0, (
+            f"Expected MZV peak near {target_fx_hz} Hz, got {fitted_hz} Hz\n{sc_text}"
+        )
+
+
+_LIVE_TMC2209_SENSORLESS_CFG = """\
+[mcu]
+serial: {serial}
+
+[printer]
+kinematics: cartesian
+max_velocity: 200
+max_accel: 3000
+max_z_velocity: 20
+max_z_accel: 200
+
+[stepper_x]
+step_pin: PA0
+dir_pin: PA1
+enable_pin: !PA2
+rotation_distance: 40
+microsteps: 16
+endstop_pin: tmc2209_stepper_x:virtual_endstop
+position_endstop: 0
+position_min: 0
+position_max: 250
+homing_speed: 40
+homing_retract_dist: 0
+
+[tmc2209 stepper_x]
+uart_pin: PC10
+uart_address: 0
+diag_pin: PC0
+run_current: 0.8
+sense_resistor: 0.110
+driver_SGTHRS: 80
+
+[stepper_y]
+step_pin: PA4
+dir_pin: PA5
+enable_pin: !PA6
+rotation_distance: 40
+microsteps: 16
+endstop_pin: PA7
+position_endstop: 0
+position_max: 250
+homing_speed: 60
+
+[stepper_z]
+step_pin: PB0
+dir_pin: PB1
+enable_pin: !PB2
+rotation_distance: 8
+microsteps: 16
+endstop_pin: PB3
+position_endstop: 0
+position_max: 200
+homing_speed: 15
+"""
+
+
+def test_live_klippy_tmc2209_uart_and_sensorless_homing() -> None:
+    """Boot real klippy.py and verify TMC2209 UART DUMP_TMC (SG_RESULT/IFCNT) and sensorless G28 X."""
+    repo = _require_kalico()
+    plant = VirtualPrinterPlant(kinematics="cartesian")
+
+    with LiveKlippySession(
+        repo,
+        _LIVE_TMC2209_SENSORLESS_CFG,
+        plant=plant,
+        time_scale=2.0,
+        initial_positions_mm={"stepper_x": 35.0, "stepper_y": 35.0, "stepper_z": 10.0},
+    ) as sess:
+        assert sess.api is not None
+        dump_out = sess.api.run_gcode("DUMP_TMC STEPPER=stepper_x", timeout_s=15.0)
+        dump_text = "\n".join(dump_out)
+        assert "SG_RESULT" in dump_text and "IFCNT" in dump_text, (
+            f"Unexpected DUMP_TMC output:\n{dump_text}"
+        )
+
+        # Sensorless homing hits physical x=0 stop -> SG_RESULT drops -> DIAG triggers trsync!
+        sess.api.run_gcode("G28 X", timeout_s=20.0)
+        st = sess.api.query_objects({"toolhead": None})
+        assert "x" in st["toolhead"]["homed_axes"]
+        assert abs(float(st["toolhead"]["position"][0])) < 1.0
