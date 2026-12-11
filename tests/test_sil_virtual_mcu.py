@@ -905,3 +905,62 @@ def test_live_klippy_tmc2209_uart_and_sensorless_homing() -> None:
         st = sess.api.query_objects({"toolhead": None})
         assert "x" in st["toolhead"]["homed_axes"]
         assert abs(float(st["toolhead"]["position"][0])) < 1.0
+
+
+def test_live_klippy_full_stack_state_shape_and_ring_trim_drift_recovery() -> None:
+    """Boot real klippy.py with the full State+Shape+MPC stack over live UDS,
+    let statistics.py tick, and verify BELT_RING_TRIM_SAMPLE recovers a planted -4.5% drift."""
+    import dataclasses
+    import time
+
+    from printsim.cli import _cli_default_virtual_printer_cfg
+    from printsim.engine.kalico_calibrator import export_kalico_state_shape_config
+    from printsim.schema import PrinterSpec
+
+    repo = _require_kalico()
+    spec = PrinterSpec.from_yaml(
+        pathlib.Path(__file__).resolve().parents[1] / "examples" / "voron_monolith_awd.yaml"
+    )
+    exp = export_kalico_state_shape_config(spec, shaper_profile="smooth_flatness")
+    plant = VirtualPrinterPlant.from_printer_spec(spec)
+    pp0 = plant.plant_params
+    creep = 0.955  # -4.5% belt softening
+    plant.plant_params = dataclasses.replace(
+        pp0,
+        f_x_hz=pp0.f_x_hz * creep,
+        f_y_hz=pp0.f_y_hz * creep,
+        fea_freq_x_grid_hz=tuple(tuple(v * creep for v in row) for row in pp0.fea_freq_x_grid_hz)
+        if pp0.fea_freq_x_grid_hz
+        else (),
+        fea_freq_y_grid_hz=tuple(tuple(v * creep for v in row) for row in pp0.fea_freq_y_grid_hz)
+        if pp0.fea_freq_y_grid_hz
+        else (),
+    )
+
+    base = _cli_default_virtual_printer_cfg(spec).split("[input_shaper]")[0]
+    cfg = (
+        base
+        + "\n[fan]\npin: PE5\n\n"
+        + exp.config_text
+        + "\n[gcode_arcs]\nresolution: 0.5\n"
+        + "\n[cpap_lookahead]\nfan: fan\nspinup_lead_time: 0.20\n"
+    )
+
+    with LiveKlippySession(repo, cfg, plant=plant, time_scale=3.0, ready_timeout_s=25.0) as sess:
+        assert sess.api is not None
+        # Ensure live statistics.py timer ticks cleanly with [shape_aware_shaping] loaded
+        time.sleep(1.1)
+        sess.api.run_gcode("G28", timeout_s=30.0)
+        for ax in ("Y", "X"):
+            out = sess.api.run_gcode(
+                f"BELT_RING_TRIM_SAMPLE AXIS={ax} APPLY=1 GAIN=1.0", timeout_s=45.0
+            )
+            joined = "\n".join(out)
+            assert "(applied)" in joined, f"Expected live ring trim on {ax}, got:\n{joined}"
+
+        st = sess.api.query_objects({"belt_frequency_map": None, "shape_aware_shaping": None})
+        bmap = st["belt_frequency_map"]
+        # Both axes should recover ~-4.5% drift within +/-1.5%
+        assert -6.0 <= float(bmap["global_trim_pct_x"]) <= -3.0
+        assert -6.0 <= float(bmap["global_trim_pct_y"]) <= -3.0
+        assert st["shape_aware_shaping"]["enabled"] is True
