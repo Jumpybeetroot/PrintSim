@@ -2406,6 +2406,18 @@ def export_kalico_state_shape_config(
     lines.append("time_scale_shapers: True")
     lines.append("")
 
+    def _pick_robust_shaper(base_shaper: str, sec_f: float | None) -> str:
+        if sec_f is not None or is_bedslinger:
+            return "smooth_dual_flatness"
+        if base_shaper.startswith("smooth_flatness"):
+            return "smooth_flatness_ei"
+        if base_shaper.startswith("smooth_"):
+            return "smooth_ei"
+        return "2hump_ei"
+
+    robust_x = _pick_robust_shaper(shaper_x, sec_fx)
+    robust_y = _pick_robust_shaper(shaper_y, sec_fy)
+
     lines.extend([
         "[shape_aware_shaping]",
         "enabled: True",
@@ -2416,8 +2428,8 @@ def export_kalico_state_shape_config(
         "corner_flare_max_angle_deg: 165.0",
         "short_tip_boost_gain: 0.75",
         "max_z_ramp_slope: 0.15",
-        "robust_shaper_type_x: smooth_dual_flatness",
-        "robust_shaper_type_y: smooth_dual_flatness",
+        f"robust_shaper_type_x: {robust_x}",
+        f"robust_shaper_type_y: {robust_y}",
         "multi_mode_guard_enabled: True",
     ])
     if sec_fx is not None:
