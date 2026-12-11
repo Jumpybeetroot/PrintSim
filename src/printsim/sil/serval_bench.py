@@ -607,11 +607,18 @@ def audit_follower_pa(
 
     dt_arr = np.diff(t)
     dt_pos = np.maximum(dt_arr, 1e-9)
-    xy_path_m = float(np.sum(np.hypot(np.diff(x_m), np.diff(y_m))))
-    e_total_m = float(e_m[-1] - e_m[0])
-    if xy_path_m > 1e-9 and e_total_m > 1e-12:
-        e_per_xy = e_total_m / xy_path_m
-        v_nom_m_s = v_xy_m_s * e_per_xy
+    # Exclude true non-extruding G0 travel moves (|e_vel| == 0) while preserving
+    # active printing segments where linear/nonlinear PA temporarily drives e_vel < 0
+    # during corner deceleration, using signed net filament increments for exact E conservation.
+    is_e_active = np.abs(e_vel_m_s) > 1e-6
+    seg_active = is_e_active[:-1] | is_e_active[1:]
+    xy_step_m = np.hypot(np.diff(x_m), np.diff(y_m))
+    e_step_m = np.diff(e_m)
+    xy_ext_m = float(np.sum(xy_step_m[seg_active]))
+    e_ext_m = float(np.sum(e_step_m[seg_active]))
+    if xy_ext_m > 1e-9 and e_ext_m > 1e-12:
+        e_per_xy = e_ext_m / xy_ext_m
+        v_nom_m_s = np.where(is_e_active, v_xy_m_s * e_per_xy, 0.0)
     else:
         v_nom_m_s = np.maximum(e_vel_m_s, 0.0)
 

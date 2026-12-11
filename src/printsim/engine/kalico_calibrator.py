@@ -574,7 +574,20 @@ def _half_power_damping(
             f_hi = float(freqs_hz[i]) + frac * float(freqs_hz[i + 1] - freqs_hz[i])
             break
 
-    zeta = (f_hi - f_lo) / (2.0 * max(peak_freq_hz, 1.0))
+    fwhm_obs = max(0.0, f_hi - f_lo)
+    # Apply Olivero-Longbothum Voigt deconvolution for Welch Hanning PSD bins
+    # (1.4406 * df power FWHM) on real Klipper/Kalico calibration CSVs (df >= 1.0 Hz).
+    if freqs_hz.size >= 2:
+        df = float(np.median(np.diff(freqs_hz)))
+        if df >= 1.0:
+            w_win = 1.4406 * df
+            if fwhm_obs > w_win:
+                a_v = 0.5346 * 0.5346 - 0.2166
+                b_v = -2.0 * 0.5346 * fwhm_obs
+                c_v = fwhm_obs * fwhm_obs - w_win * w_win
+                disc = max(0.0, b_v * b_v - 4.0 * a_v * c_v)
+                fwhm_obs = max(0.0, (-b_v - math.sqrt(disc)) / (2.0 * a_v))
+    zeta = fwhm_obs / (2.0 * max(peak_freq_hz, 1.0))
     return float(max(0.005, min(0.35, zeta)))
 
 
@@ -2153,6 +2166,9 @@ class KalicoStateShapeExport:
     secondary_mode_freq_x_hz: float | None
     secondary_mode_freq_y_hz: float | None
     config_text: str
+    planner_profile: str = "c2_spline"
+    corner_spline_tolerance_mm: float = 0.015
+    max_jerk_mm_s3: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -2206,6 +2222,9 @@ class KalicoStateShapeExport:
                 if self.secondary_mode_freq_y_hz is not None
                 else None
             ),
+            "planner_profile": self.planner_profile,
+            "corner_spline_tolerance_mm": round(float(self.corner_spline_tolerance_mm), 4),
+            "max_jerk_mm_s3": round(float(self.max_jerk_mm_s3), 1),
             "config_text": self.config_text,
         }
 
@@ -2246,15 +2265,20 @@ def export_kalico_state_shape_config(
     shaper_profile: str = "auto",
     include_z_sweep: bool = False,
     blend_time_s: float = 0.020,
+    planner_profile: str = "c2_spline",
+    include_printer_section: bool = False,
 ) -> KalicoStateShapeExport:
     """Export a ready-to-paste Kalico ``printer.cfg`` block from PrintSim's 3D FEA.
 
     Emits ``[input_shaper]``, ``[belt_frequency_map]`` (with ``time_scale_shapers``,
     spatial XY grid, optional Z stiffness profile, CoreXY off-diagonal
-    ``corexy_cross_coupling_gain``, and bedslinger ``bed_mass_y_g``), and
+    ``corexy_cross_coupling_gain``, and bedslinger ``bed_mass_y_g``),
     ``[shape_aware_shaping]`` (G1 curve pre-expansion, 35-165 deg corner flare,
     short-flank apex boost, 2.5D Z-ramp lookahead, ``smooth_dual_flatness``
-    tall-Z/multi-mode guard, and bedslinger mass/tall-Z accel tapers).
+    tall-Z/multi-mode guard, and bedslinger mass/tall-Z accel tapers), and
+    simulation-proven ``[printer]`` C^2 corner-spline / short-jerk Global C^2
+    recommendations (``planner_profile``: ``"c2_spline"``, ``"global_c2"``, or
+    ``"trapezoidal"``).
     """
     from printsim.engine.evaluator import SimulationReport, evaluate_printer
 
@@ -2360,17 +2384,68 @@ def export_kalico_state_shape_config(
         else None
     )
 
+    # Size Kalico C^2 corner-spline & optional short-jerk S-curve planner parameters
+    p_prof = str(planner_profile or "c2_spline").strip().lower()
+    if p_prof not in ("c2_spline", "global_c2", "trapezoidal"):
+        raise ValueError(
+            f"Unsupported planner_profile '{planner_profile}'; expected c2_spline, global_c2, or trapezoidal."
+        )
+    rec_accel = max(
+        3000.0,
+        float(
+            min(
+                getattr(sx, "recommended_max_accel_mm_s2", 0.0) or spec.kinematics.max_accel_mm_s2,
+                getattr(sy, "recommended_max_accel_mm_s2", 0.0) or spec.kinematics.max_accel_mm_s2,
+            )
+        ),
+    )
+    if p_prof == "trapezoidal":
+        spline_tol_mm = 0.0
+        max_jerk_val = 0.0
+    elif p_prof == "global_c2":
+        spline_tol_mm = 0.015
+        # Short-jerk ramp T_j ~= 0.6 ms at recommended accel (proven GO in 25 kHz SIL;
+        # avoids slow T_j >= 2-5 ms ramps that excite sub-shaper frame modes)
+        max_jerk_val = float(max(5_000_000.0, round(rec_accel / 0.0006, -5)))
+    else:  # "c2_spline"
+        spline_tol_mm = 0.015
+        max_jerk_val = 0.0
+
     # Render ready-to-paste Kalico printer.cfg sections
     freq_key_x = "smoother_freq_x" if shaper_x.startswith("smooth_") else "shaper_freq_x"
     freq_key_y = "smoother_freq_y" if shaper_y.startswith("smooth_") else "shaper_freq_y"
     lines: list[str] = [
         f"# ===========================================================================",
-        f"# PrintSim 3D FEA -> Kalico State- & Shape-Aware Shaping Config",
+        f"# PrintSim 3D FEA -> Kalico State- & Shape-Aware Shaping + C^2 Planner Config",
         f"# Printer: {spec.name} ({arch}, {bx_mm:.0f}x{by_mm:.0f}x{bz_mm:.0f} mm)",
         f"# FEA Spatial Spread: +/-{spread_pct:.1f}% | Cross-Coupling: {cross_gain*100:.1f}%",
+        f"# Planner Profile: {p_prof} (corner_spline_tolerance={spline_tol_mm:.3f} mm, max_jerk={max_jerk_val:.0f} mm/s^3)",
         f"# Day-1 Bring-Up: paste below, then run BELT_STATE_CALIBRATE APPLY=1 SAVE=1",
         f"# on hardware to replace the FEA-predicted grid with measured ADXL values.",
         f"# ===========================================================================",
+    ]
+    if spline_tol_mm > 0.0 or max_jerk_val > 0.0:
+        if include_printer_section:
+            lines.append("")
+            lines.append("[printer]")
+            if spline_tol_mm > 0.0:
+                lines.append(f"corner_spline_tolerance: {spline_tol_mm:.4f}")
+            if max_jerk_val > 0.0:
+                lines.append(f"max_jerk: {max_jerk_val:.0f}")
+                lines.append("scurve_enabled: True")
+        else:
+            lines.append("# Add to your existing [printer] section for C^2 corner blending")
+            lines.append("# ([shape_aware_shaping] automatically yields sharp corner_flare while keeping G1 curve pre-expand):")
+            if spline_tol_mm > 0.0:
+                lines.append(f"#   corner_spline_tolerance: {spline_tol_mm:.4f}")
+            if max_jerk_val > 0.0:
+                lines.append(f"#   max_jerk: {max_jerk_val:.0f}")
+                lines.append("#   scurve_enabled: True")
+            else:
+                # Also show optional short-jerk Global C^2 value as a comment hint
+                opt_jerk = float(max(5_000_000.0, round(rec_accel / 0.0006, -5)))
+                lines.append(f"#   # Optional Global C^2 (cuts short-smooth-time PA bead error): max_jerk: {opt_jerk:.0f}")
+    lines.extend([
         "",
         "[input_shaper]",
         f"shaper_type_x: {shaper_x}",
@@ -2391,7 +2466,7 @@ def export_kalico_state_shape_config(
         "freq_y: " + ",\n        ".join(
             ", ".join(f"{v:.2f}" for v in row) for row in fy_grid
         ),
-    ]
+    ])
     if z_pts is not None and z_sx is not None and z_sy is not None:
         lines.append("z_points: " + ", ".join(f"{z:.1f}" for z in z_pts))
         lines.append("z_freq_scale_x: " + ", ".join(f"{s:.4f}" for s in z_sx))
@@ -2404,6 +2479,8 @@ def export_kalico_state_shape_config(
         lines.append("filament_density_g_cm3: 1.24")
         lines.append("min_mass_update_g: 25.0")
     lines.append("time_scale_shapers: True")
+    lines.append("")
+    lines.append("[belt_frequency_check]")
     lines.append("")
 
     def _pick_robust_shaper(base_shaper: str, sec_f: float | None) -> str:
@@ -2480,4 +2557,7 @@ def export_kalico_state_shape_config(
         secondary_mode_freq_x_hz=sec_fx,
         secondary_mode_freq_y_hz=sec_fy,
         config_text=cfg_text,
+        planner_profile=p_prof,
+        corner_spline_tolerance_mm=spline_tol_mm,
+        max_jerk_mm_s3=max_jerk_val,
     )

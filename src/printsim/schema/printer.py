@@ -6754,6 +6754,19 @@ class KinematicsSpec(BaseModel):
     max_z_velocity_mm_s: float = Field(25.0, gt=0)
     max_z_accel_mm_s2: float = Field(300.0, gt=0)
     square_corner_velocity_mm_s: float = Field(5.0, gt=0)
+    max_jerk_mm_s3: float = Field(
+        0.0,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="Kalico 7-segment finite-jerk S-curve limit (mm/s^3; 0.0 disables = stock trapezoidal)",
+    )
+    corner_spline_tolerance_mm: float = Field(
+        0.0,
+        ge=0.0,
+        le=0.5,
+        allow_inf_nan=False,
+        description="Kalico C^2 tolerance-bounded 2-cubic corner-spline geometric deviation cap (mm; 0.0 disables)",
+    )
     input_shaper: InputShaperType = "auto"
     shaper_firmware: ShaperFirmwareType = "klipper"
     shaketune_test_max_freq_hz: float | None = Field(

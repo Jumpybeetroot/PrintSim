@@ -721,23 +721,24 @@ def _build_flatness_dual_shaper(
     freq2_hz: float,
     damping_ratio: float,
     n_taps: int = 65,
+    window_alpha: float = FLATNESS_ZVD_WINDOW_ALPHA,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Kalico degree-10 inverse-model kernel `L1(D) * L2(D) * w0(tau)` with two zero pairs.
 
-    `w0(tau) = (693/256) * (1 - 4*tau^2)^5` over `t_sm = 1.18 / sqrt(f1 * f2)`; each
+    `w0(tau) = (693/256) * (1 - 4*tau^2)^5` over `t_sm = window_alpha / sqrt(f1 * f2)`; each
     `L_i(D) = 1 + (2*zeta/omega_i) D + D^2 / omega_i^2` is the inverse of one belt mode, so the
-    kernel has an exact zero pair at each of `freq1_hz` and `freq2_hz`. `f1 == f2` is
-    `smooth_flatness_zvd` (a double zero: residual and its slope both vanish at the tuned
-    frequency); `f / 1.16` and `f * 1.16` is `smooth_flatness_ei`. Mirrors Kalico
-    `shaper_defs.get_flatness_dual_smoother`. `w0` and its first four derivatives vanish at the
-    window ends, so the boundary terms of `L1 L2 w0` are zero and the kernel still sums to 1.
+    kernel has an exact zero pair at each of `freq1_hz` and `freq2_hz`. `f1 == f2` with
+    `window_alpha=1.18` is `smooth_flatness_zvd`; `f / 1.16` and `f * 1.16` is
+    `smooth_flatness_ei`; distinct `(f1, f2)` with `window_alpha=1.35` is Kalico's
+    `smooth_dual_flatness` (strictly nonnegative, `L1 = 1.000`). Mirrors Kalico
+    `shaper_defs.get_flatness_dual_smoother`.
     """
     f1 = float(freq1_hz)
     f2 = float(freq2_hz)
     if f1 <= 0.0 or f2 <= 0.0:
         raise ValueError(f"zero frequencies must be positive, got {freq1_hz}, {freq2_hz}")
     zeta = float(damping_ratio)
-    t_sm = FLATNESS_ZVD_WINDOW_ALPHA / math.sqrt(f1 * f2)
+    t_sm = float(window_alpha) / math.sqrt(f1 * f2)
     w1 = 2.0 * math.pi * f1 * t_sm
     w2 = 2.0 * math.pi * f2 * t_sm
     a1, a2 = 2.0 * zeta / w1, 1.0 / (w1 * w1)
@@ -759,6 +760,43 @@ def _build_flatness_dual_shaper(
     amps = kernel * weights
     amps /= float(np.sum(amps))
     times = (tau + 0.5) * t_sm
+    return amps, times
+
+
+def build_smooth_dual_flatness_shaper(
+    freq1_hz: float,
+    freq2_hz: float,
+    damping_ratio: float = 0.05,
+    *,
+    window_alpha: float = 1.35,
+    n_taps: int = 65,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Kalico `smooth_dual_flatness` dual-mode degree-10 inverse smoother at `(freq1_hz, freq2_hz)`."""
+    return _build_flatness_dual_shaper(
+        freq1_hz,
+        freq2_hz,
+        damping_ratio,
+        n_taps=n_taps,
+        window_alpha=window_alpha,
+    )
+
+
+def build_dual_zv_shaper(
+    freq1_hz: float,
+    freq2_hz: float,
+    damping_ratio: float = 0.05,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Kalico `dual_zv` 4-impulse convolved shaper `ZV(freq1_hz) * ZV(freq2_hz)`."""
+    a1, t1 = get_shaper_pulses("ZV", float(freq1_hz), damping_ratio=float(damping_ratio))
+    a2, t2 = get_shaper_pulses("ZV", float(freq2_hz), damping_ratio=float(damping_ratio))
+    pairs: list[tuple[float, float]] = []
+    for ai, ti in zip(a1, t1, strict=True):
+        for aj, tj in zip(a2, t2, strict=True):
+            pairs.append((float(ti + tj), float(ai * aj)))
+    pairs.sort(key=lambda item: item[0])
+    times = np.array([p[0] for p in pairs], dtype=float)
+    amps = np.array([p[1] for p in pairs], dtype=float)
+    amps /= float(np.sum(amps))
     return amps, times
 
 

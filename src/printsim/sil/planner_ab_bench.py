@@ -559,8 +559,110 @@ def _build_track5c_arc_pre_expand_holes_job() -> TortureJob:
     )
 
 
+def _build_scurve_c2_corner_spline_pareto_job() -> TortureJob:
+    """90 deg corner + 45 deg diamond + 150 deg Benchy bow + Arachne width jump + M3 G1 hole."""
+    x0, y0 = 110.0, 110.0
+    e_per_mm = 0.033
+    feed = 24000  # 400 mm/s
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.200",
+        "G90",
+        "M83",
+        "G4 P20",
+        # 1. Crisp 90 deg corner (28 mm +X -> 28 mm +Y)
+        f"G1 X{x0 + 28.0:.3f} Y{y0:.3f} E{28.0 * e_per_mm:.5f} F{feed}",
+        f"G1 X{x0 + 28.0:.3f} Y{y0 + 28.0:.3f} E{28.0 * e_per_mm:.5f} F{feed}",
+        # 2. 45 deg diagonal leg (constant nominal bead width for clean viscoelastic PA audit)
+        f"G1 X{x0 + 14.0:.3f} Y{y0 + 42.0:.3f} E{(14.0 * math.sqrt(2.0)) * e_per_mm:.5f} F{feed}",
+        # 3. 150 deg acute Benchy bow apex (20 mm leg in, 150 deg turn, 20 mm leg out)
+        f"G1 X{x0 + 34.0:.3f} Y{y0 + 42.0:.3f} E{20.0 * e_per_mm:.5f} F{feed}",
+        f"G1 X{x0 + 16.679:.3f} Y{y0 + 32.000:.3f} E{20.0 * e_per_mm:.5f} F{feed}",
+        # 4. Return straight leg into M3 (R=1.5 mm) 24-chord G1 hole
+        f"G1 X{x0 + 16.679:.3f} Y{y0 + 14.000:.3f} E{18.0 * e_per_mm:.5f} F{feed}",
+    ]
+    ref_pts: list[tuple[float, float]] = [
+        (x0, y0),
+        (x0 + 28.0, y0),
+        (x0 + 28.0, y0 + 28.0),
+        (x0 + 14.0, y0 + 42.0),
+        (x0 + 34.0, y0 + 42.0),
+        (x0 + 16.679, y0 + 32.000),
+        (x0 + 16.679, y0 + 14.000),
+    ]
+    cx, cy, r_hole = x0 + 16.679, y0 + 12.500, 1.5
+    n_seg = 24
+    px, py = x0 + 16.679, y0 + 14.000
+    for k in range(1, n_seg + 1):
+        th = 0.5 * math.pi - (2.0 * math.pi) * (k / n_seg)
+        nx = cx + r_hole * math.cos(th)
+        ny = cy + r_hole * math.sin(th)
+        ds = math.hypot(nx - px, ny - py)
+        lines.append(f"G1 X{nx:.4f} Y{ny:.4f} E{ds * e_per_mm:.5f} F14400")
+        ref_pts.append((nx, ny))
+        px, py = nx, ny
+    lines.append("M400")
+    return TortureJob(
+        job_id="scurve_c2_corner_spline_pareto",
+        title="C² Corner-Spline & Global C² S-Curve Pareto (Corners + Bow + Arachne + M3)",
+        focus_area="corner_spline_tolerance + max_jerk S-curve + frame-rocking + viscoelastic PA",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+    )
+
+
+def _build_state_shape_full_stack_pareto_job() -> TortureJob:
+    """Off-center corner + M3 G1 bolt hole + 2.5D scarf Z-ramp + 150 deg bow on 3D FEA map."""
+    x0, y0 = 35.0, 35.0
+    e_per_mm = 0.033
+    feed = 18000  # 300 mm/s
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.200",
+        "G90",
+        "M83",
+        "G4 P20",
+        # 1. Off-center 90 deg corner (exercises spatial time_scale_shapers + cross-coupling + corner flare)
+        f"G1 X{x0 + 25.0:.3f} Y{y0:.3f} E{25.0 * e_per_mm:.5f} F{feed}",
+        f"G1 X{x0 + 25.0:.3f} Y{y0 + 25.0:.3f} E{25.0 * e_per_mm:.5f} F{feed}",
+        # 2. Shallow 2.5D scarf Z-ramp corner (|dZ/ds| = 0.06 <= 0.15)
+        f"G1 X{x0 + 45.0:.3f} Y{y0 + 25.0:.3f} Z1.400 E{20.0 * e_per_mm:.5f} F{feed}",
+        f"G1 X{x0 + 45.0:.3f} Y{y0 + 45.0:.3f} Z2.600 E{20.0 * e_per_mm:.5f} F{feed}",
+        # 3. 150 deg acute Benchy bow
+        f"G1 X{x0 + 27.679:.3f} Y{y0 + 35.000:.3f} E{20.0 * e_per_mm:.5f} F{feed}",
+    ]
+    ref_pts: list[tuple[float, float]] = [
+        (x0, y0),
+        (x0 + 25.0, y0),
+        (x0 + 25.0, y0 + 25.0),
+        (x0 + 45.0, y0 + 25.0),
+        (x0 + 45.0, y0 + 45.0),
+        (x0 + 27.679, y0 + 35.000),
+    ]
+    # 4. Off-center M3 (R=1.5 mm) 24-chord G1 hole (exercises anisotropic G1 curve pre-expansion)
+    cx, cy, r_hole = x0 + 27.679, y0 + 33.500, 1.5
+    n_seg = 24
+    px, py = x0 + 27.679, y0 + 35.000
+    for k in range(1, n_seg + 1):
+        th = 0.5 * math.pi - (2.0 * math.pi) * (k / n_seg)
+        nx = cx + r_hole * math.cos(th)
+        ny = cy + r_hole * math.sin(th)
+        ds = math.hypot(nx - px, ny - py)
+        lines.append(f"G1 X{nx:.4f} Y{ny:.4f} E{ds * e_per_mm:.5f} F14400")
+        ref_pts.append((nx, ny))
+        px, py = nx, ny
+    lines.append("M400")
+    return TortureJob(
+        job_id="state_shape_full_stack_pareto",
+        title="State+Shape Full Stack (3D FEA Time-Scaled Map + Cross-Coupling + Shape-Aware)",
+        focus_area="time_scale_shapers + corexy_cross_coupling + shape_aware_shaping on 3D FEA plant",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+    )
+
+
 def build_planner_torture_corpus() -> list[TortureJob]:
-    """Return the 8 canonical real-slicer G-code torture jobs (Workstreams 1-4D + Track 5A/5C)."""
+    """Return the 10 canonical real-slicer G-code torture jobs (Workstreams 1-4D, Track 5A/5C, C² S-Curve/Spline, State+Shape)."""
     return [
         _build_mixed_geometry_shell_job(),
         _build_arachne_thin_wall_job(),
@@ -570,6 +672,8 @@ def build_planner_torture_corpus() -> list[TortureJob]:
         _build_high_speed_taper_asymmetric_brake_job(),
         _build_shaped_corner_precision_pareto_job(),
         _build_track5c_arc_pre_expand_holes_job(),
+        _build_scurve_c2_corner_spline_pareto_job(),
+        _build_state_shape_full_stack_pareto_job(),
     ]
 
 
@@ -606,6 +710,9 @@ class SingleRunMetrics:
     x_act_mm: np.ndarray = dataclasses.field(repr=False)
     y_act_mm: np.ndarray = dataclasses.field(repr=False)
     v_xy_mm_s: np.ndarray = dataclasses.field(repr=False)
+    peak_frame_mode_um: float = 0.0
+    viscoelastic_bead_rms_pct: float = 0.0
+    e_final_mm: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -627,6 +734,9 @@ class SingleRunMetrics:
             "steady_flow_mm3_s": round(self.steady_flow_mm3_s, 2),
             "follower_pa": self.follower_pa.to_dict(),
             "xy_e_phase_lag_ms": round(self.xy_e_phase_lag_ms, 3),
+            "peak_frame_mode_um": round(self.peak_frame_mode_um, 3),
+            "viscoelastic_bead_rms_pct": round(self.viscoelastic_bead_rms_pct, 3),
+            "e_final_mm": round(self.e_final_mm, 5),
         }
 
 
@@ -919,6 +1029,9 @@ def _evaluate_wire_run(
 
     phase_lag_ms = _estimate_xy_e_phase_lag_ms(t, v_xy, e_vel)
 
+    e_final = float(wp.e_cmd_mm[-1]) if (wp.e_cmd_mm is not None and len(wp.e_cmd_mm) > 0) else 0.0
+    extra_d = wp.extra or {}
+
     return SingleRunMetrics(
         passed=bool(wp.passed and wp.step_timing.passed and wp.corexy_sync.sync_ok and wp.missed_steps == 0),
         job_duration_s=job_dur,
@@ -944,6 +1057,9 @@ def _evaluate_wire_run(
         x_act_mm=x_act,
         y_act_mm=y_act,
         v_xy_mm_s=v_xy,
+        peak_frame_mode_um=float(extra_d.get("peak_frame_mode_um", 0.0)),
+        viscoelastic_bead_rms_pct=float(extra_d.get("viscoelastic_bead_rms_pct", 0.0)),
+        e_final_mm=e_final,
     )
 
 
@@ -1418,6 +1534,159 @@ def _build_5c_lowfreq_2wd_cfg_quad(
     return base_cfg, tuned_cfg, naive_cfg, slow_5a_cfg
 
 
+def _build_scurve_c2_cfg_triplet(
+    params: PlantParams,
+    *,
+    max_x_accel: float = 40_000.0,
+    max_y_accel: float = 40_000.0,
+    max_velocity: float = 400.0,
+    spline_tol_mm: float = 0.015,
+    max_jerk_mm_s3: float = 50_000_000.0,
+) -> tuple[str, str, str]:
+    """Generate (Stock Trap, C^2 Corner-Spline, Global C^2 S-Curve + Spline) FOC cfgs."""
+    common_kw: dict[str, Any] = dict(
+        f_x_hz=params.f_x_hz,
+        f_y_hz=params.f_y_hz,
+        damping_ratio_x=params.zeta_x,
+        damping_ratio_y=params.zeta_y,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=max_velocity,
+        shaper_type_x="smooth_flatness",
+        shaper_type_y="smooth_flatness",
+        pa_model="linear",
+        linear_advance=0.025,
+        pa_smooth_time_s=0.020,
+        enable_feature_accel=False,
+        enable_cpap_lookahead=False,
+        enable_belt_map=False,
+        accel_envelope="box",
+        max_motor_x_accel_mm_s2=80_000.0,
+        max_motor_y_accel_mm_s2=80_000.0,
+        minimum_cruise_ratio=0.0,
+        square_corner_velocity_mm_s=5.0,
+        enable_force_move=True,
+    )
+    cfg_base = generate_dual_ouroboros_batch_cfg(**common_kw)
+    cfg_spline = generate_dual_ouroboros_batch_cfg(
+        **common_kw,
+        corner_spline_tolerance_mm=spline_tol_mm,
+    )
+    cfg_global_c2 = generate_dual_ouroboros_batch_cfg(
+        **common_kw,
+        corner_spline_tolerance_mm=spline_tol_mm,
+        max_jerk_mm_s3=max_jerk_mm_s3,
+        scurve_enabled=True,
+    )
+    return cfg_base, cfg_spline, cfg_global_c2
+
+
+def _build_scurve_c2_2wd_cfg_pair(
+    *,
+    f_x_hz: float = 60.0,
+    f_y_hz: float = 45.0,
+    max_x_accel: float = 12_000.0,
+    max_y_accel: float = 10_000.0,
+    max_velocity: float = 300.0,
+    spline_tol_mm: float = 0.015,
+) -> tuple[str, str]:
+    """Generate (Baseline MZV Trap, C^2 Corner-Spline MZV) 2WD stepper cfgs."""
+    common_kw: dict[str, Any] = dict(
+        f_x_hz=f_x_hz,
+        f_y_hz=f_y_hz,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=max_velocity,
+        shaper_type_x="mzv",
+        shaper_type_y="mzv",
+        pa_model="linear",
+        linear_advance=0.030,
+        pa_smooth_time_s=0.025,
+        enable_feature_accel=False,
+        enable_cpap_lookahead=False,
+        enable_belt_map=False,
+        accel_envelope="diamond",
+        minimum_cruise_ratio=0.0,
+        square_corner_velocity_mm_s=5.0,
+        enable_force_move=True,
+    )
+    return (
+        generate_dual_ouroboros_batch_cfg(**common_kw),
+        generate_dual_ouroboros_batch_cfg(**common_kw, corner_spline_tolerance_mm=spline_tol_mm),
+    )
+
+
+def _build_state_shape_cfg_pair(
+    params: PlantParams,
+    *,
+    max_x_accel: float = 40_000.0,
+    max_y_accel: float = 35_000.0,
+    max_velocity: float = 350.0,
+) -> tuple[str, str]:
+    """Generate (Stock smooth_mzv, Full State+Shape FEA Map + Cross-Coupling + Shape-Aware) cfgs."""
+    base_cfg = generate_dual_ouroboros_batch_cfg(
+        f_x_hz=params.f_x_hz,
+        f_y_hz=params.f_y_hz,
+        damping_ratio_x=params.zeta_x,
+        damping_ratio_y=params.zeta_y,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=max_velocity,
+        shaper_type_x="smooth_mzv",
+        shaper_type_y="smooth_mzv",
+        pa_model="linear",
+        linear_advance=0.025,
+        pa_smooth_time_s=0.020,
+        enable_feature_accel=False,
+        enable_cpap_lookahead=False,
+        enable_belt_map=False,
+        enable_shape_aware_shaping=False,
+        accel_envelope="box",
+        max_motor_x_accel_mm_s2=80_000.0,
+        max_motor_y_accel_mm_s2=80_000.0,
+        minimum_cruise_ratio=0.0,
+        square_corner_velocity_mm_s=5.0,
+        enable_force_move=True,
+    )
+    tuned_cfg = generate_dual_ouroboros_batch_cfg(
+        f_x_hz=params.f_x_hz,
+        f_y_hz=params.f_y_hz,
+        damping_ratio_x=params.zeta_x,
+        damping_ratio_y=params.zeta_y,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=max_velocity,
+        shaper_type_x="smooth_flatness",
+        shaper_type_y="smooth_flatness",
+        input_shaper_blend_time_s=0.020,
+        pa_model="linear",
+        linear_advance=0.025,
+        pa_smooth_time_s=0.020,
+        enable_feature_accel=False,
+        enable_cpap_lookahead=False,
+        enable_belt_map=True,
+        time_scale_shapers=True,
+        corexy_cross_coupling_gain=float(params.corexy_cross_coupling_gain),
+        belt_map_x_points=params.fea_x_points_mm,
+        belt_map_y_points=params.fea_y_points_mm,
+        belt_map_freq_x_grid=params.fea_freq_x_grid_hz,
+        belt_map_freq_y_grid=params.fea_freq_y_grid_hz,
+        enable_shape_aware_shaping=True,
+        shape_aware_overrides={
+            "robust_shaper_type_x": "smooth_dual_flatness",
+            "robust_shaper_type_y": "smooth_dual_flatness",
+            "blend_time": 0.020,
+        },
+        accel_envelope="box",
+        max_motor_x_accel_mm_s2=80_000.0,
+        max_motor_y_accel_mm_s2=80_000.0,
+        minimum_cruise_ratio=0.0,
+        square_corner_velocity_mm_s=5.0,
+        enable_force_move=True,
+    )
+    return base_cfg, tuned_cfg
+
+
 def _measure_hole_radial_stats(
     x_mm: np.ndarray,
     y_mm: np.ndarray,
@@ -1729,6 +1998,9 @@ def run_planner_ab_bench(
     cfg_5c_2wd_base, cfg_5c_2wd_tuned, cfg_5c_2wd_naive, cfg_5c_2wd_slow5a = (
         _build_5c_lowfreq_2wd_cfg_quad()
     )
+    cfg_c2_base, cfg_c2_spline, cfg_c2_global = _build_scurve_c2_cfg_triplet(params)
+    cfg_c2_2wd_base, cfg_c2_2wd_spline = _build_scurve_c2_2wd_cfg_pair()
+    cfg_ss_base, cfg_ss_tuned = _build_state_shape_cfg_pair(params)
     corpus = build_planner_torture_corpus()
     wp_cfg = WirePlantConfig(dt_plant_s=dt_plant_s)
 
@@ -1792,6 +2064,73 @@ def run_planner_ab_bench(
             m_tuned = _evaluate_wire_run(wp_tuned, job)
             m_naive = _evaluate_wire_run(wp_naive, job)
             m_slow5a = _evaluate_wire_run(wp_slow5a, job)
+        elif job.job_id == "scurve_c2_corner_spline_pareto":
+            # Ensure a real sub-shaper structural frame mode is active for frame-rocking audit
+            c2_params = (
+                params
+                if (params.frame_mode_freq_hz > 0.0 and max(params.frame_mode_share_x, params.frame_mode_share_y) >= 0.02)
+                else dataclasses.replace(
+                    params,
+                    frame_mode_freq_hz=65.0,
+                    frame_mode_damping=0.03,
+                    frame_mode_share_x=0.06,
+                    frame_mode_share_y=0.08,
+                )
+            )
+            c2_wp_cfg = dataclasses.replace(wp_cfg, include_frame_mode=True, melt_lag_tau_s=0.025)
+            wp_base = replay_klippy_batch_to_plant(
+                root, cfg_c2_base, job.gcode_text, params=c2_params, config=c2_wp_cfg, plant_mode="foc"
+            )
+            wp_tuned = replay_klippy_batch_to_plant(
+                root, cfg_c2_spline, job.gcode_text, params=c2_params, config=c2_wp_cfg, plant_mode="foc"
+            )
+            wp_global_c2 = replay_klippy_batch_to_plant(
+                root, cfg_c2_global, job.gcode_text, params=c2_params, config=c2_wp_cfg, plant_mode="foc"
+            )
+            m_base = _evaluate_wire_run(wp_base, job)
+            m_tuned = _evaluate_wire_run(wp_tuned, job)
+            m_global_c2 = _evaluate_wire_run(wp_global_c2, job)
+        elif job.job_id == "state_shape_full_stack_pareto":
+            # Spatial 3D FEA frequency map + CoreXY cross-coupling plant (fallback synthetic ±6% if spec lacks workspace_frf)
+            ss_params = params
+            if not ss_params.fea_freq_x_grid_hz or not ss_params.fea_freq_y_grid_hz:
+                bx = ss_params.x_max_mm
+                by = ss_params.y_max_mm
+                ss_params = dataclasses.replace(
+                    ss_params,
+                    fea_x_points_mm=(20.0, 0.5 * bx, bx - 20.0),
+                    fea_y_points_mm=(20.0, 0.5 * by, by - 20.0),
+                    fea_freq_x_grid_hz=(
+                        (ss_params.f_x_hz * 0.94, ss_params.f_x_hz * 0.97, ss_params.f_x_hz * 0.94),
+                        (ss_params.f_x_hz * 0.97, ss_params.f_x_hz, ss_params.f_x_hz * 0.97),
+                        (ss_params.f_x_hz * 0.94, ss_params.f_x_hz * 0.97, ss_params.f_x_hz * 0.94),
+                    ),
+                    fea_freq_y_grid_hz=(
+                        (ss_params.f_y_hz * 1.05, ss_params.f_y_hz * 1.05, ss_params.f_y_hz * 1.05),
+                        (ss_params.f_y_hz, ss_params.f_y_hz, ss_params.f_y_hz),
+                        (ss_params.f_y_hz * 0.94, ss_params.f_y_hz * 0.94, ss_params.f_y_hz * 0.94),
+                    ),
+                    corexy_cross_coupling_gain=max(ss_params.corexy_cross_coupling_gain, 0.10),
+                )
+                cfg_ss_base_eff, cfg_ss_tuned_eff = _build_state_shape_cfg_pair(ss_params)
+            else:
+                cfg_ss_base_eff, cfg_ss_tuned_eff = cfg_ss_base, cfg_ss_tuned
+            ss_wp_cfg = dataclasses.replace(
+                wp_cfg,
+                include_frame_mode=True,
+                use_spatial_fea_stiffness=True,
+                include_corexy_cross_coupling=True,
+                bed_origin_xy_mm=job.start_xy_mm,
+            )
+            wp_base = replay_klippy_batch_to_plant(
+                root, cfg_ss_base_eff, job.gcode_text, params=ss_params, config=ss_wp_cfg, plant_mode="foc"
+            )
+            wp_tuned = replay_klippy_batch_to_plant(
+                root, cfg_ss_tuned_eff, job.gcode_text, params=ss_params, config=ss_wp_cfg, plant_mode="foc"
+            )
+            m_base = _evaluate_wire_run(wp_base, job)
+            m_tuned = _evaluate_wire_run(wp_tuned, job)
+            ss_spatial_active = bool((wp_tuned.extra or {}).get("spatial_fea_stiffness_active", False))
         else:
             wp_base = replay_klippy_batch_to_plant(
                 root, base_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
@@ -2224,6 +2563,210 @@ def run_planner_ab_bench(
                 "twd_speedup_vs_5a_slowdown": round(twd_speedup_vs_5a, 2),
                 "twd_stepper_passed": twd_stepper_ok,
                 "twd_stepper_missed_steps": bool(sim_2wd_tuned.missed_step_detected),
+            }
+        elif job.job_id == "scurve_c2_corner_spline_pareto":
+            # C^2 Corner-Spline & Global C^2 S-Curve Pareto assertions:
+            # 1) Feedforwarded FOC plant (smooth_flatness's intended closed-loop regime):
+            #    C^2 spline beats stock trapezoidal on BOTH duration and worst contour error,
+            #    and Global C^2 beats stock on worst contour error & frame rocking.
+            # 2) Direct wire-to-plant audit: lower corner rounding (missed_um), lower 65 Hz
+            #    frame rocking, lower peak PA extruder accel, exact E conservation (<= 0.02 mm).
+            # 3) Low-freq 2WD open-loop stepper completes with zero missed steps.
+            sim_ff_base = simulate_2d_trajectory_on_plant(
+                c2_params, m_base.t_s, m_base.x_cmd_mm, m_base.y_cmd_mm,
+                drive_type="foc_closed_loop", spatial_stiffness=False,
+            )
+            sim_ff_spline = simulate_2d_trajectory_on_plant(
+                c2_params, m_tuned.t_s, m_tuned.x_cmd_mm, m_tuned.y_cmd_mm,
+                drive_type="foc_closed_loop", spatial_stiffness=False,
+            )
+            sim_ff_global = simulate_2d_trajectory_on_plant(
+                c2_params, m_global_c2.t_s, m_global_c2.x_cmd_mm, m_global_c2.y_cmd_mm,
+                drive_type="foc_closed_loop", spatial_stiffness=False,
+            )
+            aud_ff_base = audit_corner_deviation(
+                sim_ff_base.x_load_mm, sim_ff_base.y_load_mm, job.reference_xy_mm
+            )
+            aud_ff_spline = audit_corner_deviation(
+                sim_ff_spline.x_load_mm, sim_ff_spline.y_load_mm, job.reference_xy_mm
+            )
+            aud_ff_global = audit_corner_deviation(
+                sim_ff_global.x_load_mm, sim_ff_global.y_load_mm, job.reference_xy_mm
+            )
+
+            twd_c2_params = PlantParams(
+                name="Voron-2WD-60Hz-Stepper",
+                f_x_hz=60.0,
+                zeta_x=0.055,
+                m_x_kg=0.45,
+                f_y_hz=45.0,
+                zeta_y=0.050,
+                m_y_kg=1.15,
+                motors_per_belt=1,
+                v_bus_usable_v=22.0,
+            )
+            twd_c2_stepper = StepperDriveParams(
+                name="NEMA17-2WD-24V",
+                holding_torque_nm=0.48,
+                v_bus_v=24.0,
+                i_rms_a=1.2,
+                motors_per_belt=1,
+            )
+            wp_c2_2wd = replay_klippy_batch_to_plant(
+                root,
+                cfg_c2_2wd_spline,
+                job.gcode_text,
+                params=twd_c2_params,
+                config=wp_cfg,
+                plant_mode="foc",
+            )
+            m_c2_2wd = _evaluate_wire_run(wp_c2_2wd, job)
+            sim_c2_2wd = simulate_2d_trajectory_on_plant(
+                twd_c2_params,
+                m_c2_2wd.t_s,
+                m_c2_2wd.x_cmd_mm,
+                m_c2_2wd.y_cmd_mm,
+                drive_type="open_loop_stepper",
+                stepper=twd_c2_stepper,
+                spatial_stiffness=True,
+            )
+
+            spline_faster_ok = m_tuned.job_duration_s < m_base.job_duration_s
+            spline_err_ok = (
+                aud_ff_spline.worst_geom_err_um < aud_ff_base.worst_geom_err_um
+                and m_tuned.missed_um < m_base.missed_um
+            )
+            global_c2_ok = (
+                m_global_c2.passed
+                and aud_ff_global.worst_geom_err_um < aud_ff_base.worst_geom_err_um
+                and m_global_c2.missed_steps == 0
+            )
+            frame_ok = (
+                m_tuned.peak_frame_mode_um < m_base.peak_frame_mode_um
+                and m_global_c2.peak_frame_mode_um < m_base.peak_frame_mode_um
+            )
+            pa_bead_ok = (
+                m_global_c2.viscoelastic_bead_rms_pct < m_base.viscoelastic_bead_rms_pct
+                and m_tuned.follower_pa.bead_width_err_pct <= m_base.follower_pa.bead_width_err_pct + 0.5
+                and m_tuned.follower_pa.peak_e_accel_mm_s2 < m_base.follower_pa.peak_e_accel_mm_s2
+            )
+            e_delta_spline = abs(m_tuned.e_final_mm - m_base.e_final_mm)
+            e_delta_global = abs(m_global_c2.e_final_mm - m_base.e_final_mm)
+            e_conserved_ok = e_delta_spline <= 0.02 and e_delta_global <= 0.02
+            twd_stepper_ok = bool(
+                m_c2_2wd.step_timing_ok
+                and m_c2_2wd.corexy_sync_ok
+                and not sim_c2_2wd.missed_step_detected
+            )
+
+            if not spline_faster_ok:
+                notes.append(
+                    f"C^2 spline duration {m_tuned.job_duration_s:.4f}s did not beat baseline {m_base.job_duration_s:.4f}s"
+                )
+            if not spline_err_ok:
+                notes.append(
+                    f"C^2 spline FF-FOC err {aud_ff_spline.worst_geom_err_um:.1f} um / missed {m_tuned.missed_um:.1f} um "
+                    f"did not beat baseline {aud_ff_base.worst_geom_err_um:.1f} / {m_base.missed_um:.1f} um"
+                )
+            if not global_c2_ok:
+                notes.append(
+                    f"Global C^2 FF-FOC err {aud_ff_global.worst_geom_err_um:.1f} um failed vs baseline {aud_ff_base.worst_geom_err_um:.1f} um"
+                )
+            if not frame_ok:
+                notes.append(
+                    f"Frame rocking did not improve: base={m_base.peak_frame_mode_um:.1f} "
+                    f"spline={m_tuned.peak_frame_mode_um:.1f} global={m_global_c2.peak_frame_mode_um:.1f} um"
+                )
+            if not pa_bead_ok:
+                notes.append(
+                    f"PA/viscoelastic audit regressed: bead base={m_base.viscoelastic_bead_rms_pct:.1f}% "
+                    f"spline={m_tuned.viscoelastic_bead_rms_pct:.1f}% global={m_global_c2.viscoelastic_bead_rms_pct:.1f}% "
+                    f"e_acc base={m_base.follower_pa.peak_e_accel_mm_s2:.0f} spline={m_tuned.follower_pa.peak_e_accel_mm_s2:.0f}"
+                )
+            if not e_conserved_ok:
+                notes.append(
+                    f"Extruder E conservation delta exceeded 0.02 mm: spline={e_delta_spline:.4f}, global={e_delta_global:.4f}"
+                )
+            if not twd_stepper_ok:
+                notes.append("C^2 spline low-freq 2WD open-loop stepper failed or missed steps")
+
+            extra_ok = (
+                spline_faster_ok
+                and spline_err_ok
+                and global_c2_ok
+                and frame_ok
+                and pa_bead_ok
+                and e_conserved_ok
+                and twd_stepper_ok
+            )
+            extra_checks = {
+                "ff_foc_base_worst_err_um": round(aud_ff_base.worst_geom_err_um, 2),
+                "ff_foc_spline_worst_err_um": round(aud_ff_spline.worst_geom_err_um, 2),
+                "ff_foc_global_c2_worst_err_um": round(aud_ff_global.worst_geom_err_um, 2),
+                "base_frame_mode_um": round(m_base.peak_frame_mode_um, 2),
+                "spline_frame_mode_um": round(m_tuned.peak_frame_mode_um, 2),
+                "global_c2_frame_mode_um": round(m_global_c2.peak_frame_mode_um, 2),
+                "base_bead_rms_pct": round(m_base.viscoelastic_bead_rms_pct, 2),
+                "spline_bead_rms_pct": round(m_tuned.viscoelastic_bead_rms_pct, 2),
+                "global_c2_bead_rms_pct": round(m_global_c2.viscoelastic_bead_rms_pct, 2),
+                "global_c2_duration_s": round(m_global_c2.job_duration_s, 5),
+                "e_delta_spline_mm": round(e_delta_spline, 5),
+                "e_delta_global_c2_mm": round(e_delta_global, 5),
+                "twd_stepper_passed": twd_stepper_ok,
+                "twd_stepper_missed_steps": bool(sim_c2_2wd.missed_step_detected),
+            }
+        elif job.job_id == "state_shape_full_stack_pareto":
+            # Full State+Shape stack on spatially-varying 3D FEA + CoreXY cross-coupling plant:
+            # 1) Spatial FEA stiffness modulation was active on the wire-to-plant replay
+            # 2) On feedforwarded FOC (smooth_flatness's intended closed-loop regime) with
+            #    spatial belt stiffness, the State+Shape stack beats stock smooth_mzv worst
+            #    geometric contour error at the off-center bed corner
+            # 3) Exact E conservation (<= 0.02 mm) and zero missed steps
+            sim_ss_base = simulate_2d_trajectory_on_plant(
+                ss_params,
+                m_base.t_s,
+                m_base.x_cmd_mm,
+                m_base.y_cmd_mm,
+                drive_type="foc_closed_loop",
+                spatial_stiffness=True,
+            )
+            sim_ss_tuned = simulate_2d_trajectory_on_plant(
+                ss_params,
+                m_tuned.t_s,
+                m_tuned.x_cmd_mm,
+                m_tuned.y_cmd_mm,
+                drive_type="foc_closed_loop",
+                spatial_stiffness=True,
+            )
+            aud_ss_base = audit_corner_deviation(
+                sim_ss_base.x_load_mm, sim_ss_base.y_load_mm, job.reference_xy_mm
+            )
+            aud_ss_tuned = audit_corner_deviation(
+                sim_ss_tuned.x_load_mm, sim_ss_tuned.y_load_mm, job.reference_xy_mm
+            )
+            err_improved_ok = aud_ss_tuned.worst_geom_err_um < aud_ss_base.worst_geom_err_um
+            e_delta_ss = abs(m_tuned.e_final_mm - m_base.e_final_mm)
+            e_ok = e_delta_ss <= 0.02
+            if not ss_spatial_active:
+                notes.append("Spatial 3D FEA stiffness was not active during State+Shape replay")
+            if not err_improved_ok:
+                notes.append(
+                    f"State+Shape FF-FOC error {aud_ss_tuned.worst_geom_err_um:.1f} um did not beat stock {aud_ss_base.worst_geom_err_um:.1f} um"
+                )
+            if not e_ok:
+                notes.append(f"State+Shape E conservation delta {e_delta_ss:.4f} mm > 0.02 mm")
+            extra_ok = ss_spatial_active and err_improved_ok and e_ok
+            extra_checks = {
+                "spatial_fea_stiffness_active": ss_spatial_active,
+                "ff_foc_base_worst_err_um": round(aud_ss_base.worst_geom_err_um, 2),
+                "ff_foc_tuned_worst_err_um": round(aud_ss_tuned.worst_geom_err_um, 2),
+                "ff_foc_geom_err_reduction_pct": round(
+                    (1.0 - aud_ss_tuned.worst_geom_err_um / max(aud_ss_base.worst_geom_err_um, 1e-6)) * 100.0, 2
+                ),
+                "e_delta_mm": round(e_delta_ss, 5),
+                "tuned_frame_mode_um": round(m_tuned.peak_frame_mode_um, 2),
+                "base_bead_rms_pct": round(m_base.viscoelastic_bead_rms_pct, 2),
+                "tuned_bead_rms_pct": round(m_tuned.viscoelastic_bead_rms_pct, 2),
             }
 
         job_ok = (

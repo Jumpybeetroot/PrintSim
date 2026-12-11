@@ -155,6 +155,13 @@ class WirePlantConfig:
     # Pass/fail audit gates (None = require timing_ok + active overlap; float = strict start/end skew cap)
     max_ab_sync_skew_ms: float | None = None
 
+    # High-fidelity 3D FEA & viscoelastic extrusion plant couplings (opt-in / non-breaking defaults)
+    include_frame_mode: bool = True
+    use_spatial_fea_stiffness: bool = False
+    include_corexy_cross_coupling: bool = False
+    bed_origin_xy_mm: tuple[float, float] = (0.0, 0.0)
+    melt_lag_tau_s: float = 0.025
+
 
 # ---------------------------------------------------------------------------
 # Decoded Signal & Audit Dataclasses
@@ -2276,6 +2283,24 @@ def replay_wire_commands_to_plant(
         resolved_plant_mode = "foc_2d_coupled"
         iq_x_r, iq_x_f, iq_y_r, iq_y_f = _interpolate_ff_knots_to_axes(bundle, cfg_map)
         sim_params = dataclasses.replace(plant_params, dt_plant_s=dt)
+
+        fscale_x = fscale_y = None
+        if cfg.use_spatial_fea_stiffness:
+            fscale_x, fscale_y = _build_spatial_fea_series(
+                sim_params, bundle.x_cmd_mm, bundle.y_cmd_mm, cfg.bed_origin_xy_mm
+            )
+
+        cross_y_from_x = cross_x_from_y = None
+        if cfg.include_corexy_cross_coupling and sim_params.corexy_cross_coupling_gain > 0.0 and len(t_s) >= 3:
+            ox, oy = float(cfg.bed_origin_xy_mm[0]), float(cfg.bed_origin_xy_mm[1])
+            lx = max(sim_params.x_max_mm - sim_params.x_min_mm, 1.0)
+            u_x = np.clip(((bundle.x_cmd_mm + ox) - sim_params.x_min_mm) / lx, 0.0, 1.0)
+            sigma_xy = float(sim_params.corexy_cross_coupling_gain) * (2.0 * u_x - 1.0)
+            ax_cmd_si = np.gradient(bundle.vx_cmd_mm_s, t_s) * 1e-3
+            ay_cmd_si = np.gradient(bundle.vy_cmd_mm_s, t_s) * 1e-3
+            cross_y_from_x = sigma_xy * ax_cmd_si
+            cross_x_from_y = sigma_xy * ay_cmd_si
+
         sim_x = simulate_2d_coupled_plant(
             sim_params,
             t_s,
@@ -2289,6 +2314,9 @@ def replay_wire_commands_to_plant(
             axis="x",
             faults=faults,
             seed=seed,
+            include_frame_mode=cfg.include_frame_mode,
+            freq_scale_series=fscale_x,
+            cross_accel_m_s2=cross_x_from_y,
         )
         sim_y = simulate_2d_coupled_plant(
             sim_params,
@@ -2303,11 +2331,24 @@ def replay_wire_commands_to_plant(
             axis="y",
             faults=faults,
             seed=seed + 1,
+            include_frame_mode=cfg.include_frame_mode,
+            freq_scale_series=fscale_y,
+            cross_accel_m_s2=cross_y_from_x,
         )
         x_act = sim_x.x_load_mm
         y_act = sim_y.y_load_mm
         peak_iq = float(max(sim_x.peak_iq_a, sim_y.peak_iq_a))
         peak_vq = float(max(sim_x.peak_vq_v, sim_y.peak_vq_v))
+        extra["peak_frame_mode_um"] = float(max(sim_x.peak_frame_mode_um, sim_y.peak_frame_mode_um))
+        extra["spatial_fea_stiffness_active"] = bool(fscale_x is not None and fscale_y is not None)
+        extra["corexy_cross_coupling_active"] = bool(cross_y_from_x is not None)
+
+    # Viscoelastic melt-zone extrusion bead-width audit from real decoded E wire steps
+    extra.update(
+        _compute_viscoelastic_bead_audit(
+            t_s, x_act, y_act, bundle.e_vel_mm_s, tau_melt_s=cfg.melt_lag_tau_s
+        )
+    )
 
     # Tracking lag (time-aligned) and geometric contour error (shortest path distance)
     ex_um = (x_act - x_cmd) * 1000.0
@@ -2378,6 +2419,117 @@ def replay_wire_commands_to_plant(
         e_cmd_mm=bundle.e_pos_mm,
         e_vel_mm_s=bundle.e_vel_mm_s,
     )
+
+
+def _compute_viscoelastic_bead_audit(
+    t_s: np.ndarray,
+    x_act_mm: np.ndarray,
+    y_act_mm: np.ndarray,
+    e_vel_mm_s: np.ndarray | None,
+    tau_melt_s: float = 0.025,
+) -> dict[str, float]:
+    """Audit viscoelastic melt-zone bead-width uniformity from real decoded E wire steps."""
+    if e_vel_mm_s is None or len(t_s) < 16 or len(e_vel_mm_s) != len(t_s):
+        return {
+            "viscoelastic_bead_rms_pct": 0.0,
+            "viscoelastic_peak_blob_pct": 0.0,
+            "viscoelastic_peak_starve_pct": 0.0,
+            "melt_lag_tau_s": float(tau_melt_s),
+        }
+    dt = max(float(np.median(np.diff(t_s))), 1e-6)
+    e_v = np.asarray(e_vel_mm_s, dtype=np.float64)
+    if float(np.max(e_v)) <= 1e-3:
+        return {
+            "viscoelastic_bead_rms_pct": 0.0,
+            "viscoelastic_peak_blob_pct": 0.0,
+            "viscoelastic_peak_starve_pct": 0.0,
+            "melt_lag_tau_s": float(tau_melt_s),
+        }
+
+    # Exact first-order viscoelastic melt-chamber outflow ODE: tau * dQ_out/dt + Q_out = Q_cmd
+    tau = max(float(tau_melt_s), dt)
+    alpha = 1.0 - math.exp(-dt / tau)
+    e_out = np.empty_like(e_v)
+    cur = max(0.0, float(e_v[0]))
+    for i in range(len(e_v)):
+        cur += alpha * (float(e_v[i]) - cur)
+        e_out[i] = max(0.0, cur)
+
+    vx_act = np.gradient(x_act_mm, t_s)
+    vy_act = np.gradient(y_act_mm, t_s)
+    v_xy = np.hypot(vx_act, vy_act)
+
+    # Cruise baseline ratio on steady extruding samples (avoid start/end ramp edge artifacts)
+    active = (v_xy >= 15.0) & (e_out >= 0.05) & (e_v >= 0.05)
+    if int(np.sum(active)) < 16:
+        return {
+            "viscoelastic_bead_rms_pct": 0.0,
+            "viscoelastic_peak_blob_pct": 0.0,
+            "viscoelastic_peak_starve_pct": 0.0,
+            "melt_lag_tau_s": float(tau_melt_s),
+        }
+    ratios = e_out[active] / v_xy[active]
+    r_nom = float(np.median(ratios))
+    if r_nom <= 1e-9:
+        return {
+            "viscoelastic_bead_rms_pct": 0.0,
+            "viscoelastic_peak_blob_pct": 0.0,
+            "viscoelastic_peak_starve_pct": 0.0,
+            "melt_lag_tau_s": float(tau_melt_s),
+        }
+    rel_err_pct = (ratios / r_nom - 1.0) * 100.0
+    # Trim extreme 1% boundary spikes from travel-to-extrude transitions
+    p01, p99 = float(np.percentile(rel_err_pct, 1)), float(np.percentile(rel_err_pct, 99))
+    rel_clip = np.clip(rel_err_pct, p01, p99)
+    rms_pct = float(np.sqrt(np.mean(rel_clip ** 2)))
+    peak_blob = float(max(0.0, p99))
+    peak_starve = float(max(0.0, -p01))
+    return {
+        "viscoelastic_bead_rms_pct": round(rms_pct, 3),
+        "viscoelastic_peak_blob_pct": round(peak_blob, 3),
+        "viscoelastic_peak_starve_pct": round(peak_starve, 3),
+        "melt_lag_tau_s": float(tau_melt_s),
+    }
+
+
+def _build_spatial_fea_series(
+    params: PlantParams,
+    x_mm: np.ndarray,
+    y_mm: np.ndarray,
+    origin_xy_mm: tuple[float, float],
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Sample 3D FEA ``f(x, y) / f_nom`` frequency-scale series along the command path."""
+    if not params.fea_freq_x_grid_hz or not params.fea_freq_y_grid_hz:
+        return None, None
+    ox, oy = float(origin_xy_mm[0]), float(origin_xy_mm[1])
+    xs = np.asarray(params.fea_x_points_mm, dtype=np.float64)
+    ys = np.asarray(params.fea_y_points_mm, dtype=np.float64)
+    gx = np.asarray(params.fea_freq_x_grid_hz, dtype=np.float64)
+    gy = np.asarray(params.fea_freq_y_grid_hz, dtype=np.float64)
+    if xs.size < 2 or ys.size < 2:
+        return None, None
+
+    xc = np.clip(x_mm + ox, xs[0], xs[-1])
+    yc = np.clip(y_mm + oy, ys[0], ys[-1])
+    ix = np.clip(np.searchsorted(xs, xc, side="right") - 1, 0, xs.size - 2)
+    iy = np.clip(np.searchsorted(ys, yc, side="right") - 1, 0, ys.size - 2)
+    tx = (xc - xs[ix]) / np.maximum(xs[ix + 1] - xs[ix], 1e-9)
+    ty = (yc - ys[iy]) / np.maximum(ys[iy + 1] - ys[iy], 1e-9)
+
+    def _interp(grid: np.ndarray, f_nom: float) -> np.ndarray:
+        f00 = grid[iy, ix]
+        f10 = grid[iy, ix + 1]
+        f01 = grid[iy + 1, ix]
+        f11 = grid[iy + 1, ix + 1]
+        f_loc = (
+            (1.0 - tx) * (1.0 - ty) * f00
+            + tx * (1.0 - ty) * f10
+            + (1.0 - tx) * ty * f01
+            + tx * ty * f11
+        )
+        return np.clip(f_loc / max(float(f_nom), 1e-6), 0.5, 1.5)
+
+    return _interp(gx, params.f_x_hz), _interp(gy, params.f_y_hz)
 
 
 def replay_klippy_batch_to_plant(

@@ -1001,6 +1001,18 @@ def dispatch_api_request(
             )
             return _ok_json(manifest.to_dict())
 
+        if verb == "POST" and clean_path == "/api/export-kalico":
+            from printsim.engine.kalico_calibrator import export_kalico_state_shape_config
+
+            spec = _resolve_spec_payload(payload)
+            exp = export_kalico_state_shape_config(
+                spec,
+                shaper_profile=str(payload.get("shaper_profile", "auto")),
+                include_z_sweep=bool(payload.get("include_z_sweep", False)),
+                blend_time_s=float(payload.get("blend_time_s", 0.020)),
+            )
+            return _ok_json(exp.to_dict())
+
         if verb == "POST" and clean_path == "/api/export/stl":
             spec = _resolve_spec_payload(payload)
             assembly = build_assembly(spec)

@@ -302,10 +302,33 @@ def generate_dual_ouroboros_batch_cfg(
     curve_junction_deviation_mm: float = 0.0,
     curve_accel_ratio: float = 0.5,
     curve_max_angle_deg: float = 45.0,
+    # Finite-jerk 7-segment S-curve & C^2 tolerance-bounded corner-spline planner
+    max_jerk_mm_s3: float = 0.0,
+    scurve_enabled: bool | None = None,
+    corner_spline_tolerance_mm: float = 0.0,
+    # Track 5A shaped-corner & Workstream 4D asymmetric/taper limits
+    shaped_corner_deviation_mm: float = 0.0,
+    shaped_corner_min_accel_ratio: float = 0.40,
+    shaped_corner_motor_accel_ratio: float = 0.60,
+    decel_accel_ratio: float = 1.0,
+    max_decel_mm_s2: float | None = None,
+    # Shaper damping, state-aware time-scaling, CoreXY cross-coupling, & shape-aware shaping
+    damping_ratio_x: float | None = None,
+    damping_ratio_y: float | None = None,
+    time_scale_shapers: bool = False,
+    corexy_cross_coupling_gain: float = 0.0,
+    belt_map_x_points: Sequence[float] | None = None,
+    belt_map_y_points: Sequence[float] | None = None,
+    belt_map_freq_x_grid: Sequence[Sequence[float]] | None = None,
+    belt_map_freq_y_grid: Sequence[Sequence[float]] | None = None,
+    enable_shape_aware_shaping: bool = False,
+    shape_aware_overrides: dict[str, Any] | None = None,
     enable_gcode_arcs: bool = False,
     arc_resolution_mm: float = 1.0,
     arc_tolerance_mm: float = 0.0,
     arc_min_segment_length_mm: float = 0.1,
+    shaper_pre_expand: bool = False,
+    shaper_pre_expand_include_belt: bool = True,
     input_shaper_blend_time_s: float = 0.0,
     feature_shaper_blend_time_s: float = 0.0,
     feature_overrides: dict[str, Any] | None = None,
@@ -313,6 +336,11 @@ def generate_dual_ouroboros_batch_cfg(
     instantaneous_corner_velocity_mm_s: float | None = None,
     instantaneous_width_change_velocity_mm_s: float | None = None,
     max_extrude_flow_mm3_s: float = 0.0,
+    pa_power_exponent: float | None = None,
+    pa_flow_ref: float | None = None,
+    melt_zone_steady_flow_mm3_s: float = 0.0,
+    melt_zone_peak_flow_mm3_s: float = 0.0,
+    melt_zone_capacity_mm3: float = 0.0,
     enable_force_move: bool = False,
 ) -> str:
     """Generate a realistic Dual-Ouroboros Kalico `printer.cfg` for batch-mode SIL."""
@@ -348,6 +376,20 @@ def generate_dual_ouroboros_batch_cfg(
         lines.append(f"curve_junction_deviation: {float(curve_junction_deviation_mm):.5f}")
         lines.append(f"curve_accel_ratio: {float(curve_accel_ratio):.4f}")
         lines.append(f"curve_max_angle: {float(curve_max_angle_deg):.2f}")
+    if max_jerk_mm_s3 > 0.0:
+        lines.append(f"max_jerk: {float(max_jerk_mm_s3):.1f}")
+    if scurve_enabled is not None:
+        lines.append(f"scurve_enabled: {'true' if scurve_enabled else 'false'}")
+    if corner_spline_tolerance_mm > 0.0:
+        lines.append(f"corner_spline_tolerance: {float(corner_spline_tolerance_mm):.5f}")
+    if shaped_corner_deviation_mm > 0.0:
+        lines.append(f"shaped_corner_deviation: {float(shaped_corner_deviation_mm):.5f}")
+        lines.append(f"shaped_corner_min_accel_ratio: {float(shaped_corner_min_accel_ratio):.3f}")
+        lines.append(f"shaped_corner_motor_accel_ratio: {float(shaped_corner_motor_accel_ratio):.3f}")
+    if decel_accel_ratio != 1.0:
+        lines.append(f"decel_accel_ratio: {float(decel_accel_ratio):.3f}")
+    if max_decel_mm_s2 is not None:
+        lines.append(f"max_decel: {float(max_decel_mm_s2):.1f}")
     lines.extend([
         "",
         "[stepper_x]",
@@ -409,9 +451,18 @@ def generate_dual_ouroboros_batch_cfg(
         f"ambient_transfer: {ambient_transfer_w_k:.4f}",
         f"fan_ambient_transfer: {ambient_transfer_w_k:.4f}, {ambient_transfer_w_k * 1.28:.4f}, {ambient_transfer_w_k * 1.60:.4f}",
         f"pressure_advance_model: {pa_model}",
-        f"linear_advance: {linear_advance:.4f}" if pa_model != "linear" else f"pressure_advance: {linear_advance:.4f}",
+        (
+            f"pressure_advance: {linear_advance:.4f}"
+            if pa_model in ("linear", "power_law")
+            else f"linear_advance: {linear_advance:.4f}"
+        ),
     ])
-    if pa_model != "linear":
+    if pa_model == "power_law":
+        if pa_power_exponent is not None:
+            lines.append(f"pressure_advance_power_exponent: {float(pa_power_exponent):.4f}")
+        if pa_flow_ref is not None:
+            lines.append(f"pressure_advance_flow_ref: {float(pa_flow_ref):.4f}")
+    elif pa_model != "linear":
         lines.extend([
             f"nonlinear_offset: {nonlinear_offset:.4f}",
             f"linearization_velocity: {linearization_velocity:.3f}",
@@ -434,19 +485,31 @@ def generate_dual_ouroboros_batch_cfg(
         )
     if max_extrude_flow_mm3_s > 0.0:
         lines.append(f"max_extrude_flow: {float(max_extrude_flow_mm3_s):.3f}")
+    if melt_zone_steady_flow_mm3_s > 0.0:
+        lines.append(f"melt_zone_steady_flow: {float(melt_zone_steady_flow_mm3_s):.3f}")
+    if melt_zone_peak_flow_mm3_s > 0.0:
+        lines.append(f"melt_zone_peak_flow: {float(melt_zone_peak_flow_mm3_s):.3f}")
+    if melt_zone_capacity_mm3 > 0.0:
+        lines.append(f"melt_zone_capacity_mm3: {float(melt_zone_capacity_mm3):.3f}")
+    freq_key_x = "smoother_freq_x" if shaper_type_x.startswith("smooth_") else "shaper_freq_x"
+    freq_key_y = "smoother_freq_y" if shaper_type_y.startswith("smooth_") else "shaper_freq_y"
     lines.extend([
         "",
         "[input_shaper]",
         f"shaper_type_x: {shaper_type_x}",
-        f"smoother_freq_x: {f_x_hz:.2f}",
+        f"{freq_key_x}: {f_x_hz:.2f}",
         f"shaper_type_y: {shaper_type_y}",
-        f"smoother_freq_y: {f_y_hz:.2f}",
+        f"{freq_key_y}: {f_y_hz:.2f}",
     ])
+    if damping_ratio_x is not None:
+        lines.append(f"damping_ratio_x: {float(damping_ratio_x):.4f}")
+    if damping_ratio_y is not None:
+        lines.append(f"damping_ratio_y: {float(damping_ratio_y):.4f}")
     if input_shaper_blend_time_s > 0.0:
         lines.append(f"blend_time: {float(input_shaper_blend_time_s):.4f}")
     lines.append("")
 
-    if enable_gcode_arcs or arc_tolerance_mm > 0.0:
+    if enable_gcode_arcs or arc_tolerance_mm > 0.0 or shaper_pre_expand:
         lines.extend([
             "[gcode_arcs]",
             f"resolution: {float(arc_resolution_mm):.4f}",
@@ -454,6 +517,11 @@ def generate_dual_ouroboros_batch_cfg(
         if arc_tolerance_mm > 0.0:
             lines.append(f"arc_tolerance: {float(arc_tolerance_mm):.5f}")
             lines.append(f"min_segment_length: {float(arc_min_segment_length_mm):.4f}")
+        if shaper_pre_expand:
+            lines.append("shaper_pre_expand: True")
+            lines.append(
+                f"shaper_pre_expand_include_belt: {'True' if shaper_pre_expand_include_belt else 'False'}"
+            )
         lines.append("")
 
     if enable_feature_accel:
@@ -483,20 +551,65 @@ def generate_dual_ouroboros_batch_cfg(
     if enable_belt_map:
         cx = bed_x_mm * 0.5
         cy = bed_y_mm * 0.5
-        lines.extend([
-            "[belt_frequency_map]",
-            f"x_points: 20.0, {cx:.1f}, {bed_x_mm - 20.0:.1f}",
-            f"y_points: 20.0, {cy:.1f}, {bed_y_mm - 20.0:.1f}",
-            "freq_x: " + ", ".join(
+        x_pts_str = (
+            ", ".join(f"{float(v):.1f}" for v in belt_map_x_points)
+            if belt_map_x_points
+            else f"20.0, {cx:.1f}, {bed_x_mm - 20.0:.1f}"
+        )
+        y_pts_str = (
+            ", ".join(f"{float(v):.1f}" for v in belt_map_y_points)
+            if belt_map_y_points
+            else f"20.0, {cy:.1f}, {bed_y_mm - 20.0:.1f}"
+        )
+        if belt_map_freq_x_grid:
+            fx_str = ", ".join(
+                f"{float(v):.2f}" for row in belt_map_freq_x_grid for v in row
+            )
+        else:
+            fx_str = ", ".join(
                 f"{f_x_hz * s:.2f}"
                 for s in (0.98, 0.99, 0.98, 0.99, 1.00, 0.99, 0.98, 0.99, 0.98)
-            ),
-            "freq_y: " + ", ".join(
+            )
+        if belt_map_freq_y_grid:
+            fy_str = ", ".join(
+                f"{float(v):.2f}" for row in belt_map_freq_y_grid for v in row
+            )
+        else:
+            fy_str = ", ".join(
                 f"{f_y_hz * s:.2f}"
                 for s in (1.03, 1.03, 1.03, 1.00, 1.00, 1.00, 0.96, 0.96, 0.96)
-            ),
-            "",
+            )
+        lines.extend([
+            "[belt_frequency_map]",
+            f"x_points: {x_pts_str}",
+            f"y_points: {y_pts_str}",
+            f"freq_x: {fx_str}",
+            f"freq_y: {fy_str}",
         ])
+        if corexy_cross_coupling_gain > 0.0:
+            lines.append(f"corexy_cross_coupling_gain: {float(corexy_cross_coupling_gain):.4f}")
+        if time_scale_shapers:
+            lines.append("time_scale_shapers: True")
+        lines.append("")
+
+    if enable_shape_aware_shaping:
+        sa_cfg: dict[str, Any] = {
+            "enabled": "True",
+            "curve_pre_expand_gain": 1.0,
+            "corner_flare_gain": 0.55,
+            "corner_flare_lead_mm": 1.5,
+            "corner_flare_auto_lead": "True",
+            "corner_flare_min_angle_deg": 35.0,
+            "corner_flare_max_angle_deg": 165.0,
+            "short_tip_boost_gain": 0.75,
+            "max_z_ramp_slope": 0.15,
+        }
+        if shape_aware_overrides:
+            sa_cfg.update(shape_aware_overrides)
+        lines.append("[shape_aware_shaping]")
+        for k, v in sa_cfg.items():
+            lines.append(f"{k}: {v}")
+        lines.append("")
 
     if enable_force_move:
         lines.extend([

@@ -791,7 +791,10 @@ def _scenario_cogging_lut_cancellation(bundle: KalicoBundle, params: PlantParams
         [(50, 0.0, 120.0)], rotation_distance_mm=params.rotation_distance_mm, gain=1.0
     )
     cruise_mask = (t > 0.15) & (t < 0.85)
+    f_cog_hz = 50.0 * 80.0 / max(float(params.rotation_distance_mm), 1.0)
+    tc = t[cruise_mask]
     rms_map: dict[bool, float] = {}
+    harm_map: dict[bool, float] = {}
     for use_lut in (False, True):
         tt, xm, vr, iqr, _ = _generate_kalico_ff_table(
             bundle, params, t, x_raw,
@@ -805,19 +808,35 @@ def _scenario_cogging_lut_cancellation(bundle: KalicoBundle, params: PlantParams
             y_offset_mm=50.0,
             faults=FaultConfig(rail_friction_n=2.0, cogging_50x_ma=120.0),
         )
-        rms_map[use_lut] = float(np.sqrt(np.mean((r.pid_r_a[cruise_mask] * 1000.0) ** 2)))
+        sig_ma = r.pid_r_a[cruise_mask] * 1000.0
+        rms_map[use_lut] = float(np.sqrt(np.mean(sig_ma ** 2)))
+        # Exact narrowband 50x/rev cogging harmonic amplitude (unaffected by white ADC noise floor)
+        harm_map[use_lut] = float(
+            np.abs(2.0 * np.mean(sig_ma * np.exp(-2j * np.pi * f_cog_hz * tc)))
+        )
 
     rms_off, rms_on = rms_map[False], rms_map[True]
+    harm_off, harm_on = harm_map[False], harm_map[True]
     reduction = rms_off / max(rms_on, 1e-6)
-    passed = reduction >= 2.0 and rms_on < 45.0
+    harm_reduction = harm_off / max(harm_on, 1e-6)
+    passed = (
+        (reduction >= 2.0 or (harm_reduction >= 5.0 and rms_on < rms_off))
+        and rms_on < 45.0
+    )
     return ScenarioResult(
         name="7. Real CoggingHarmonicLUT 50x/rev Cancellation (Phase 4C)",
         passed=passed,
-        summary=f"cruise_PID_RMS: {rms_off:.1f} -> {rms_on:.1f} mA ({reduction:.2f}x reduction)",
+        summary=(
+            f"50x_cog: {harm_off:.1f} -> {harm_on:.2f} mA ({harm_reduction:.1f}x), "
+            f"cruise_PID_RMS: {rms_off:.1f} -> {rms_on:.1f} mA ({reduction:.2f}x)"
+        ),
         metrics={
             "pid_rms_off_ma": round(rms_off, 1),
             "pid_rms_on_ma": round(rms_on, 1),
             "reduction_x": round(reduction, 2),
+            "cogging_50x_off_ma": round(harm_off, 2),
+            "cogging_50x_on_ma": round(harm_on, 2),
+            "cogging_50x_reduction_x": round(harm_reduction, 1),
         },
     )
 

@@ -878,9 +878,9 @@ def simulate_gcode(
     pts = np.array([m.end_mm for m in moves], dtype=float)
     oob_issues = check_trajectory_bounds(assembly, pts)
 
-    # Klipper lookahead: square-corner-velocity junctions, then backward and forward passes
+    # Klipper/Kalico lookahead: SCV or C^2 corner-spline junctions, plus optional S-curve passes
     # (shared with the belt drive simulator through printsim.gcode.trajectory).
-    from printsim.gcode.trajectory import plan_moves
+    from printsim.gcode.trajectory import plan_moves, scurve_segment_timing
 
     n = len(moves)
     scv = kin.square_corner_velocity_mm_s
@@ -891,8 +891,12 @@ def simulate_gcode(
     accels = plan.accels_mm_s2
     junction_v = plan.junction_v_mm_s
     corner_angles_deg = plan.corner_angles_deg
+    max_jerk = float(plan.max_jerk_mm_s3)
+    corner_blends = plan.corner_blends
+    leg_trim_start = plan.leg_trim_start_mm
+    leg_trim_end = plan.leg_trim_end_mm
 
-    # Precompute segment trapezoid profiles and peak velocities before junction impulse evaluation
+    # Precompute segment profiles (trapezoid or 7-segment S-curve + C^2 corner-spline blends)
     t_accs = np.zeros(n, dtype=float)
     t_flats = np.zeros(n, dtype=float)
     t_decs = np.zeros(n, dtype=float)
@@ -906,21 +910,43 @@ def simulate_gcode(
             durations[i] = plan.dwells_s[i]
             v_peaks[i] = 0.0
         else:
-            t_a, t_f, t_d, d_a, d_f, d_d, v_p = _trapezoidal_segment_profile(
-                lengths[i],
-                junction_v[i],
-                v_targets[i],
-                junction_v[i + 1],
-                accels[i],
-                minimum_cruise_ratio=minimum_cruise_ratio,
-            )
+            leg_len = float(lengths[i])
+            if leg_trim_start is not None and leg_trim_end is not None:
+                leg_len = max(0.0, leg_len - float(leg_trim_start[i]) - float(leg_trim_end[i]))
+            blend_t = 0.0
+            if corner_blends is not None and corner_blends[i] is not None:
+                blend_t = 2.0 * float(corner_blends[i].t_half_s)
+            if max_jerk > 0.0:
+                tj_a, ta_a, t_f, tj_d, ta_d, v_p, t_leg = scurve_segment_timing(
+                    leg_len,
+                    float(junction_v[i]),
+                    float(v_targets[i]),
+                    float(junction_v[i + 1]),
+                    float(accels[i]),
+                    max_jerk,
+                )
+                t_a = 2.0 * tj_a + ta_a
+                t_d = 2.0 * tj_d + ta_d
+                d_a = 0.5 * (float(junction_v[i]) + v_p) * t_a
+                d_d = 0.5 * (v_p + float(junction_v[i + 1])) * t_d
+                d_f = max(leg_len - d_a - d_d, 0.0)
+            else:
+                t_a, t_f, t_d, d_a, d_f, d_d, v_p = _trapezoidal_segment_profile(
+                    leg_len,
+                    junction_v[i],
+                    v_targets[i],
+                    junction_v[i + 1],
+                    accels[i],
+                    minimum_cruise_ratio=minimum_cruise_ratio,
+                )
+                t_leg = t_a + t_f + t_d
             t_accs[i] = t_a
-            t_flats[i] = t_f
+            t_flats[i] = t_f + blend_t
             t_decs[i] = t_d
             d_accs[i] = d_a
             d_flats[i] = d_f
             d_decs[i] = d_d
-            durations[i] = t_a + t_f + t_d
+            durations[i] = t_leg + blend_t
             v_peaks[i] = v_p
 
     # Physical modal & input-shaper response per axis for junction ringing + corner smoothing
@@ -1149,15 +1175,28 @@ def simulate_gcode(
                 seg_decay_rate = max(1e-3, zeta_eff * omega_n)
                 dv_m_s = dv_mm_s * 1e-3
                 a_m_s2 = float(accels[i]) * 1e-3
-                amp_direct_um = min(dv_m_s / omega_n, a_m_s2 / (omega_n * omega_n)) * v_shaper * 1e6
+                # Finite-jerk / C^2 corner-spline continuous-acceleration Fourier attenuation
+                # (1.0 identically when max_jerk == 0 and corner_spline_tolerance == 0)
+                c2_atten = 1.0
+                blend_i = corner_blends[i] if (corner_blends is not None) else None
+                if blend_i is not None and blend_i.t_half_s > 1e-9:
+                    u_c = f_n * float(blend_i.t_half_s)
+                    sinc_c = math.sin(math.pi * u_c) / (math.pi * u_c) if u_c > 1e-6 else 1.0
+                    c2_atten *= max(0.05, sinc_c * sinc_c)
+                elif max_jerk > 0.0:
+                    tj_est = float(accels[i]) / max_jerk
+                    u_j = f_n * tj_est
+                    sinc_j = abs(math.sin(math.pi * u_j) / (math.pi * u_j)) if u_j > 1e-6 else 1.0
+                    c2_atten *= max(0.15, sinc_j)
+                amp_direct_um = min(dv_m_s / omega_n, a_m_s2 / (omega_n * omega_n)) * v_shaper * c2_atten * 1e6
                 if eta_xy_cross > 0.0:
                     # Cross-axis CoreXY A/B mismatch beat-frequency ringing (RSS with direct mode)
                     omega_nx = 2.0 * math.pi * f_nx
                     omega_ny = 2.0 * math.pi * f_ny
                     dv_x_m = abs(float(dv_xy[0])) * 1e-3
                     dv_y_m = abs(float(dv_xy[1])) * 1e-3
-                    amp_cxy = eta_xy_cross * min(dv_x_m / omega_ny, a_m_s2 / (omega_ny * omega_ny)) * v_cross_x_to_y * 1e6
-                    amp_cyx = eta_xy_cross * min(dv_y_m / omega_nx, a_m_s2 / (omega_nx * omega_nx)) * v_cross_y_to_x * 1e6
+                    amp_cxy = eta_xy_cross * min(dv_x_m / omega_ny, a_m_s2 / (omega_ny * omega_ny)) * v_cross_x_to_y * c2_atten * 1e6
+                    amp_cyx = eta_xy_cross * min(dv_y_m / omega_nx, a_m_s2 / (omega_nx * omega_nx)) * v_cross_y_to_x * c2_atten * 1e6
                     amp_um = math.sqrt(amp_direct_um**2 + amp_cxy**2 + amp_cyx**2)
                 else:
                     amp_um = amp_direct_um
@@ -1183,7 +1222,14 @@ def simulate_gcode(
                     sm_x_um, sm_y_um = sm_pair
                     # Geometric turn-angle scaling: 1.0 at 90 deg, smaller for shallow bends, up to sqrt(2) at 180 deg
                     angle_scale = math.sin(0.5 * math.radians(float(corner_angles_deg[i]))) / math.sin(0.25 * math.pi)
-                    corner_smooth_um = ((wx * sm_x_um + wy * sm_y_um) / w_sum) * angle_scale
+                    shaper_smooth_um = ((wx * sm_x_um + wy * sm_y_um) / w_sum) * angle_scale
+                    if blend_i is not None:
+                        # Blend replaces sharp corner kink with bounded geometric deviation (<= tol)
+                        # combined in quadrature with post-shaper smoothing.
+                        spline_dev_um = float(blend_i.deviation_mm) * 1000.0
+                        corner_smooth_um = math.hypot(shaper_smooth_um * 0.78, spline_dev_um)
+                    else:
+                        corner_smooth_um = shaper_smooth_um
                     max_smoothing_um = max(max_smoothing_um, corner_smooth_um)
 
             # Propagate physical ringing decay across this extrusion segment

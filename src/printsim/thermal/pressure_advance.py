@@ -229,6 +229,83 @@ _DEFAULT_POLYMER_MECHANICS = _PolymerMechanicsParams(
 )
 
 
+# CAD-measured extruder drive-gear nip heights above mount base & hotend heatbreak inlet
+# offsets below hotend port0 (mm, hydrated from PrintDB references/dynamics/pressure-advance-compliance-benchmarks).
+_EXTRUDER_NIP_ABOVE_BASE_MM: dict[str, float] = {
+    "galileo_2_g2sa": 24.0,
+    "lgx_lite_v2": 16.2,
+    "orbiter_v2": 16.0,
+    "sherpa_micro": 19.5,
+    "sherpa_mini": 22.0,
+    "vz_hextrudort_cnc": 21.0,
+    "cw2_integrated": 11.35,
+    "bambu_h2s_integrated": -3.4,
+    "monolith_worm_integrated": 14.0,
+}
+
+_HOTEND_HB_INLET_BELOW_PORT0_MM: dict[str, float] = {
+    "tricorn_short": 0.0,
+    "tricorn_long": 0.0,
+    "chube_conduction": 0.0,
+    "chube_compact": 3.5,
+    "e3d_revo_voron": 7.7,
+    "trianglelab_chc_xl": 10.1,
+    "bambu_x1_hotend": 10.5,
+    "monolith_50mm_hf": 11.0,
+    "chube_air": 11.3,
+    "bambu_h2d_hotend": 11.5,
+    "phaetus_rapido_2_hf": 14.0,
+    "phaetus_rapido_2_uhf": 14.0,
+    "mellow_goliath_air": 14.5,
+    "trianglelab_dragon_ace_volcano": 14.5,
+    "phaetus_dragon_hf": 16.5,
+    "phaetus_dragon_uhf": 16.5,
+    "peopoly_lancer_long": 20.4,
+    "e3d_v6_groove": 36.0,
+    "e3d_volcano": 36.0,
+}
+
+# Hotend port1 Z relative to toolhead port0 (mm) from src/printsim/assets/hardware/toolheads/*/manifest.json
+_TOOLHEAD_PORT1_Z_MM: dict[str, float] = {
+    "a4t_beacon": 4.88,
+    "archetype_cpap": 13.5,
+    "dragon_burner": -3.54,
+    "dreadnaught_cpap": -20.8,
+    "el_fuego": 2.28,
+    "eva3": -16.8,
+    "fiberstream_cpap": -0.64,
+    "microwaved_bowden": 30.5,
+    "microwaved_bowden_chube": 27.5,
+    "p4t": -16.6,
+    "rx_toolhead_v55": -1.09,
+    "sheethead": 13.5,
+    "sphinx_tlw": -15.25,
+    "stealthburner": -1.9,
+    "stealthburner_tap": -1.9,
+    "takeoff_wc": -2.0,
+    "trinity_1_6_chube": -33.98,
+    "trinity_1_6_dav": -21.6,
+    "uap_v6": -0.81,
+    "vz_printhead_cnc": -5.0,
+    "vz_printhead_printed": -5.0,
+    "xol_compact": 4.68,
+    "anthead": 0.0,
+    "heavy_uhf_long": 0.0,
+    "monolith_toolhead_cpap": 0.0,
+}
+
+# Integrated printed extruder gear-nip Z in toolhead coords (STEP/GLB verified)
+_TOOLHEAD_INTEGRATED_NIP_Z_MM: dict[str, float] = {
+    "stealthburner": 35.35,
+    "stealthburner_tap": 35.35,
+    "xol_compact": 31.6,
+    "rx_toolhead_v55": 18.6,
+    "archetype_cpap": 44.9,
+    "p4t": 40.5,
+}
+_DEFAULT_EXTRUDER_PATH_MM = 50.0
+
+
 def _hydrate_from_printdb() -> None:
     """Hydrate per-polymer Tait PVT and compliance constants from PrintDB when installed."""
     global IDLER_PRELOAD_DEFAULT_N, GEAR_TOOTH_TIP_RADIUS_M, GEAR_PITCH_RADIUS_M
@@ -263,6 +340,14 @@ def _hydrate_from_printdb() -> None:
             DD_EXTRUDER_BODY_TEMP_RISE_K = float(ref_specs["dd_extruder_body_temp_rise_k"])
         if ref_specs.get("bowden_extruder_body_temp_rise_k") is not None:
             BOWDEN_EXTRUDER_BODY_TEMP_RISE_K = float(ref_specs["bowden_extruder_body_temp_rise_k"])
+        for eid in list(_EXTRUDER_NIP_ABOVE_BASE_MM):
+            val = ref_specs.get(f"extruder_nip_{eid}_mm")
+            if val is not None:
+                _EXTRUDER_NIP_ABOVE_BASE_MM[eid] = float(val)
+        for hid in list(_HOTEND_HB_INLET_BELOW_PORT0_MM):
+            val = ref_specs.get(f"hotend_hb_inlet_{hid}_mm")
+            if val is not None:
+                _HOTEND_HB_INLET_BELOW_PORT0_MM[hid] = float(val)
 
     dual_specs = get_record_specs(_DUAL_PA_REF_ID, si=False)
     if dual_specs:
@@ -470,6 +555,105 @@ def guide_bowing_compliance_m_per_n(
     return (r_c**2 * length_m) / (4.0 * max(e_pa, 1.0e5) * i_fil)
 
 
+def _resolved_extruder_id(spec: PrinterSpec) -> str | None:
+    """Resolve effective catalog extruder id from ``ext.preset_id`` or ``toolhead.preset_id``."""
+    from printsim.schema.printer import TOOLHEAD_EXTRUDER_MOUNT_CATALOG
+
+    ext = spec.toolhead.extruder
+    if ext.preset_id and ext.preset_id != "auto":
+        return str(ext.preset_id)
+    mnt = TOOLHEAD_EXTRUDER_MOUNT_CATALOG.get(spec.toolhead.preset_id)
+    if isinstance(mnt, dict) and mnt.get("default_extruder_id"):
+        return str(mnt["default_extruder_id"])
+    return None
+
+
+def resolve_extruder_dual_gear(spec: PrinterSpec) -> bool | None:
+    """Return True/False from the extruder catalog when known, else None for heuristic fallback."""
+    from printsim.schema.printer import EXTRUDER_CATALOG
+
+    eid = _resolved_extruder_id(spec)
+    if eid is None:
+        return None
+    entry = EXTRUDER_CATALOG.get(eid)
+    if isinstance(entry, dict) and "dual_gear" in entry:
+        return bool(entry["dual_gear"])
+    if eid in ("galileo_2_g2sa", "bowden_remote"):
+        return False
+    if eid in _EXTRUDER_NIP_ABOVE_BASE_MM:
+        return True
+    return None
+
+
+def resolve_filament_path_length_mm(spec: PrinterSpec) -> float:
+    """Resolve gear-nip-to-heatbreak filament path length (mm) from CAD datums when at default.
+
+    Explicitly overridden ``extruder.filament_path_length_mm != 50.0`` values and generic
+    custom/auto specs (``preset_id='custom'/'default'`` with ``extruder.preset_id='auto'``)
+    preserve the caller's value directly.
+    """
+    ext = spec.toolhead.extruder
+    if abs(float(ext.filament_path_length_mm) - _DEFAULT_EXTRUDER_PATH_MM) >= 1e-6:
+        return float(ext.filament_path_length_mm)
+
+    th_preset = spec.toolhead.preset_id
+    eid = _resolved_extruder_id(spec)
+    he_id = spec.toolhead.hotend.preset_id
+
+    if th_preset in ("default", "custom") and eid is None:
+        return float(ext.filament_path_length_mm)
+
+    from printsim.schema.printer import TOOLHEAD_EXTRUDER_MOUNT_CATALOG
+
+    mnt = TOOLHEAD_EXTRUDER_MOUNT_CATALOG.get(th_preset)
+    if not isinstance(mnt, dict) and eid is None:
+        return float(ext.filament_path_length_mm)
+
+    pad_z = 22.0
+    if isinstance(mnt, dict):
+        pad = mnt.get("mount_pad_from_port0_mm")
+        if pad is not None:
+            pad_z = float(pad[2])
+    p1_z = _TOOLHEAD_PORT1_Z_MM.get(th_preset, 0.0)
+    if th_preset in _TOOLHEAD_INTEGRATED_NIP_Z_MM and (ext.preset_id == "auto" or ext.preset_id == (mnt or {}).get("default_extruder_id")):
+        nip_z = _TOOLHEAD_INTEGRATED_NIP_Z_MM[th_preset]
+    elif eid == "bowden_remote":
+        nip_z = pad_z
+    elif eid in _EXTRUDER_NIP_ABOVE_BASE_MM:
+        nip_z = pad_z + _EXTRUDER_NIP_ABOVE_BASE_MM[eid]
+    else:
+        return float(ext.filament_path_length_mm)
+
+    hb_inlet = _HOTEND_HB_INLET_BELOW_PORT0_MM.get(he_id or "", 12.0)
+    return max((nip_z - p1_z) + hb_inlet, 15.0)
+
+
+def _radial_avg_modulus_pa(
+    fil: FilamentSpec,
+    t_cold_c: float,
+    t_surf_c: float,
+    fo_z: float,
+) -> float:
+    """Area-weighted radial average Young's modulus E_bar(z) across a heated air-gap rod."""
+    if t_surf_c <= t_cold_c + 0.5 or fo_z <= 1e-6:
+        return filament_modulus_at_temp_pa(fil, t_cold_c)
+    pen = min(1.0, 2.2 * math.sqrt(fo_z))
+    r_core = 1.0 - pen
+    core_rise = 0.0 if fo_z <= 0.15 else (1.0 - math.exp(-5.78 * (fo_z - 0.15)))
+    t_core = t_cold_c + core_rise * (t_surf_c - t_cold_c)
+    e_sum = 0.0
+    for i in range(8):
+        xi = (i + 0.5) / 8.0
+        w = (2.0 * xi) / 8.0
+        if xi <= r_core:
+            t_r = t_core
+        else:
+            frac = (xi - r_core) / max(1.0 - r_core, 1e-6)
+            t_r = t_core + (t_surf_c - t_core) * (frac ** 2)
+        e_sum += w * filament_modulus_at_temp_pa(fil, t_r)
+    return e_sum
+
+
 def _quad_column_compliance_m_per_n(
     length_m: float,
     t0_c: float,
@@ -525,12 +709,19 @@ def compute_filament_path_compliance(
     mean_pressure_pa: float = 0.0,
     bowden_bend_angle_deg: float = 180.0,
     bowden_friction_mu: float | None = None,
+    *,
+    wetted_melt_length_mm: float | None = None,
+    air_gap_length_mm: float | None = None,
+    barrel_dp_fraction: float | None = None,
+    cone_orifice_dp_fraction: float | None = None,
+    flow_speed_m_s: float | None = None,
 ) -> FilamentPathCompliance:
     """First-principles series compliance of the filament path (m of filament per N of hotend push force)."""
     he = spec.toolhead.hotend
     ext = spec.toolhead.extruder
     d_fil_m = ext.filament_diameter_mm * 1e-3
-    a_fil_m2 = math.pi * (0.5 * d_fil_m) ** 2
+    r_fil_m = 0.5 * d_fil_m
+    a_fil_m2 = math.pi * r_fil_m**2
     i_fil_m4 = math.pi * d_fil_m**4 / 64.0
     is_bowden = ext.type == "bowden"
 
@@ -548,28 +739,30 @@ def compute_filament_path_compliance(
     else:
         capstan_gain, capstan_phi = 1.0, 1.0
 
-    # 1. Thermally softened solid filament column (direct-drive path + cold heatbreak + Bowden run)
-    l_dd_m = ext.filament_path_length_mm * 1e-3
+    v_flow_m_s = flow_speed_m_s
+
+    # 1. Thermally softened solid filament column (CAD-resolved direct-drive path + heatbreak + air-gap)
+    path_mm = resolve_filament_path_length_mm(spec)
+    l_dd_m = path_mm * 1e-3
     span_c = max(target_temp_c - cold_side_temp_c, 1.0)
     hot_fraction = min(1.0, max(0.0, (target_temp_c - fil.glass_transition_c) / span_c))
-    l_hb_cold_m = (1.0 - hot_fraction) * he.heatbreak_length_mm * 1e-3
+    hb_m = he.heatbreak_length_mm * 1e-3
     t_hb_cold_end_c = min(target_temp_c, max(cold_side_temp_c, fil.glass_transition_c))
 
     c_col_dd_unconfined = _quad_column_compliance_m_per_n(l_dd_m, t_gear_c, cold_side_temp_c, fil, a_fil_m2)
     e_dd_eff_pa = l_dd_m / max(c_col_dd_unconfined * a_fil_m2, 1e-30)
-    softening_ratio = e_dd_eff_pa / max(fil.youngs_modulus_pa, 1.0)
 
     # Euler buckling load of the fixed-fixed (K = 0.5) run between drive gear and heat break
     # evaluated at the thermally softened modulus along that run.
     p_cr_n = math.pi**2 * e_dd_eff_pa * i_fil_m4 / (0.5 * l_dd_m) ** 2
 
-    # Radially confined (oedometric, eps_r = eps_theta = 0) modulus for nearly incompressible
-    # elastomers (nu >= 0.45) once axial force buckles them against the rigid direct-drive bore:
-    #   E_oed = E * (1 - nu) / ((1 + nu) * (1 - 2*nu))  (11.56x at nu = 0.485),
-    # capped by the Tait solid bulk modulus K_solid, with a short unconfined gear-nip entry gap.
+    # Isotropic zero-radial-strain (oedometric, M = K_solid + 4/3 G) confinement for elastomers
+    # (nu >= 0.45) once buckled against a rigid guide/heatbreak bore, leaving only the unsupported
+    # gear-nip entry gap unconfined.
     d_guide_dd_m = he.heatbreak_id_mm * 1e-3
     f_est_n = 2.0 * max(mean_pressure_pa, 0.0) * a_fil_m2
-    if (not is_bowden) and mech.poissons_ratio >= 0.45 and f_est_n > p_cr_n:
+    elastomer_confined = (not is_bowden) and mech.poissons_ratio >= 0.45 and f_est_n > p_cr_n
+    if elastomer_confined:
         blend = 1.0 - math.exp(-max(f_est_n / max(p_cr_n, 1e-9) - 1.0, 0.0))
         l_nip_m = min(_DD_ELASTOMER_NIP_GAP_M, 0.15 * l_dd_m)
         l_guided_m = max(l_dd_m - l_nip_m, 0.0)
@@ -580,20 +773,47 @@ def compute_filament_path_compliance(
             b4m_per_k=tait.b4s_per_k,
             b5_k=tait.b5_k,
         )
-        nu_eff = min(mech.poissons_ratio, 0.495)
-        oed_factor = (1.0 - nu_eff) / ((1.0 + nu_eff) * (1.0 - 2.0 * nu_eff))
-        e_nip_pa = e_dd_eff_pa
-        e_conf_pa = min(e_dd_eff_pa * oed_factor, k_solid_pa)
-        c_col_dd_confined = l_nip_m / (e_nip_pa * a_fil_m2) + l_guided_m / (e_conf_pa * a_fil_m2)
+        g_mod_pa = e_dd_eff_pa / (2.0 * (1.0 + mech.poissons_ratio))
+        e_conf_pa = k_solid_pa + (4.0 / 3.0) * g_mod_pa
+        c_col_dd_confined = l_nip_m / (e_dd_eff_pa * a_fil_m2) + l_guided_m / (e_conf_pa * a_fil_m2)
         c_col_dd = (1.0 - blend) * c_col_dd_unconfined + blend * c_col_dd_confined
-        c_bow_dd_confined = guide_bowing_compliance_m_per_n(l_nip_m, d_guide_dd_m, d_fil_m, e_nip_pa)
+        c_bow_dd_confined = guide_bowing_compliance_m_per_n(l_nip_m, d_guide_dd_m, d_fil_m, e_dd_eff_pa)
         c_bow_dd_unconfined = guide_bowing_compliance_m_per_n(l_dd_m, d_guide_dd_m, d_fil_m, e_dd_eff_pa)
         c_bow_dd = (1.0 - blend) * c_bow_dd_unconfined + blend * c_bow_dd_confined
     else:
+        blend = 0.0
+        k_solid_pa = 0.0
         c_col_dd = c_col_dd_unconfined
         c_bow_dd = guide_bowing_compliance_m_per_n(l_dd_m, d_guide_dd_m, d_fil_m, e_dd_eff_pa)
 
-    c_col_hb = _quad_column_compliance_m_per_n(l_hb_cold_m, cold_side_temp_c, t_hb_cold_end_c, fil, a_fil_m2)
+    if wetted_melt_length_mm is not None and air_gap_length_mm is not None:
+        gap_m = max(air_gap_length_mm, 0.0) * 1e-3
+        c_col_hb_unconf = _quad_column_compliance_m_per_n(hb_m, cold_side_temp_c, t_hb_cold_end_c, fil, a_fil_m2)
+        t_wet_end_c = min(fil.wetting_temp_c, target_temp_c)
+        v_eff = max(v_flow_m_s if v_flow_m_s is not None else 5.0e-3, 1.0e-4)
+        inv_e_gap = 0.0
+        for x_gl, w_gl in zip(_GL5_NODES, _GL5_WEIGHTS):
+            z_m = x_gl * gap_m
+            t_surf = t_hb_cold_end_c + x_gl * (t_wet_end_c - t_hb_cold_end_c)
+            fo_z = fil.thermal_diffusivity_m2_s * z_m / max(v_eff * r_fil_m**2, 1e-12)
+            inv_e_gap += w_gl / _radial_avg_modulus_pa(fil, t_hb_cold_end_c, t_surf, fo_z)
+        c_col_gap_unconf = (gap_m * inv_e_gap / a_fil_m2) if gap_m > 0.0 else 0.0
+        c_unwet_unconf = c_col_hb_unconf + c_col_gap_unconf
+        if elastomer_confined:
+            t_hb_mid_c = 0.5 * (cold_side_temp_c + target_temp_c)
+            k_sol_hb = tait_melt_bulk_modulus_pa(
+                t_hb_mid_c,
+                mean_pressure_pa,
+                b3m_pa=tait.b3s_pa,
+                b4m_per_k=tait.b4s_per_k,
+                b5_k=tait.b5_k,
+            )
+            c_col_hb = (1.0 - blend) * c_unwet_unconf + blend * ((hb_m + gap_m) / (k_sol_hb * a_fil_m2))
+        else:
+            c_col_hb = c_unwet_unconf
+    else:
+        l_hb_cold_m = (1.0 - hot_fraction) * hb_m
+        c_col_hb = _quad_column_compliance_m_per_n(l_hb_cold_m, cold_side_temp_c, t_hb_cold_end_c, fil, a_fil_m2)
 
     # 2. Bowden column, PTFE tube stretch, guide bowing, and bend-clearance dead band
     c_col_bw = 0.0
@@ -613,12 +833,9 @@ def compute_filament_path_compliance(
     c_column = c_col_dd + c_col_hb + c_col_bw
     c_bow = c_bow_dd + c_bow_bw
 
-    # 3. Confined polymer above Tg: melt zone at target temp + hot fraction of heatbreak at
-    #    its linear-gradient midpoint temperature, using per-polymer two-domain Tait PVT.
+    # 3. Confined polymer above wetting onset: pressure-weighted wetted melt pool + any
+    #    wetted heatbreak overflow, using per-polymer two-domain Tait PVT.
     bore_area_m2 = 0.25 * math.pi * (he.heatbreak_id_mm * 1e-3) ** 2
-    v_mz_m3 = bore_area_m2 * he.melt_zone_length_mm * 1e-3
-    v_hb_hot_m3 = bore_area_m2 * hot_fraction * he.heatbreak_length_mm * 1e-3
-    volume_m3 = v_mz_m3 + v_hb_hot_m3
     k_bulk_pa = tait_melt_bulk_modulus_pa(
         target_temp_c,
         mean_pressure_pa,
@@ -634,6 +851,20 @@ def compute_filament_path_compliance(
         b4m_per_k=tait.b4m_per_k,
         b5_k=tait.b5_k,
     )
+    mz_m = he.melt_zone_length_mm * 1e-3
+    if wetted_melt_length_mm is not None and barrel_dp_fraction is not None and cone_orifice_dp_fraction is not None:
+        wetted_m = max(wetted_melt_length_mm, 0.0) * 1e-3
+        p_bar_frac = max(1.0 - 0.5 * barrel_dp_fraction, 0.1)
+        p_cone_frac = max(0.5 * cone_orifice_dp_fraction, 0.0)
+        l_bar_wet = max(min(wetted_m, mz_m) - 1.5e-3, 0.0)
+        v_bar_eff = bore_area_m2 * l_bar_wet * p_bar_frac
+        v_cone_eff = (1.0 / 3.0) * bore_area_m2 * min(2.0e-3, mz_m) * p_cone_frac
+        v_mz_m3 = v_bar_eff + v_cone_eff
+        v_hb_hot_m3 = bore_area_m2 * max(wetted_m - mz_m, 0.0)
+    else:
+        v_mz_m3 = bore_area_m2 * mz_m
+        v_hb_hot_m3 = bore_area_m2 * hot_fraction * hb_m
+    volume_m3 = v_mz_m3 + v_hb_hot_m3
     c_melt = (v_mz_m3 / k_bulk_pa + v_hb_hot_m3 / k_hb_bulk_pa) / (a_fil_m2**2)
 
     # 4. Extruder drive-gear tooth indentation / bite + drive-train torsional compliance
@@ -644,6 +875,7 @@ def compute_filament_path_compliance(
         e_gear_pa=e_gear_pa,
         gear_ratio=ext.gear_ratio,
         capstan_gain=capstan_gain,
+        dual_gear=resolve_extruder_dual_gear(spec),
     )
 
     return FilamentPathCompliance(
@@ -660,7 +892,7 @@ def compute_filament_path_compliance(
         bowden_capstan_gain=capstan_gain,
         bowden_capstan_mean_factor=capstan_phi,
         effective_column_modulus_pa=e_dd_eff_pa,
-        column_thermal_softening_ratio=softening_ratio,
+        column_thermal_softening_ratio=e_dd_eff_pa / max(fil.youngs_modulus_pa, 1.0),
     )
 
 
@@ -1207,6 +1439,19 @@ def build_extrusion_pressure_model(
     v_ref = q_ref_m3_s / a_fil_m2
     f_ref = float(np.interp(v_ref, v_tab, f_tab))
 
+    from printsim.thermal.hotend import build_hotend_geometry_model
+    from printsim.thermal.melt_pde import PolymerMeltModel, solve_hotend_melt_pde
+
+    geom_pa = build_hotend_geometry_model(spec, nozzle_type=resolved_nozzle_type)
+    pde_pa = solve_hotend_melt_pde(
+        q_ref_m3_s,
+        t_target,
+        float(thermal.cold_side_temp_c),
+        PolymerMeltModel.from_filament(fil),
+        geom_pa,
+    )
+    dp_tot_pa = max(float(pde_pa["dp_total_pa"]), 1.0)
+
     comp = compute_filament_path_compliance(
         spec,
         fil,
@@ -1215,6 +1460,14 @@ def build_extrusion_pressure_model(
         mean_pressure_pa=0.5 * f_ref / a_fil_m2,
         bowden_bend_angle_deg=bowden_bend_angle_deg,
         bowden_friction_mu=bowden_friction_mu,
+        wetted_melt_length_mm=float(pde_pa["wetted_mm"]),
+        air_gap_length_mm=float(pde_pa["air_gap_mm"]),
+        barrel_dp_fraction=float(pde_pa["dp_barrel_pa"]) / dp_tot_pa,
+        cone_orifice_dp_fraction=float(
+            pde_pa["dp_cone_shear_pa"] + pde_pa["dp_cone_ext_pa"] + pde_pa["dp_orifice_pa"]
+        )
+        / dp_tot_pa,
+        flow_speed_m_s=v_ref,
     )
     c_total = max(comp.total_m_per_n, 1e-15)
     k_secant = (c_total * f_ref) / max(v_ref, 1e-12)
@@ -2041,6 +2294,19 @@ def simulate_pressure_advance(
     v_ref = q_ref_m3_s / a_fil_m2
     f_ref = float(np.interp(v_ref, v_tab, f_tab))
 
+    from printsim.thermal.hotend import build_hotend_geometry_model
+    from printsim.thermal.melt_pde import PolymerMeltModel, solve_hotend_melt_pde
+
+    geom_pa = build_hotend_geometry_model(spec, nozzle_type=resolved_nozzle_type)
+    pde_pa = solve_hotend_melt_pde(
+        q_ref_m3_s,
+        t_target,
+        float(thermal.cold_side_temp_c),
+        PolymerMeltModel.from_filament(fil),
+        geom_pa,
+    )
+    dp_tot_pa = max(float(pde_pa["dp_total_pa"]), 1.0)
+
     comp = compute_filament_path_compliance(
         spec,
         fil,
@@ -2049,6 +2315,14 @@ def simulate_pressure_advance(
         mean_pressure_pa=0.5 * f_ref / a_fil_m2,
         bowden_bend_angle_deg=bowden_bend_angle_deg,
         bowden_friction_mu=bowden_friction_mu,
+        wetted_melt_length_mm=float(pde_pa["wetted_mm"]),
+        air_gap_length_mm=float(pde_pa["air_gap_mm"]),
+        barrel_dp_fraction=float(pde_pa["dp_barrel_pa"]) / dp_tot_pa,
+        cone_orifice_dp_fraction=float(
+            pde_pa["dp_cone_shear_pa"] + pde_pa["dp_cone_ext_pa"] + pde_pa["dp_orifice_pa"]
+        )
+        / dp_tot_pa,
+        flow_speed_m_s=v_ref,
     )
     c_total = comp.total_m_per_n
 
@@ -2078,12 +2352,13 @@ def simulate_pressure_advance(
     bead_area_m2 = (_BEAD_WIDTH_RATIO * nozzle_d_m) * (_BEAD_HEIGHT_RATIO * nozzle_d_m)
     spike_m_s = k_secant * accel_m_s2 * bead_area_m2 / a_fil_m2
 
+    path_mm = resolve_filament_path_length_mm(spec)
     warnings: list[str] = []
     straight_ok = f_ref <= comp.column_buckling_load_n
     if not straight_ok:
         warnings.append(
             f"Push force at the reference flow ({f_ref:.1f} N) exceeds the Euler buckling load of the "
-            f"{ext.filament_path_length_mm:.0f} mm filament run ({comp.column_buckling_load_n:.1f} N): "
+            f"{path_mm:.0f} mm filament run ({comp.column_buckling_load_n:.1f} N): "
             "the filament bows against its guide, so straight-column assumptions break down "
             "(elastomer radial bore confinement is applied for direct drive; Bowden paths remain unreliable)."
         )

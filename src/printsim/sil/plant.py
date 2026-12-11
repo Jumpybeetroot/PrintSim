@@ -61,6 +61,41 @@ class PlantParams:
     frame_mode_damping: float = 0.025
     frame_mode_share_x: float = 0.0
     frame_mode_share_y: float = 0.0
+    # Optional 3D FEA workspace frequency map & CoreXY cross-coupling (populated from workspace_frf)
+    fea_x_points_mm: tuple[float, ...] | None = None
+    fea_y_points_mm: tuple[float, ...] | None = None
+    fea_freq_x_grid_hz: tuple[tuple[float, ...], ...] | None = None
+    fea_freq_y_grid_hz: tuple[tuple[float, ...], ...] | None = None
+    corexy_cross_coupling_gain: float = 0.0
+
+    def sample_spatial_freq_hz(self, x_mm: float, y_mm: float, axis: str) -> float:
+        """Bilinearly interpolate 3D FEA local belt frequency ``f(x, y)`` (falls back to nominal)."""
+        nom = self.f_y_hz if axis.lower() == "y" else self.f_x_hz
+        grid = self.fea_freq_y_grid_hz if axis.lower() == "y" else self.fea_freq_x_grid_hz
+        xs = self.fea_x_points_mm
+        ys = self.fea_y_points_mm
+        if not grid or not xs or not ys or len(xs) < 2 or len(ys) < 2:
+            return float(nom)
+        xc = min(max(float(x_mm), xs[0]), xs[-1])
+        yc = min(max(float(y_mm), ys[0]), ys[-1])
+        ix = 0
+        while ix < len(xs) - 2 and xs[ix + 1] < xc:
+            ix += 1
+        iy = 0
+        while iy < len(ys) - 2 and ys[iy + 1] < yc:
+            iy += 1
+        tx = (xc - xs[ix]) / max(xs[ix + 1] - xs[ix], 1e-9)
+        ty = (yc - ys[iy]) / max(ys[iy + 1] - ys[iy], 1e-9)
+        f00 = float(grid[iy][ix])
+        f10 = float(grid[iy][ix + 1])
+        f01 = float(grid[iy + 1][ix])
+        f11 = float(grid[iy + 1][ix + 1])
+        return (
+            (1.0 - tx) * (1.0 - ty) * f00
+            + tx * (1.0 - ty) * f10
+            + (1.0 - tx) * ty * f01
+            + tx * ty * f11
+        )
 
     @classmethod
     def from_printer_spec(cls, spec: Any) -> "PlantParams":
@@ -142,6 +177,28 @@ class PlantParams:
         frame_share_y = raw_share_y * sep_y * modal_participation
 
         bv = spec.kinematics.build_volume_mm
+        bx_mm, by_mm = float(bv[0]), float(bv[1])
+        wfrf = getattr(res, "workspace_frf", None)
+        fea_x_pts = None
+        fea_y_pts = None
+        fea_fx_grid = None
+        fea_fy_grid = None
+        cross_gain = 0.0
+        if wfrf is not None and wfrf.u_coords and wfrf.v_coords:
+            fea_x_pts = tuple(round(float(u) * bx_mm, 2) for u in wfrf.u_coords)
+            fea_y_pts = tuple(round(float(v) * by_mm, 2) for v in wfrf.v_coords)
+            raw_fx = [[float(val) for val in row] for row in wfrf.freq_x_grid_hz]
+            raw_fy = [[float(val) for val in row] for row in wfrf.freq_y_grid_hz]
+            ic_y = len(raw_fx) // 2
+            ic_x = len(raw_fx[0]) // 2 if raw_fx else 0
+            c_fx = raw_fx[ic_y][ic_x] if (raw_fx and raw_fx[ic_y][ic_x] > 1e-6) else f_x
+            c_fy = raw_fy[ic_y][ic_x] if (raw_fy and raw_fy[ic_y][ic_x] > 1e-6) else f_y
+            fea_fx_grid = tuple(tuple(val * (f_x / c_fx) for val in row) for row in raw_fx)
+            fea_fy_grid = tuple(tuple(val * (f_y / c_fy) for val in row) for row in raw_fy)
+            raw_cross = float(getattr(wfrf, "max_cross_coupling_pct", 0.0) or 0.0) / 100.0
+            if "corexy" in str(spec.architecture).lower() and raw_cross >= 0.04:
+                cross_gain = round(min(0.35, raw_cross), 4)
+
         return cls(
             name=spec.name,
             f_x_hz=f_x,
@@ -159,13 +216,18 @@ class PlantParams:
             i_peak_max_a=i_pk,
             v_bus_usable_v=v_bus,
             foc_vel_bw_hz=foc_vel_bw,
-            x_max_mm=float(bv[0]),
-            y_max_mm=float(bv[1]),
+            x_max_mm=bx_mm,
+            y_max_mm=by_mm,
             motors_per_belt=motors_per_belt,
             frame_mode_freq_hz=f_frame,
             frame_mode_damping=z_frame,
             frame_mode_share_x=frame_share_x,
             frame_mode_share_y=frame_share_y,
+            fea_x_points_mm=fea_x_pts,
+            fea_y_points_mm=fea_y_pts,
+            fea_freq_x_grid_hz=fea_fx_grid,
+            fea_freq_y_grid_hz=fea_fy_grid,
+            corexy_cross_coupling_gain=cross_gain,
         )
 
 
@@ -203,6 +265,7 @@ class SimResult:
     peak_iq_a: float
     peak_vq_v: float
     peak_pid_diff_ma: float
+    peak_frame_mode_um: float = 0.0
 
 
 def simulate_2d_coupled_plant(
@@ -220,13 +283,19 @@ def simulate_2d_coupled_plant(
     y_offset_mm: float = 150.0,
     faults: FaultConfig | None = None,
     seed: int = 42,
+    include_frame_mode: bool = True,
+    freq_scale_series: np.ndarray | None = None,
+    cross_accel_m_s2: np.ndarray | None = None,
 ) -> SimResult:
     """Run a 25 kHz coupled rear-pair + front-pair TMC4671 + Kelvin-Voigt belt plant.
 
     Simulates an entire CoreXY axis (default Y) with independent rear and front
     motor pairs pulling on the same gantry mass through split Kelvin-Voigt belt
     spans (`w_rear_true`, `1 - w_rear_true`), quantized ABN encoders, 15 mA ADC
-    noise, 48 V bus voltage tracking, Coulomb rail friction, and injectable faults.
+    noise, 48 V bus voltage tracking, Coulomb rail friction, optional 2nd
+    structural frame-rocking modal oscillator (`frame_mode_freq_hz`), optional
+    spatially-varying 3D FEA belt stiffness (`freq_scale_series`), optional
+    CoreXY off-diagonal cross-coupling (`cross_accel_m_s2`), and injectable faults.
     """
     flt = faults or FaultConfig()
     dt = params.dt_plant_s
@@ -243,8 +312,27 @@ def simulate_2d_coupled_plant(
     c_tot = 2.0 * zeta * m_load * wn
     w_r = float(flt.w_rear_true)
     w_f = 1.0 - w_r
-    k_r, k_f = w_r * k_tot, w_f * k_tot
-    c_r, c_f = w_r * c_tot, w_f * c_tot
+    k_r0, k_f0 = w_r * k_tot, w_f * k_tot
+    c_r0, c_f0 = w_r * c_tot, w_f * c_tot
+
+    use_spatial_f = freq_scale_series is not None and len(freq_scale_series) == n
+    f_scale_arr = np.asarray(freq_scale_series, dtype=np.float64) if use_spatial_f else None
+    use_cross = cross_accel_m_s2 is not None and len(cross_accel_m_s2) == n
+    cross_arr = np.asarray(cross_accel_m_s2, dtype=np.float64) if use_cross else None
+
+    # Optional 2nd structural/frame modal oscillator (exact parity with stepper_plant.py)
+    share_f = float(params.frame_mode_share_y if is_y else params.frame_mode_share_x)
+    use_frame_mode = (
+        include_frame_mode
+        and params.frame_mode_freq_hz > 0.0
+        and share_f > 0.0
+    )
+    wf = 2.0 * math.pi * params.frame_mode_freq_hz
+    wf2 = wf * wf
+    two_zf_wf = 2.0 * params.frame_mode_damping * wf
+    x_frame = 0.0
+    v_frame = 0.0
+    frame_peak_m = 0.0
 
     r_p = params.pulley_radius_m
     kt = params.kt_peak_nm_per_a
@@ -291,8 +379,8 @@ def simulate_2d_coupled_plant(
 
     for i in range(n):
         ti = float(t_grid[i])
-        xl_hist[i] = xl * 1e3
-        vl_hist[i] = vl * 1e3
+        xl_hist[i] = (xl + x_frame) * 1e3
+        vl_hist[i] = (vl + v_frame) * 1e3
 
         xr_q = round(xr / enc_m) * enc_m
         xf_q = round(xf / enc_m) * enc_m
@@ -316,6 +404,17 @@ def simulate_2d_coupled_plant(
         vq = max(abs(iq_r), abs(iq_f)) * params.r_phase_ohm + kt * w_m
         if vq > vq_peak:
             vq_peak = vq
+
+        if use_spatial_f:
+            sf = float(f_scale_arr[i])  # type: ignore[index]
+            sf2 = sf * sf
+            k_r = k_r0 * sf2
+            k_f = k_f0 * sf2
+            c_r = c_r0 * sf
+            c_f = c_f0 * sf
+        else:
+            k_r, k_f = k_r0, k_f0
+            c_r, c_f = c_r0, c_f0
 
         f_belt_r = k_r * (xr - xl) + c_r * (vr - vl)
         f_belt_f = k_f * (xf - xl) + c_f * (vf - vl)
@@ -352,9 +451,11 @@ def simulate_2d_coupled_plant(
         f_mot_r = 2.0 * force_per_amp_motor * iq_r - f_cog_r - f_bias_r
         f_mot_f = 2.0 * force_per_amp_motor * iq_f - f_cog_f + f_bias_r
 
+        f_cross = (m_load * float(cross_arr[i])) if use_cross else 0.0  # type: ignore[index]
+
         ar = (f_mot_r - f_belt_r) / m_rot_pair
         af = (f_mot_f - f_belt_f) / m_rot_pair
-        al = (f_belt_r + f_belt_f - f_fric - f_strike) / m_load
+        al = (f_belt_r + f_belt_f - f_fric - f_strike + f_cross) / m_load
 
         vr += ar * dt
         vf += af * dt
@@ -362,6 +463,13 @@ def simulate_2d_coupled_plant(
         xr += vr * dt
         xf += vf * dt
         xl += vl * dt
+
+        if use_frame_mode:
+            a_fr = -share_f * al - two_zf_wf * v_frame - wf2 * x_frame
+            v_frame += a_fr * dt
+            x_frame += v_frame * dt
+            if abs(x_frame) > frame_peak_m:
+                frame_peak_m = abs(x_frame)
 
     zeros = np.zeros(n)
     return SimResult(
@@ -379,4 +487,5 @@ def simulate_2d_coupled_plant(
         peak_iq_a=float(max(np.max(np.abs(iq_r_hist)), np.max(np.abs(iq_f_hist)))),
         peak_vq_v=float(vq_peak),
         peak_pid_diff_ma=float(np.max(np.abs(pid_r_hist - pid_f_hist)) * 1000.0),
+        peak_frame_mode_um=float(frame_peak_m * 1e6),
     )

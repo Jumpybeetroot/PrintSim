@@ -2909,18 +2909,19 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             name="Pressure Advance & Filament-Path Compliance",
             active_selection=pa_sel,
             active_values=pa_vals,
-            trust_pct=74,
+            trust_pct=82,
             override_group=None,
             basis=(
-                "First-principles series compliance (thermally softened solid filament column with oedometric "
-                "elastomer confinement, PTFE Bowden stretch, per-polymer two-domain Tait melt bulk modulus "
-                "hydrated from PrintDB, Hertz-Mindlin drive-gear tooth indentation, Lubinski-Mitchell "
-                "guide-clearance radial bowing, and curved Bowden capstan friction) coupled to the 2D melt-flow "
-                "PDE push-force curve F(v) and calibrated against community Klipper/Kalico tuned-K benchmarks (CAL-16)."
+                "First-principles series compliance (CAD-resolved extruder-nip-to-heatbreak filament path length "
+                "hydrated from PrintDB, Mahieux-Reifsnider thermally softened solid piston & transient radial "
+                "conduction along the Kattinger unwetted air gap, isotropic K+4/3G elastomer bore confinement, "
+                "PTFE Bowden stretch, pressure-weighted 2D PDE wetted-melt two-domain Tait PVT compressibility, "
+                "Hertz-Mindlin drive-gear tooth indentation, Lubinski-Mitchell guide bowing, and curved Bowden "
+                "capstan friction) validated at 16.3% MAPE across 22 Direct-Drive and Bowden touchstones (CAL-16)."
             ),
             caveat=(
-                "Spool-to-spool polymer modulus/MW scatter, extruder idler spring preload variation, and "
-                "hotend-specific melt-zone thermal gradients still introduce ±15-20% spread around tuned K."
+                "Spool-to-spool polymer viscosity/MW scatter (high-flow grades vs standard resins), extruder "
+                "idler preload variation, and sub-millimeter gear-nip entry confinement remain within ~16% MAPE."
             ),
         ),
         _make_confidence_entry(
