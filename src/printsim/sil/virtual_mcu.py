@@ -2636,6 +2636,119 @@ class KlippyApiClient:
 # ---------------------------------------------------------------------------
 
 
+class LiveCcoreMcuHandle:
+    """Running host-compiled Kalico C-core ``kalico.elf`` bound to a live PTY."""
+
+    def __init__(
+        self,
+        binary_path: pathlib.Path,
+        pty_path: pathlib.Path,
+        *,
+        name: str = "mcu",
+    ) -> None:
+        self.name = str(name)
+        self.pty_path = pathlib.Path(pty_path)
+        self._closed = False
+        c2m_r, c2m_w = os.pipe()
+        m2c_r, m2c_w = os.pipe()
+        self._ctrl_w_fd = c2m_w
+        self._ctrl_r_fd = m2c_r
+        cmd = [
+            str(binary_path),
+            "--virtual-clock=realtime",
+            "--pty",
+            str(self.pty_path),
+            "--control-fd",
+            f"{c2m_r},{m2c_w}",
+        ]
+        try:
+            self.proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                pass_fds=(c2m_r, m2c_w),
+            )
+        finally:
+            os.close(c2m_r)
+            os.close(m2c_w)
+
+        pong = self.ctrl_cmd("PING", timeout_s=5.0)
+        if pong != "OK PONG":
+            self.stop()
+            raise RuntimeError(f"[{self.name}] kalico.elf PING failed: {pong!r}")
+        deadline = time.monotonic() + 5.0
+        while not self.pty_path.exists() and time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                err = self.proc.stderr.read().decode("utf-8", errors="replace") if self.proc.stderr else ""
+                self.stop()
+                raise RuntimeError(f"[{self.name}] kalico.elf exited early: {err}")
+            time.sleep(0.02)
+        if not self.pty_path.exists():
+            self.stop()
+            raise TimeoutError(f"[{self.name}] Timed out waiting for PTY symlink {self.pty_path}")
+
+    def ctrl_cmd(self, cmd: str, *, timeout_s: float = 5.0) -> str:
+        if self._closed:
+            raise RuntimeError(f"[{self.name}] LiveCcoreMcuHandle is closed")
+        os.write(self._ctrl_w_fd, (cmd.strip() + "\n").encode("ascii"))
+        buf = bytearray()
+        deadline = time.monotonic() + float(timeout_s)
+        while b"\n" not in buf:
+            rem = deadline - time.monotonic()
+            if rem <= 0.0:
+                raise TimeoutError(f"[{self.name}] Control command timed out: {cmd!r}")
+            r, _, _ = select.select([self._ctrl_r_fd], [], [], min(0.05, rem))
+            if r:
+                chunk = os.read(self._ctrl_r_fd, 4096)
+                if not chunk:
+                    raise EOFError(f"[{self.name}] Control pipe closed during {cmd!r}")
+                buf.extend(chunk)
+        return bytes(buf).split(b"\n", 1)[0].decode("ascii", errors="replace").strip()
+
+    def stats(self) -> dict[str, int]:
+        line = self.ctrl_cmd("STATS")
+        out: dict[str, int] = {}
+        for tok in line.split():
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                try:
+                    out[k] = int(v)
+                except ValueError:
+                    pass
+        return out
+
+    def stop(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            os.write(self._ctrl_w_fd, b"QUIT\n")
+        except OSError:
+            pass
+        for fd in (self._ctrl_w_fd, self._ctrl_r_fd):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=2.0)
+        if self.proc.stderr is not None:
+            try:
+                self.proc.stderr.close()
+            except OSError:
+                pass
+        try:
+            self.pty_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 class LiveKlippySession:
     """Boot an unmodified Kalico ``klippy.py`` against one or more :class:`VirtualMCU`s.
 
@@ -2658,6 +2771,7 @@ class LiveKlippySession:
         probe_kind: str = "probe_tap",
         initial_positions_mm: dict[str, float] | None = None,
         ready_timeout_s: float = 20.0,
+        c_core_mcus: Sequence[str] | set[str] | None = None,
     ) -> None:
         self.kalico_repo = pathlib.Path(kalico_repo).expanduser().resolve()
         if not is_klippy_batch_available(self.kalico_repo):
@@ -2670,9 +2784,11 @@ class LiveKlippySession:
         self.probe_kind = str(probe_kind)
         self.initial_positions_mm = initial_positions_mm
         self.ready_timeout_s = float(ready_timeout_s)
+        self.c_core_mcus: set[str] = {str(m) for m in (c_core_mcus or ())}
 
         self.mcu: VirtualMCU | None = None
         self.mcus: dict[str, VirtualMCU] = {}
+        self.c_core_handles: dict[str, LiveCcoreMcuHandle] = {}
         self.api: KlippyApiClient | None = None
         self.proc: subprocess.Popen[str] | None = None
         self._tmpdir: tempfile.TemporaryDirectory[str] | None = None
@@ -2700,32 +2816,60 @@ class LiveKlippySession:
         self.cfg_path = tmp / "printer.cfg"
         input_tty_path = tmp / "printer.tty"
 
-        self.mcu = VirtualMCU(
-            plant=self.plant,
-            clock_freq_hz=self.clock_freq_hz,
-            clock_mode="realtime",
-            time_scale=self.time_scale,
-            name="mcu",
-            advance_physics=True,
-        )
-        self.mcus = {"mcu": self.mcu}
-        serial_path = self.mcu.start_pty()
-        rendered_cfg = self.raw_cfg_text.replace("{serial}", serial_path)
-        # Auto-spawn secondary VirtualMCUs for any [mcu <name>] using {serial_<name>}
-        for match in re.finditer(r"\{serial_([A-Za-z0-9_]+)\}", rendered_cfg):
-            extra_name = match.group(1)
-            if extra_name in self.mcus:
-                continue
-            extra_mcu = VirtualMCU(
+        c_core_binary: pathlib.Path | None = None
+        if self.c_core_mcus:
+            from printsim.sil.mcu_c_fil import build_simulator_mcu
+
+            c_core_binary = build_simulator_mcu(self.kalico_repo).binary_path
+
+        self.mcus = {}
+        self.c_core_handles = {}
+        if "mcu" in self.c_core_mcus:
+            assert c_core_binary is not None
+            pty_link = pathlib.Path(f"/tmp/klipper_host_ccore_mcu_{uuid.uuid4().hex[:8]}")
+            h_main = LiveCcoreMcuHandle(c_core_binary, pty_link, name="mcu")
+            self.c_core_handles["mcu"] = h_main
+            self.mcu = None
+            serial_path = str(h_main.pty_path)
+        else:
+            self.mcu = VirtualMCU(
                 plant=self.plant,
                 clock_freq_hz=self.clock_freq_hz,
                 clock_mode="realtime",
                 time_scale=self.time_scale,
-                name=extra_name,
-                advance_physics=False,
+                name="mcu",
+                advance_physics=True,
             )
-            extra_serial = extra_mcu.start_pty()
-            self.mcus[extra_name] = extra_mcu
+            self.mcus["mcu"] = self.mcu
+            serial_path = self.mcu.start_pty()
+
+        rendered_cfg = self.raw_cfg_text.replace("{serial}", serial_path)
+        # Auto-spawn secondary VirtualMCUs or compiled C-core kalico.elf binaries
+        for match in re.finditer(r"\{serial_([A-Za-z0-9_]+)\}", rendered_cfg):
+            extra_name = match.group(1)
+            if extra_name in self.mcus or extra_name in self.c_core_handles:
+                continue
+            if extra_name in self.c_core_mcus:
+                assert c_core_binary is not None
+                pty_link = pathlib.Path(
+                    f"/tmp/klipper_host_ccore_{extra_name}_{uuid.uuid4().hex[:8]}"
+                )
+                h_ext = LiveCcoreMcuHandle(
+                    c_core_binary, pty_link, name=extra_name
+                )
+                self.c_core_handles[extra_name] = h_ext
+                extra_serial = str(h_ext.pty_path)
+            else:
+                extra_mcu = VirtualMCU(
+                    plant=self.plant,
+                    clock_freq_hz=self.clock_freq_hz,
+                    clock_mode="realtime",
+                    time_scale=self.time_scale,
+                    name=extra_name,
+                    advance_physics=False,
+                )
+                extra_serial = extra_mcu.start_pty()
+                self.mcus[extra_name] = extra_mcu
             rendered_cfg = rendered_cfg.replace(f"{{serial_{extra_name}}}", extra_serial)
         self.cfg_path.write_text(rendered_cfg, encoding="utf-8")
 
@@ -2874,6 +3018,9 @@ class LiveKlippySession:
             m.stop()
         self.mcus.clear()
         self.mcu = None
+        for h in list(self.c_core_handles.values()):
+            h.stop()
+        self.c_core_handles.clear()
         if self._tmpdir is not None:
             self._tmpdir.cleanup()
             self._tmpdir = None
