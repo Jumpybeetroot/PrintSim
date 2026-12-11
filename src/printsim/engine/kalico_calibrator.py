@@ -2423,7 +2423,8 @@ def export_kalico_state_shape_config(
         "enabled: True",
         "curve_pre_expand_gain: 1.0",
         "corner_flare_gain: 0.55",
-        "corner_flare_lead_mm: 1.0",
+        "corner_flare_lead_mm: 1.5",
+        "corner_flare_auto_lead: True",
         "corner_flare_min_angle_deg: 35.0",
         "corner_flare_max_angle_deg: 165.0",
         "short_tip_boost_gain: 0.75",
@@ -2439,6 +2440,7 @@ def export_kalico_state_shape_config(
     if is_bedslinger:
         lines.extend([
             f"tall_z_threshold_mm: {max(60.0, round(0.45 * bz_mm, 1)):.1f}",
+            "tall_z_corner_flare_scale: 0.85",
             "tall_z_accel_min_ratio: 0.40",
             f"tall_z_accel_end_mm: {round(0.90 * bz_mm, 1):.1f}",
             "mass_accel_scaling: True",
@@ -2447,6 +2449,7 @@ def export_kalico_state_shape_config(
     else:
         if bz_mm >= 180.0:
             lines.append(f"tall_z_threshold_mm: {round(0.60 * bz_mm, 1):.1f}")
+            lines.append("tall_z_corner_flare_scale: 1.0")
         lines.append("mass_accel_scaling: False")
     lines.extend([
         "zigzag_guard_enabled: True",
