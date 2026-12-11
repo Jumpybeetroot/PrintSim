@@ -1147,6 +1147,9 @@ class KalicoAdapter:
         exec_mode = "emulated_planner"
         if cfg.use_live_binary and self.is_live_available():
             try:
+                from .plant import PlantParams
+                from .wire_to_plant import WirePlantConfig, replay_klippy_batch_to_plant
+
                 fx_hz, fy_hz, zeta_x, zeta_y = _resolve_shaper_freqs(spec, cfg)
                 bx_mm, by_mm, bz_mm = (float(v) for v in spec.kinematics.build_volume_mm)
                 klippy_shaper = (
@@ -1167,8 +1170,21 @@ class KalicoAdapter:
                         "smooth_flatness_zvd",
                         "smooth_flatness_ei",
                     )
-                    else "smooth_mzv"
+                    else "smooth_flatness"
                 )
+                params_2d = PlantParams.from_printer_spec(spec)
+                bm_pts_x = [0.15 * bx_mm, 0.5 * bx_mm, 0.85 * bx_mm]
+                bm_pts_y = [0.15 * by_mm, 0.5 * by_mm, 0.85 * by_mm]
+                bm_grid_x = [
+                    [params_2d.sample_spatial_freq_hz(px, py, "x") for px in bm_pts_x]
+                    for py in bm_pts_y
+                ]
+                bm_grid_y = [
+                    [params_2d.sample_spatial_freq_hz(px, py, "y") for px in bm_pts_x]
+                    for py in bm_pts_y
+                ]
+                live_j = float(j_lim if j_lim > 1.0 else 40_000_000.0)
+                live_spline_tol = float(cfg.corner_spline_tolerance_mm)
                 cfg_txt = generate_dual_ouroboros_batch_cfg(
                     f_x_hz=fx_hz,
                     f_y_hz=fy_hz,
@@ -1183,28 +1199,108 @@ class KalicoAdapter:
                     bed_z_mm=bz_mm,
                     shaper_type_x=klippy_shaper,
                     shaper_type_y=klippy_shaper,
+                    pa_model="power_law",
+                    linear_advance=float(cfg.pressure_advance_s),
+                    pa_power_exponent=0.60,
+                    linearization_velocity=3.0,
+                    pa_smooth_time_s=0.010,
+                    enable_feature_accel=True,
+                    enable_belt_map=True,
+                    time_scale_shapers=True,
+                    belt_map_x_points=bm_pts_x,
+                    belt_map_y_points=bm_pts_y,
+                    belt_map_freq_x_grid=bm_grid_x,
+                    belt_map_freq_y_grid=bm_grid_y,
+                    enable_shape_aware_shaping=True,
+                    corner_spline_tolerance_mm=live_spline_tol,
+                    max_jerk_mm_s3=live_j,
+                    scurve_enabled=True,
+                    minimum_cruise_ratio=0.0,
                     enable_gcode_arcs=True,
+                    arc_resolution_mm=0.25,
+                    arc_tolerance_mm=0.005,
+                    shaper_pre_expand=True,
+                    feature_overrides={
+                        "outer_wall_max_x_accel": a_nom,
+                        "outer_wall_max_y_accel": a_nom,
+                        "bridge_max_x_accel": a_nom,
+                        "bridge_max_y_accel": a_nom,
+                        "travel_max_x_accel": min(a_nom * 1.5, 100_000.0),
+                        "travel_max_y_accel": min(a_nom * 1.5, 100_000.0),
+                    },
                 )
-                # Ensure batch-mode kinematics are homed before executing snippet G-code
+                # Ensure batch-mode kinematics are homed at the exact start coordinate of the G-code
+                x0 = float(moves[0].x0_mm) if moves else 0.0
+                y0 = float(moves[0].y0_mm) if moves else 0.0
+                z0 = float(moves[0].z0_mm) if moves else 0.0
                 live_gcode = gcode_text
                 if "G28" not in gcode_text.upper() and "SET_KINEMATIC_POSITION" not in gcode_text.upper():
-                    live_gcode = "SET_KINEMATIC_POSITION X=0 Y=0 Z=0\n" + gcode_text
-                batch_res = run_klippy_batch(
+                    live_gcode = f"SET_KINEMATIC_POSITION X={x0:.4f} Y={y0:.4f} Z={z0:.4f}\n" + gcode_text
+                # Strip multi-tool T0/T1 lines when batch config has single extruder
+                live_gcode = "\n".join(
+                    ln for ln in live_gcode.splitlines() if not re.match(r"^\s*T\d+\s*(;.*)?$", ln)
+                ) + "\n"
+                wcfg = WirePlantConfig(
+                    include_frame_mode=False,
+                    bed_origin_xy_mm=(x0, y0),
+                )
+                wire_res = replay_klippy_batch_to_plant(
                     self.kalico_repo,
                     cfg_txt,
                     live_gcode,
-                    timeout_s=20.0,
+                    params=params_2d,
+                    config=wcfg,
+                    plant_mode="open_loop_stepper",
+                    timeout_s=25.0,
                 )
                 wire_stats = {
-                    "passed": bool(batch_res.passed),
-                    "total_steps": int(batch_res.total_steps),
-                    "queue_step_packets": int(batch_res.queue_step_packets),
-                    "fan_pwm_events": int(batch_res.fan_pwm_events),
+                    "passed": bool(wire_res.klippy_batch_passed),
+                    "total_steps": int(wire_res.step_timing.total_steps),
+                    "queue_step_packets": int(wire_res.command_counts.get("queue_step", 0))
+                    + int(wire_res.command_counts.get("queue_step_hp", 0)),
+                    "step_timing_ok": bool(wire_res.step_timing.passed),
+                    "wire_duration_s": round(float(wire_res.sim_duration_s), 5),
                 }
-                if batch_res.passed:
+                if wire_res.klippy_batch_passed and len(wire_res.t_s) >= 2:
+                    dt_wire = float(wire_res.t_s[1] - wire_res.t_s[0])
+                    stride = max(1, int(round(float(cfg.dt_sample_s) / max(dt_wire, 1e-6))))
+                    if len(wire_res.t_s) // stride > cfg.max_samples:
+                        stride = max(1, len(wire_res.t_s) // cfg.max_samples)
+                    t_live = wire_res.t_s[::stride].astype(float)
+                    t_live = t_live - float(t_live[0])
+                    x_live = wire_res.x_cmd_mm[::stride].astype(float) + x0
+                    y_live = wire_res.y_cmd_mm[::stride].astype(float) + y0
+                    z_live = (
+                        wire_res.z_cmd_mm[::stride].astype(float) + z0
+                        if wire_res.z_cmd_mm is not None and len(wire_res.z_cmd_mm) == len(wire_res.t_s)
+                        else np.full_like(t_live, z0)
+                    )
+                    e_live = (
+                        wire_res.e_cmd_mm[::stride].astype(float)
+                        if wire_res.e_cmd_mm is not None and len(wire_res.e_cmd_mm) == len(wire_res.t_s)
+                        else np.zeros_like(t_live)
+                    )
+                    traj_3d = Trajectory3D(
+                        name=f"{self.name}_live_batch",
+                        t_s=t_live,
+                        x_mm=x_live,
+                        y_mm=y_live,
+                        z_mm=z_live,
+                        e_mm=e_live,
+                        tool_index=np.zeros(len(t_live), dtype=int),
+                        idex_mode=traj_3d.idex_mode,
+                        reference_xyz_mm=traj_3d.reference_xyz_mm,
+                        metadata={
+                            **dict(traj_3d.metadata),
+                            "execution_mode": "live_batch",
+                            "shaper_type": klippy_shaper,
+                            "corner_spline_tolerance_mm": live_spline_tol,
+                            "max_jerk_mm_s3": live_j,
+                        },
+                    )
                     exec_mode = "live_batch"
-                elif batch_res.error:
-                    wire_stats["live_error"] = str(batch_res.error)
+                elif wire_res.extra.get("klippy_error_lines"):
+                    wire_stats["live_error"] = "; ".join(wire_res.extra["klippy_error_lines"][:3])
             except Exception as exc:  # pragma: no cover - defensive fallback
                 wire_stats = {"live_error": str(exc)}
 

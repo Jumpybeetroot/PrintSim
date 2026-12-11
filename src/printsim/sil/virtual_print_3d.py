@@ -2260,18 +2260,52 @@ def build_virtual_print_3d_from_wire(
         za = np.full(n, z0, dtype=np.float64)
         layer_idx = np.zeros(n, dtype=np.int32)
 
+    dt_step = np.diff(t_s, prepend=t_s[0])
+    pos_dt = dt_step[dt_step > 1e-9]
+    dt_med = float(np.median(pos_dt)) if len(pos_dt) > 0 else 2e-4
+    dt_step = np.where(dt_step > 1e-9, dt_step, dt_med)
     dt_g = np.maximum(np.gradient(t_s), 1e-6) if n > 1 else np.ones(n)
     v_xy_act_est = np.hypot(np.gradient(xa) / dt_g, np.gradient(ya) / dt_g) if n > 1 else np.zeros(n)
     a_fil_mm2 = 0.25 * math.pi * (cfg.filament_diameter_mm ** 2)
-    if wire_result.e_vel_mm_s is not None and len(wire_result.e_vel_mm_s) == n_orig:
-        e_vel = wire_result.e_vel_mm_s[::stride].astype(np.float64)
-        # Exclude stationary prime/unretract moves (v_xy < 1 mm/s) from bead deposition flow
-        q_cmd = np.where(v_xy_act_est >= 1.0, a_fil_mm2 * np.maximum(0.0, e_vel), 0.0)
-        is_retract = (e_vel < -1.0) & (v_xy_act_est < 5.0)
+    e_vel_signed: np.ndarray | None = None
+    if wire_result.e_cmd_mm is not None and len(wire_result.e_cmd_mm) == n_orig and n > 1:
+        # Exact block-averaged extruder velocity from cumulative E position (zero pulse aliasing!)
+        e_sub = wire_result.e_cmd_mm[::stride].astype(np.float64)
+        e_vel_signed = np.diff(e_sub, prepend=e_sub[0]) / dt_step
+    elif wire_result.e_vel_mm_s is not None and len(wire_result.e_vel_mm_s) == n_orig:
+        e_vel_signed = wire_result.e_vel_mm_s[::stride].astype(np.float64)
+
+    if e_vel_signed is not None:
+        # Track physical retraction backlash deficit (mm) along the entire wire stream so
+        # stationary unretracts refill the exact retracted volume without being confused with
+        # active PA pressure-priming impulses (e.g. power_law PA at move start).
+        is_retract = (e_vel_signed < -1.0) & (v_xy_act_est < 8.0)
+        is_unretract = np.zeros(n, dtype=bool)
+        # Pre-pass: mark exact unretract samples that are refilling a prior stationary retraction
+        # while XY is stationary / finishing post-travel settling.
+        ret_bal_mm = 0.0
+        for idx_r in range(n):
+            dt_r = float(dt_step[idx_r]) if idx_r > 0 else dt_med
+            ev_r = float(e_vel_signed[idx_r])
+            if is_retract[idx_r]:
+                ret_bal_mm = min(8.0, ret_bal_mm + max(0.0, -ev_r * dt_r))
+            elif ret_bal_mm > 1e-4 and ev_r > 0.0 and float(v_xy_act_est[idx_r]) < 15.0:
+                is_unretract[idx_r] = True
+                ret_bal_mm = max(0.0, ret_bal_mm - ev_r * dt_r)
+            elif float(v_xy_act_est[idx_r]) >= 15.0 and ev_r > 0.0:
+                # Moving extrusion run resumed; clear any minor residual balance
+                ret_bal_mm = max(0.0, ret_bal_mm - ev_r * dt_r)
+        # Exclude stationary prime/retract/unretract moves from bead deposition flow
+        q_cmd = np.where(
+            (v_xy_act_est >= 1.5) & (~is_retract) & (~is_unretract),
+            a_fil_mm2 * np.maximum(0.0, e_vel_signed),
+            0.0,
+        )
     else:
         v_xy = np.hypot(np.gradient(xc) / dt_g, np.gradient(yc) / dt_g) if n > 1 else np.zeros(n)
         q_cmd = np.where(v_xy > 2.0, v_xy * cfg.line_width_mm * cfg.layer_height_mm, 0.0)
         is_retract = np.zeros(n, dtype=bool)
+        is_unretract = np.zeros(n, dtype=bool)
 
     cpap = (
         np.interp(t_s, wire_result.t_thermal_s, wire_result.cpap_effective_duty)
@@ -2283,12 +2317,11 @@ def build_virtual_print_3d_from_wire(
         if len(wire_result.t_thermal_s) >= 2
         else None
     )
-    is_travel = (q_cmd <= 0.05) | (v_xy_act_est < 1.0)
-    # Bridge brief PA corner-braking dips (< 40 ms, no stationary retraction, same layer, < 4.5 mm gap)
-    # so continuous perimeters do not fracture right at 90-degree corners.
+    is_travel = (q_cmd <= 0.05) | (v_xy_act_est < 1.5) | is_retract | is_unretract
+    # Bridge PA corner-braking dips (< 120 ms, no stationary retraction/unretraction, same layer, < 6.0 mm gap)
+    # so continuous perimeters neither fracture nor drop negative PA relief velocity at corners!
     if n > 4:
-        dt_est = max(float(np.median(np.diff(t_s))), 1e-5)
-        max_gap_pts = max(1, int(round(0.040 / dt_est)))
+        max_gap_pts = max(1, int(round(0.120 / max(dt_med, 1e-5))))
         i = 0
         while i < n:
             if is_travel[i]:
@@ -2301,39 +2334,98 @@ def build_virtual_print_3d_from_wire(
                     and (j - i) <= max_gap_pts
                     and layer_idx[i - 1] == layer_idx[j]
                     and not np.any(is_retract[i:j])
-                    and float(np.min(v_xy_act_est[i:j])) >= 2.0
-                    and math.hypot(float(xa[j] - xa[i - 1]), float(ya[j] - ya[i - 1])) < 4.5
+                    and not np.any(is_unretract[i:j])
+                    and float(np.min(v_xy_act_est[i:j])) >= 0.5
+                    and math.hypot(float(xa[j] - xa[i - 1]), float(ya[j] - ya[i - 1])) < 6.0
                 ):
                     is_travel[i:j] = False
                 i = j
             else:
                 i += 1
-    # When real firmware e_vel (with PA baked in) is present, compute the physical nozzle
-    # outflow q_act via a viscoelastic melt-zone chamber ODE driven by Kalico's actual e_vel,
-    # while keeping q_cmd = nominal geometric flow (v_xy * w0 * h0) so bead-width metrology
-    # compares actual deposited cross-section against the true nominal CAD bead!
+    # When real firmware e_vel (with Kalico's live PA baked in) is present, integrate PrintSim's
+    # physical compliant-filament + Ostwald-de Waele shear-thinning power-law melt rheology ODE
+    # (identical to _solve_viscoelastic_melt_flow_si) with exact retraction backlash conservation
+    # driven by Kalico's actual motor velocity, while keeping q_cmd = nominal geometric flow.
     q_act_override: np.ndarray | None = None
-    if wire_result.e_vel_mm_s is not None and len(wire_result.e_vel_mm_s) == n_orig and n > 1:
-        e_vel_signed = wire_result.e_vel_mm_s[::stride].astype(np.float64)
-        q_mot_signed = np.where(~is_travel, a_fil_mm2 * e_vel_signed, 0.0)
-        tau_m = max(float(cfg.melt_chamber_tau_s), 0.025)
+    if e_vel_signed is not None and n > 1:
+        d_fil_m = cfg.filament_diameter_mm * 1e-3
+        a_fil_m2 = 0.25 * math.pi * d_fil_m * d_fil_m
+        c_m_per_n = cfg.effective_compliance_um_per_n * 1e-6
+        inv_c = 1.0 / c_m_per_n
+        n_rheo = float(cfg.melt_rheology_n)
+        inv_n_rheo = 1.0 / n_rheo
+        k_v_si = float(cfg.melt_rheology_k_n_per_mm_s_n) * (1000.0 ** n_rheo)
+        tau_melt_s = max(float(cfg.melt_chamber_tau_s), 1e-5)
+
+        v_mot_arr = e_vel_signed * 1e-3  # m/s (signed: includes PA pressure-relief & retractions!)
         q_noz = np.zeros(n, dtype=np.float64)
-        q_state = 0.0
+        dx_m = 0.0
+        f_ch = 0.0
+        retract_deficit_m = 0.0
+        n_sub = 4
         for idx_t in range(n):
-            dt_t = float(t_s[idx_t] - t_s[idx_t - 1]) if idx_t > 0 else 0.0
-            if is_travel[idx_t]:
-                if is_retract[idx_t]:
-                    q_state = 0.0
-                else:
-                    q_state *= math.exp(-dt_t / tau_m)
+            dt_i = float(dt_step[idx_t]) if idx_t > 0 else dt_med
+            v_mot_i = float(v_mot_arr[idx_t])
+            if is_retract[idx_t]:
+                # Stationary retraction relieves spring compression first, then opens backlash gap
+                pull_m = max(0.0, -v_mot_i * dt_i)
+                if dx_m > 0.0:
+                    used = min(dx_m, pull_m)
+                    dx_m -= used
+                    pull_m -= used
+                retract_deficit_m = min(0.008, retract_deficit_m + pull_m)
+                f_ch = dx_m * inv_c if dx_m > 0.0 else 0.0
                 q_noz[idx_t] = 0.0
-            else:
-                if idx_t > 0 and is_travel[idx_t - 1]:
-                    # Primed nozzle at start of extrusion run
-                    q_state = max(q_state, float(v_xy_act_est[idx_t] * cfg.line_width_mm * cfg.layer_height_mm))
-                alpha_m = dt_t / (tau_m + dt_t) if dt_t > 0.0 else 1.0
-                q_state = max(0.0, q_state + alpha_m * (float(q_mot_signed[idx_t]) - q_state))
-                q_noz[idx_t] = q_state
+                continue
+            if is_unretract[idx_t]:
+                # Stationary unretract refills backlash gap; excess feeds into chamber pre-pressurization
+                push_m = max(0.0, v_mot_i * dt_i)
+                paid = min(retract_deficit_m, push_m)
+                retract_deficit_m -= paid
+                q_noz[idx_t] = 0.0
+                continue
+            if is_travel[idx_t]:
+                if abs(v_mot_i) > 1e-5 and retract_deficit_m <= 1e-9:
+                    # Pre-move PA pressure-priming ramp (v_xy still < 1.5 mm/s): integrate into dx_m!
+                    dx_m = max(-0.002, dx_m + v_mot_i * dt_i)
+                    f_spring = dx_m * inv_c if dx_m > 0.0 else 0.0
+                    beta_p = dt_i / (tau_melt_s + dt_i)
+                    f_ch = (1.0 - beta_p) * f_ch + beta_p * f_spring
+                else:
+                    # Pure XY travel: chamber pressure bleeds naturally
+                    decay = math.exp(-dt_i / max(tau_melt_s * 4.0, 0.015))
+                    dx_m *= decay
+                    f_ch *= decay
+                q_noz[idx_t] = 0.0
+                continue
+            # Active extrusion: any tiny residual unretract tail pays down retract_deficit_m first
+            if retract_deficit_m > 1e-9 and v_mot_i > 0.0:
+                push_m = v_mot_i * dt_i
+                paid = min(retract_deficit_m, push_m)
+                retract_deficit_m -= paid
+                v_mot_i = max(0.0, (push_m - paid) / max(dt_i, 1e-9))
+            dt_sub = dt_i / float(n_sub)
+            beta = dt_sub / (tau_melt_s + dt_sub)
+            one_m_beta = 1.0 - beta
+            v_noz = 0.0
+            for _ in range(n_sub):
+                f_spring_pred = dx_m * inv_c if dx_m > 0.0 else 0.0
+                f_pred = one_m_beta * f_ch + beta * f_spring_pred
+                if f_pred > 1e-9:
+                    ratio = f_pred / k_v_si
+                    v_pred = ratio ** inv_n_rheo
+                    dv_df = (inv_n_rheo / k_v_si) * (ratio ** (inv_n_rheo - 1.0))
+                    jac = dv_df * beta * inv_c
+                else:
+                    v_pred = 0.0
+                    jac = 0.0
+                dx_m += dt_sub * (v_mot_i - v_pred) / (1.0 + dt_sub * jac)
+                if dx_m < -0.002:
+                    dx_m = -0.002
+                f_spring_new = dx_m * inv_c if dx_m > 0.0 else 0.0
+                f_ch = one_m_beta * f_ch + beta * f_spring_new
+                v_noz = (f_ch / k_v_si) ** inv_n_rheo if f_ch > 1e-9 else 0.0
+            q_noz[idx_t] = a_fil_m2 * v_noz * 1e9
         q_act_override = q_noz
         q_cmd = np.where(~is_travel, v_xy_act_est * cfg.line_width_mm * cfg.layer_height_mm, 0.0)
     if nominal_segments:
@@ -2694,6 +2786,7 @@ def run_live_klippy_virtual_print_3d(
     pa_model: str = "recipr",
     cpap_lookahead: bool = True,
     plant_mode: str = "auto",
+    enable_foc_host_table_ff: bool = False,
     include_frame_mode: bool = True,
     config: VirtualPrint3DConfig | None = None,
     thresholds: MetrologyThresholds | None = None,
@@ -2737,6 +2830,26 @@ def run_live_klippy_virtual_print_3d(
         else:
             origin_xyz = (0.0, 0.0, 0.0)
 
+    if config is not None:
+        vp_cfg = dataclasses.replace(config)
+    else:
+        ext_spec = getattr(spec, "extruder", None)
+        ext_type = str(getattr(ext_spec, "drive_type", getattr(ext_spec, "type", "direct"))).lower()
+        bowden_len = (
+            float(getattr(ext_spec, "bowden_length_mm", 450.0) or 450.0)
+            if "bowden" in ext_type
+            else 65.0
+        )
+        vp_cfg = VirtualPrint3DConfig(
+            line_width_mm=float(line_width_mm),
+            layer_height_mm=float(layer_height_mm),
+            bowden_length_mm=bowden_len,
+            # Real klippy.py wire e_vel already carries Kalico's live kin_extruder.c PA;
+            # avoid double-applying synthetic PA on top of real firmware PA.
+            pa_mode="none",
+            cpap_lookahead_ms=200.0 if cpap_lookahead else 0.0,
+        )
+
     if cfg_text is None:
         a_lim = float(max_accel_mm_s2 or spec.kinematics.max_accel_mm_s2)
         v_lim = float(spec.kinematics.max_velocity_mm_s)
@@ -2748,6 +2861,45 @@ def run_live_klippy_virtual_print_3d(
         bm_pts_y = [0.15 * by_mm, 0.5 * by_mm, 0.85 * by_mm]
         bm_grid_x = [[params.sample_spatial_freq_hz(px, py, "x") for px in bm_pts_x] for py in bm_pts_y]
         bm_grid_y = [[params.sample_spatial_freq_hz(px, py, "y") for px in bm_pts_x] for py in bm_pts_y]
+        # Calibrate Kalico PA model directly against the printer's physical filament compliance
+        # & shear-thinning melt rheology (same physics model used by the 3D viscoelastic plant).
+        a_fil_mm2 = 0.25 * math.pi * (vp_cfg.filament_diameter_mm ** 2)
+        v_e_cruise_mm_s = max(4.0, float(feed_mm_s) * float(line_width_mm) * float(layer_height_mm) / a_fil_mm2)
+        c_mm_per_n = vp_cfg.effective_compliance_um_per_n * 1e-3
+        k_lin, a_nl, b_nl = _fit_pa_models(
+            c_mm_per_n,
+            float(vp_cfg.melt_rheology_k_n_per_mm_s_n),
+            float(vp_cfg.melt_rheology_n),
+            v_e_cruise_mm_s,
+        )
+        pa_key = pa_model if pa_model in ("linear", "tanh", "recipr", "power_law") else "linear"
+        pa_v_lin = 3.0
+        pa_lin_adv = 0.0
+        pa_nl_off = 0.0
+        pa_pl_exp: float | None = None
+        if pa_model != "none":
+            if pa_key == "linear":
+                pa_lin_adv = float(k_lin)
+            elif pa_key == "recipr":
+                # kin_extruder.c: nonlinear_offset * (1 - 1/(1 + v/v_lin)) = (off/v_lin)*v / (1 + v/v_lin)
+                pa_lin_adv = 0.0
+                pa_v_lin = 1.0 / max(float(b_nl), 1e-4)
+                pa_nl_off = float(a_nl) * pa_v_lin
+            elif pa_key == "power_law":
+                # Dynamic melt-chamber-compensated power-law PA: blends steady-state shear-thinning
+                # compliance C*K_v*v^n with melt relaxation lag tau_melt*v so high-accel corners
+                # begin depressurizing early enough to beat finite melt-chamber lag.
+                n_rheo_p = float(vp_cfg.melt_rheology_n)
+                n_pl = min(0.75, max(0.55, n_rheo_p + 0.15))
+                pa_pl_exp = n_pl
+                pa_v_lin = 3.0
+                dx_ref_mm = (
+                    c_mm_per_n * float(vp_cfg.melt_rheology_k_n_per_mm_s_n) * (pa_v_lin ** n_rheo_p)
+                    + float(vp_cfg.melt_chamber_tau_s) * pa_v_lin
+                )
+                pa_lin_adv = dx_ref_mm / pa_v_lin
+            else:
+                pa_lin_adv = float(k_lin)
         cfg_text = generate_dual_ouroboros_batch_cfg(
             f_x_hz=fx_center,
             f_y_hz=fy_center,
@@ -2762,11 +2914,12 @@ def run_live_klippy_virtual_print_3d(
             shaper_type_y=sh_y,
             damping_ratio_x=damping_ratio_x,
             damping_ratio_y=damping_ratio_y,
-            pa_model=pa_model if pa_model in ("linear", "tanh", "recipr", "power_law") else "linear",
-            linear_advance=0.0 if pa_model == "none" else (0.015 if pa_model == "recipr" else 0.025),
-            nonlinear_offset=0.0 if pa_model != "recipr" else 0.025,
-            pa_power_exponent=0.72 if pa_model == "power_law" else None,
-            pa_smooth_time_s=max(0.005, min(0.020, 0.75 * float(feed_mm_s) / max(a_lim, 1000.0))),
+            pa_model=pa_key,
+            linear_advance=pa_lin_adv,
+            nonlinear_offset=pa_nl_off,
+            linearization_velocity=pa_v_lin,
+            pa_power_exponent=pa_pl_exp,
+            pa_smooth_time_s=max(0.005, min(0.015, 0.50 * float(feed_mm_s) / max(a_lim, 1000.0))),
             enable_feature_accel=True,
             enable_cpap_lookahead=bool(cpap_lookahead),
             enable_belt_map=bool(enable_belt_map),
@@ -2814,25 +2967,76 @@ def run_live_klippy_virtual_print_3d(
         tail = wire_res.extra.get("klippy_log_tail", "")
         raise RuntimeError(f"Live klippy.py batch failed: {errs}\n{tail}")
 
-    if config is not None:
-        vp_cfg = dataclasses.replace(config)
-    else:
-        ext_spec = getattr(spec, "extruder", None)
-        ext_type = str(getattr(ext_spec, "drive_type", getattr(ext_spec, "type", "direct"))).lower()
-        bowden_len = (
-            float(getattr(ext_spec, "bowden_length_mm", 450.0) or 450.0)
-            if "bowden" in ext_type
-            else 65.0
-        )
-        vp_cfg = VirtualPrint3DConfig(
-            line_width_mm=float(line_width_mm),
-            layer_height_mm=float(layer_height_mm),
-            bowden_length_mm=bowden_len,
-            # Real klippy.py wire e_vel already carries Kalico's live kin_extruder.c PA;
-            # avoid double-applying synthetic PA on top of real firmware PA.
-            pa_mode="none",
-            cpap_lookahead_ms=200.0 if cpap_lookahead else 0.0,
-        )
+    if enable_foc_host_table_ff and resolved_plant_mode == "foc" and len(wire_res.t_s) >= 4:
+        import importlib.util
+
+        from .plant import simulate_2d_coupled_plant
+        from .wire_to_plant import _build_spatial_fea_series
+
+        ff_mod_path = repo / "klippy" / "extras" / "tmc4671_ff_table.py"
+        if ff_mod_path.is_file():
+            ff_spec = importlib.util.spec_from_file_location("_kalico_tmc4671_ff_table", ff_mod_path)
+            if ff_spec is not None and ff_spec.loader is not None:
+                ff_mod = importlib.util.module_from_spec(ff_spec)
+                ff_spec.loader.exec_module(ff_mod)
+                PlannedLoad = ff_mod.PlannedLoad
+                t_s = wire_res.t_s
+                dt_s = float(t_s[1] - t_s[0])
+                dt_ff = 0.001
+                step_k = max(1, int(round(dt_ff / max(dt_s, 1e-6))))
+                t_1k = t_s[::step_k]
+                x_1k = wire_res.x_cmd_mm[::step_k] * 1e-3
+                y_1k = wire_res.y_cmd_mm[::step_k] * 1e-3
+                vx_1k = np.gradient(x_1k, t_1k)
+                vy_1k = np.gradient(y_1k, t_1k)
+                ax_1k = np.gradient(vx_1k, t_1k)
+                ay_1k = np.gradient(vy_1k, t_1k)
+                r_p = params.pulley_radius_m
+                kt = params.kt_peak_nm_per_a
+                m_rot = params.rotor_inertia_kg_m2 / (r_p * r_p)
+                pl_x = PlannedLoad(params.f_x_hz, params.zeta_x)
+                pl_y = PlannedLoad(params.f_y_hz, params.zeta_y)
+                iq_x_1k = np.zeros_like(t_1k)
+                iq_y_1k = np.zeros_like(t_1k)
+                for k_idx in range(len(t_1k)):
+                    dt_k = float(t_1k[k_idx] - t_1k[k_idx - 1]) if k_idx > 0 else dt_ff
+                    pl_x.advance(float(ax_1k[k_idx]), dt_k)
+                    pl_y.advance(float(ay_1k[k_idx]), dt_k)
+                    f_drag_x = 0.5 * params.rail_friction_n * math.tanh(
+                        float(vx_1k[k_idx]) / max(params.rail_friction_v0_m_s, 1e-4)
+                    )
+                    f_drag_y = 0.5 * params.rail_friction_n * math.tanh(
+                        float(vy_1k[k_idx]) / max(params.rail_friction_v0_m_s, 1e-4)
+                    )
+                    fx_m = m_rot * float(ax_1k[k_idx]) + 0.5 * params.m_x_kg * pl_x.accel() + f_drag_x
+                    fy_m = m_rot * float(ay_1k[k_idx]) + 0.5 * params.m_y_kg * pl_y.accel() + f_drag_y
+                    iq_x_1k[k_idx] = fx_m * r_p / kt
+                    iq_y_1k[k_idx] = fy_m * r_p / kt
+                vx_25k = np.interp(t_s, t_1k, vx_1k) * 1e3
+                vy_25k = np.interp(t_s, t_1k, vy_1k) * 1e3
+                iq_x_25k = np.interp(t_s, t_1k, iq_x_1k)
+                iq_y_25k = np.interp(t_s, t_1k, iq_y_1k)
+                fsx, fsy = _build_spatial_fea_series(
+                    params, wire_res.x_cmd_mm, wire_res.y_cmd_mm, (origin_xyz[0], origin_xyz[1])
+                )
+                sx = simulate_2d_coupled_plant(
+                    params, t_s, t_s, wire_res.x_cmd_mm, vx_25k, iq_x_25k,
+                    wire_res.x_cmd_mm, vx_25k, iq_x_25k,
+                    axis="x", include_frame_mode=bool(include_frame_mode), freq_scale_series=fsx,
+                )
+                sy = simulate_2d_coupled_plant(
+                    params, t_s, t_s, wire_res.y_cmd_mm, vy_25k, iq_y_25k,
+                    wire_res.y_cmd_mm, vy_25k, iq_y_25k,
+                    axis="y", include_frame_mode=bool(include_frame_mode), freq_scale_series=fsy,
+                )
+                wire_res = dataclasses.replace(
+                    wire_res,
+                    x_act_mm=sx.x_load_mm,
+                    y_act_mm=sy.y_load_mm,
+                    peak_iq_a=max(sx.peak_iq_a, sy.peak_iq_a),
+                    peak_vq_v=max(sx.peak_vq_v, sy.peak_vq_v),
+                )
+
     vp_res = build_virtual_print_3d_from_wire(
         wire_res,
         params,

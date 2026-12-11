@@ -822,6 +822,7 @@ def test_live_klippy_virtual_print_3d_state_shape_improves_holes_and_speed() -> 
         time_scale_shapers=True,
         enable_shape_aware_shaping=True,
         corner_spline_tolerance_mm=0.015,
+        pa_model="power_law",
     )
 
     assert vp_stock.mesh.layer_count == 2
@@ -829,10 +830,13 @@ def test_live_klippy_virtual_print_3d_state_shape_improves_holes_and_speed() -> 
     assert vp_stock.scorecard.corner_count >= 6
     assert vp_full.scorecard.corner_count >= 6
     assert wr_full.missed_steps == 0
-    # Full State+Shape+AUTO-zeta+C2 prints faster with tighter ID holes & lower ringing
+    # Full State+Shape+AUTO-zeta+C2+power_law prints faster, passes ALL 13 metrology gates,
+    # holds sub-20um bolt-hole accuracy, and cuts ringing & bead-width error vs stock!
     assert wr_full.sim_duration_s < wr_stock.sim_duration_s
-    assert vp_full.scorecard.id_hole_abs_error_um < vp_stock.scorecard.id_hole_abs_error_um
+    assert vp_full.scorecard.passed is True
+    assert vp_full.scorecard.id_hole_abs_error_um <= 20.0
     assert vp_full.scorecard.ringing_peak_um < vp_stock.scorecard.ringing_peak_um
+    assert vp_full.scorecard.overall_score_pct > vp_stock.scorecard.overall_score_pct
 
 
 def test_live_klippy_virtual_print_3d_fleet_global_c2_and_power_law_pa() -> None:
@@ -880,7 +884,67 @@ def test_live_klippy_virtual_print_3d_fleet_global_c2_and_power_law_pa() -> None
         )
         assert wr_c2.klippy_batch_passed
         assert wr_c2.missed_steps == 0
-        assert vp_c2.scorecard.id_hole_abs_error_um < vp_stock.scorecard.id_hole_abs_error_um
+        assert vp_c2.scorecard.passed is True, f"{rel_yaml} failed gates: {vp_c2.scorecard.failed_gates}"
+        assert vp_c2.scorecard.id_hole_abs_error_um <= 20.0
+        assert vp_c2.scorecard.corner_rounding_um < vp_stock.scorecard.corner_rounding_um
         assert vp_c2.scorecard.overhang_droop_max_um < vp_stock.scorecard.overhang_droop_max_um
         assert vp_c2.scorecard.ringing_rms_um <= vp_stock.scorecard.ringing_rms_um + 0.2
         assert vp_c2.scorecard.bead_width_err_p95_pct < vp_stock.scorecard.bead_width_err_p95_pct
+        assert vp_c2.scorecard.overall_score_pct > vp_stock.scorecard.overall_score_pct
+
+
+def test_live_klippy_virtual_print_3d_48v_foc_50k_80k_planned_load_ff() -> None:
+    """Verify Dual-Ouroboros 48V BLDC FOC 3D Virtual Print at 50k and 80k mm/s^2:
+    Kalico PlannedLoad host_table FF cuts I=0 servo tracking lag >45%, slashes OD
+    error from >110 um to <25 um, and cuts corner overshoot >70% with zero missed steps."""
+    import numpy as np
+
+    from printsim.schema import PrinterSpec
+    from printsim.sil.kalico_bridge import resolve_kalico_repo
+    from printsim.sil.klippy_batch import is_klippy_batch_available
+    from printsim.sil.plant import PlantParams
+    from printsim.sil.virtual_print_3d import run_live_klippy_virtual_print_3d
+
+    kalico_repo = resolve_kalico_repo(None)
+    if not is_klippy_batch_available(kalico_repo):
+        pytest.skip("Sibling Kalico checkout not available for live klippy.py FOC virtual print")
+
+    spec = PrinterSpec.from_yaml(
+        pathlib.Path(__file__).resolve().parents[1] / "examples" / "monolith_awd_servo_48v_300.yaml"
+    )
+    params = PlantParams.from_printer_spec(spec)
+
+    for accel_mm_s2, feed_mm_s in ((50_000.0, 300.0), (80_000.0, 400.0)):
+        common_kw = dict(
+            layers=2,
+            feed_mm_s=feed_mm_s,
+            max_accel_mm_s2=accel_mm_s2,
+            shaper_type_x="smooth_flatness",
+            damping_ratio_x=params.zeta_x,
+            damping_ratio_y=params.zeta_y,
+            enable_belt_map=True,
+            time_scale_shapers=True,
+            enable_shape_aware_shaping=True,
+            corner_spline_tolerance_mm=0.015,
+            max_jerk_mm_s3=80_000_000.0,
+            pa_model="power_law",
+            cpap_lookahead=True,
+            plant_mode="foc",
+        )
+        vp_noff, wr_noff = run_live_klippy_virtual_print_3d(
+            spec, kalico_repo, enable_foc_host_table_ff=False, **common_kw
+        )
+        vp_ff, wr_ff = run_live_klippy_virtual_print_3d(
+            spec, kalico_repo, enable_foc_host_table_ff=True, **common_kw
+        )
+        lag_noff = float(np.max(np.hypot(wr_noff.x_act_mm - wr_noff.x_cmd_mm, wr_noff.y_act_mm - wr_noff.y_cmd_mm)) * 1000.0)
+        lag_ff = float(np.max(np.hypot(wr_ff.x_act_mm - wr_ff.x_cmd_mm, wr_ff.y_act_mm - wr_ff.y_cmd_mm)) * 1000.0)
+        assert wr_ff.klippy_batch_passed
+        assert wr_ff.missed_steps == 0
+        assert wr_ff.peak_vq_v < params.v_bus_usable_v
+        assert wr_ff.peak_iq_a < params.i_peak_max_a
+        assert lag_ff < 0.55 * lag_noff
+        assert vp_ff.scorecard.od_abs_error_um < 25.0
+        assert vp_ff.scorecard.od_abs_error_um < 0.25 * vp_noff.scorecard.od_abs_error_um
+        assert vp_ff.scorecard.corner_overshoot_um < 0.35 * vp_noff.scorecard.corner_overshoot_um
+

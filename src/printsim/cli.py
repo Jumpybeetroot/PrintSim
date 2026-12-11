@@ -4381,6 +4381,9 @@ def sil_compare_fw_cmd(
     postprocess: bool = typer.Option(
         False, "--postprocess", help="Run Kalico G-code post-processor before Kalico adapter"
     ),
+    live_binary: bool = typer.Option(
+        False, "--live-binary", help="Execute real klippy.py binary step stream for KalicoAdapter"
+    ),
     save_json: Optional[Path] = typer.Option(
         None, "--save-json", help="Write full JSON scorecard to this path"
     ),
@@ -4388,6 +4391,7 @@ def sil_compare_fw_cmd(
 ) -> None:
     """Run unified multi-firmware A/B SIL bake-off across Kalico, Klipper, Serval, Marlin, and RRF."""
     from printsim.sil.firmware_adapter import (
+        AdapterRunConfig,
         KalicoAdapter,
         MainlineKlipperAdapter,
         MarlinAdapter,
@@ -4432,6 +4436,7 @@ def sil_compare_fw_cmd(
         adapters,
         slicer_config=slicer_cfg,
         gcode_text=gcode_text,
+        adapter_config=AdapterRunConfig(use_live_binary=bool(live_binary)),
         baseline_name=baseline,
     )
     payload = report.to_dict()
@@ -4618,6 +4623,7 @@ def sil_replay_cmd(
     import numpy as np
 
     from printsim.sil.firmware_adapter import (
+        AdapterRunConfig,
         KalicoAdapter,
         MainlineKlipperAdapter,
         MarlinAdapter,

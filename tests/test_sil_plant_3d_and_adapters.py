@@ -640,3 +640,37 @@ def test_pareto_verdict_guards_geometric_regression() -> None:
         worst_geom_err_um=base.worst_geom_err_um + 25.0,  # +25 um worse corners
     )
     assert _classify_ab_verdict(base, regressed_geom) == "faster_less_accurate"
+
+
+def test_kalico_adapter_live_binary_beats_klipper_on_m3_m5_holes() -> None:
+    """When use_live_binary=True and a local Kalico checkout is available, KalicoAdapter
+    replays the real klippy.py binary step stream (with State+Shape, C^2 corner-spline,
+    adaptive arc_tolerance + shaper_pre_expand, and power_law PA) and beats mainline
+    Klipper on both RMS XY error and worst geometric error on m3_m5_holes."""
+    kal = KalicoAdapter(name="kalico_live")
+    if not kal.is_live_available():
+        pytest.skip("Local Kalico checkout not available for live-binary adapter test")
+    spec = _load_example("voron_monolith_awd.yaml")
+    rep = run_firmware_ab_benchmark(
+        spec,
+        [MainlineKlipperAdapter(name="klipper_mzv"), kal],
+        slicer_config=SlicerConfig(
+            benchmark_name="m3_m5_holes",
+            num_layers=2,
+            prefer_external_slicer=False,
+            enable_kalico_postprocess=True,
+        ),
+        adapter_config=AdapterRunConfig(use_live_binary=True, dt_sample_s=4e-4),
+        baseline_name="klipper_mzv",
+        include_bed_fea=False,
+    )
+    by_name = {e.adapter_name: e for e in rep.entries}
+    e_klip = by_name["klipper_mzv"]
+    e_kal = by_name["kalico_live"]
+    assert e_kal.execution_mode == "live_batch"
+    assert e_kal.plan_result.wire_stats.get("passed") is True
+    assert e_kal.plan_result.wire_stats.get("step_timing_ok") is True
+    assert not e_kal.missed_step_detected
+    assert e_kal.rms_xy_err_um < e_klip.rms_xy_err_um
+    assert e_kal.worst_geom_err_um < e_klip.worst_geom_err_um
+

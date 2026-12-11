@@ -1651,3 +1651,444 @@ pin: PE5
     assert r_pid["droop_c"] >= 3.0
     assert r_mpc["droop_c"] < 0.60 * r_pid["droop_c"]
     assert r_mpc["cpap_updates"] >= 2.0
+
+
+def test_live_ouroboros_verbatim_example_macros_and_ccore_fault_estops() -> None:
+    """Boot verbatim Kalico config/example-awd-ouroboros.cfg against 2x real compiled C-core
+    kalico.elf MCUs: exercise all 8 AWD_STAGE_* macros, live mid-sync current burst re-trim,
+    M84 auto-stop, rollback, mode-second safety gating, and real C TIM6 following-error &
+    torque-divergence hardware E-stops."""
+    import shutil
+    import time
+
+    from printsim.sil.plant import PlantParams
+
+    repo = _require_kalico()
+    if not (shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")):
+        pytest.skip("C compiler not available for Kalico C-core simulator")
+
+    example_cfg = repo / "config" / "example-awd-ouroboros.cfg"
+    if not example_cfg.exists():
+        pytest.skip("example-awd-ouroboros.cfg not present")
+
+    def _render_cfg() -> str:
+        txt = example_cfg.read_text(encoding="utf-8")
+        subs = {
+            "/dev/serial/by-id/<MAIN_HOST_MCU>": "{serial}",
+            "/dev/serial/by-id/<OUROBOROS_LOOP_A_MCU>": "{serial_ouroboros_a}",
+            "/dev/serial/by-id/<OUROBOROS_LOOP_B_MCU>": "{serial_ouroboros_b}",
+            "<A1_STEP_PIN>": "PC6",
+            "<A1_DIR_PIN>": "PC7",
+            "<A1_EN_PIN>": "PC8",
+            "<A1_CS_PIN>": "PA4",
+            "<A2_STEP_PIN>": "PD0",
+            "<A2_DIR_PIN>": "PD1",
+            "<A2_EN_PIN>": "PD2",
+            "<A2_CS_PIN>": "PA5",
+            "<X_ENDSTOP_PIN>": "PA1",
+            "<B1_STEP_PIN>": "PC6",
+            "<B1_DIR_PIN>": "PC7",
+            "<B1_EN_PIN>": "PC8",
+            "<B1_CS_PIN>": "PA4",
+            "<B2_STEP_PIN>": "PD0",
+            "<B2_DIR_PIN>": "PD1",
+            "<B2_EN_PIN>": "PD2",
+            "<B2_CS_PIN>": "PA5",
+            "<Y_ENDSTOP_PIN>": "PA2",
+        }
+        for k, v in subs.items():
+            txt = txt.replace(k, v)
+        txt += (
+            "\n[stepper_z]\nstep_pin: PB0\ndir_pin: PB1\nenable_pin: !PB2\n"
+            "microsteps: 16\nrotation_distance: 8\nendstop_pin: PA3\n"
+            "position_endstop: 0\nposition_max: 250\n\n"
+            "[force_move]\nenable_force_move: True\n"
+        )
+        return txt
+
+    cfg = _render_cfg()
+
+    # 1. All 8 AWD_STAGE_* macros + mid-sync current burst re-trim + M84 + rollback
+    plant1 = VirtualPrinterPlant(
+        kinematics="corexy",
+        plant_params=PlantParams(name="ouroboros_example", f_x_hz=123.5, f_y_hz=105.0),
+    )
+    with LiveKlippySession(
+        repo,
+        cfg,
+        plant=plant1,
+        time_scale=1.0,
+        ready_timeout_s=35.0,
+        c_core_mcus={"ouroboros_a", "ouroboros_b"},
+    ) as sess:
+        assert sess.api is not None
+        sess.api.run_gcode("SET_KINEMATIC_POSITION X=150 Y=150 Z=10", timeout_s=15.0)
+        for cmd in (
+            "AWD_STAGE_MIRROR",
+            "AWD_STAGE_EQUALIZER",
+            "AWD_STAGE_BIQUAD_NOTCH FREQ=120.0 Q=2.0 DEPTH_DB=-12.0",
+            "AWD_STAGE_FLATNESS",
+            "AWD_STAGE_FLATNESS_ZVD",
+            "AWD_STAGE_FLATNESS_EI",
+            "AWD_STAGE_FEEDFORWARD",
+            "G90\nG1 X175 Y150 F12000\nG1 X150 Y150 F12000\nM400",
+        ):
+            out = sess.api.run_gcode(cmd, timeout_s=30.0)
+            joined = "\n".join(out)
+            assert "Unknown command" not in joined, f"Unknown command in {cmd!r}: {joined}"
+            assert not any(ln.startswith("!!") for ln in out), f"Error in {cmd!r}: {joined}"
+
+        # Live mid-sync current raise -> _guarded_torque_limit_write trims FF clamp 1000 -> 500 mA
+        sess.api.run_gcode("SET_TMC_CURRENT STEPPER=stepper_x CURRENT=3.0", timeout_s=20.0)
+        stats_out = "\n".join(sess.api.run_gcode("AWD_DUMP_STATS", timeout_s=20.0))
+        assert "clamp=+/-500mA of 1000mA requested, burst headroom 500mA" in stats_out
+        assert "Overruns: 0" in stats_out
+
+        # Motor disable auto-stops sync, re-engage & rollback to baseline cleanly
+        sess.api.run_gcode("M84", timeout_s=20.0)
+        sess.api.run_gcode("AWD_STAGE_EQUALIZER", timeout_s=20.0)
+        sess.api.run_gcode("AWD_STAGE_BASELINE", timeout_s=20.0)
+        assert sess.api.info().get("state") == "ready"
+
+    # 2. Mode-second safety gate + Real C TIM6 Following-Error E-Stop (>16384 counts)
+    with LiveKlippySession(
+        repo,
+        cfg,
+        plant=VirtualPrinterPlant(kinematics="corexy"),
+        time_scale=1.0,
+        ready_timeout_s=35.0,
+        c_core_mcus={"ouroboros_a", "ouroboros_b"},
+    ) as sess:
+        assert sess.api is not None
+        sess.api.run_gcode("SET_KINEMATIC_POSITION X=150 Y=150 Z=10", timeout_s=15.0)
+        sess.api.run_gcode("SYNC_START_AWD_A_LOOP", timeout_s=20.0)
+        h_a = sess.c_core_handles["ouroboros_a"]
+        # Disabled stepper (MODE_MOTION=0): mode-second safety gate MUST suppress E-stop
+        assert h_a.ctrl_cmd("SET_TMC_REG 4 0x68 25000").startswith("OK")
+        assert h_a.ctrl_cmd("SET_TMC_REG 4 0x6B 0").startswith("OK")
+        time.sleep(0.08)
+        assert sess.api.info().get("state") == "ready"
+        # Arm stepper_x into MODE_MOTION=3 via real motion, then inject >16384 following error
+        assert h_a.ctrl_cmd("SET_TMC_REG 4 0x68 0").startswith("OK")
+        sess.api.run_gcode("G90\nG1 X151 F6000\nM400", timeout_s=15.0)
+        time.sleep(0.04)
+        assert h_a.ctrl_cmd("SET_TMC_REG 4 0x68 25000").startswith("OK")
+        assert h_a.ctrl_cmd("SET_TMC_REG 4 0x6B 0").startswith("OK")
+        time.sleep(0.25)
+        info = sess.api.info()
+        assert info.get("state") == "shutdown"
+        assert "AWD Following Error E-Stop Triggered" in str(info.get("state_message", ""))
+        assert h_a.stats()["shutdown"] == 1
+
+    # 3. Real C TIM6 Torque-Divergence E-Stop (>1800 mA for 250 ms)
+    with LiveKlippySession(
+        repo,
+        cfg,
+        plant=VirtualPrinterPlant(kinematics="corexy"),
+        time_scale=1.0,
+        ready_timeout_s=35.0,
+        c_core_mcus={"ouroboros_a", "ouroboros_b"},
+    ) as sess:
+        assert sess.api is not None
+        sess.api.run_gcode("SET_KINEMATIC_POSITION X=150 Y=150 Z=10", timeout_s=15.0)
+        sess.api.run_gcode("G90\nG1 X151 F6000\nM400", timeout_s=15.0)
+        sess.api.run_gcode("SYNC_START_AWD_A_LOOP", timeout_s=20.0)
+        time.sleep(0.04)
+        h_a = sess.c_core_handles["ouroboros_a"]
+        assert h_a.ctrl_cmd(f"SET_TMC_REG 4 0x64 {1600 << 16}").startswith("OK")
+        assert h_a.ctrl_cmd("SET_TMC_REG 5 0x64 0").startswith("OK")
+        time.sleep(0.45)
+        info = sess.api.info()
+        assert info.get("state") == "shutdown"
+        assert "AWD Torque Divergence E-Stop Triggered" in str(info.get("state_message", ""))
+        assert h_a.stats()["shutdown"] == 1
+
+
+def test_live_full_slicer_stack_bed_mesh_arcs_retract_mpc_pause_resume() -> None:
+    """Boot real klippy.py with ALL production slicer modules active simultaneously:
+    bed_mesh, feature_accel, firmware_retraction (G10/G11 + z_hop), gcode_arcs (G2/G3),
+    shape_aware_shaping (curve pre-expand, corner flare, short-tip boost, Z-ramp, zero-stop
+    C^2 shaper crossfading), belt_frequency_map (time_scale_shapers), C^2 corner-spline +
+    S-curve, ControlMPC + power_law PA, cpap_lookahead, and SAVE/RESTORE_GCODE_STATE
+    pause/resume — including a >10 KB G-code script exercising chunked UDS sends."""
+    repo = _require_kalico()
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
+    plant = VirtualPrinterPlant.from_printer_spec(
+        spec,
+        z_corner_offsets_mm=[0.20, -0.15, 0.18, -0.12],
+    )
+    plant.hotend_thermal = HeaterThermalChannel(
+        name="extruder",
+        heater_power_w=100.0,
+        heat_capacity_j_per_k=12.0,
+        ambient_loss_w_per_k=0.14,
+        sensor_responsiveness_1_per_s=0.90,
+        ambient_temp_c=25.0,
+        block_temp_c=215.0,
+        sensor_temp_c=215.0,
+        fan_loss_gain_w_per_k=0.06,
+        use_melt_pde=False,
+    )
+    plant.bed_thermal.block_temp_c = 60.0
+    plant.bed_thermal.sensor_temp_c = 60.0
+
+    cfg = """
+[mcu]
+serial: {serial}
+
+[printer]
+kinematics: corexy
+max_velocity: 500
+max_accel: 25000
+max_z_velocity: 20
+max_z_accel: 200
+square_corner_velocity: 5.0
+corner_spline_tolerance: 0.015
+max_jerk: 500000
+scurve_enabled: True
+
+[stepper_x]
+step_pin: PA0
+dir_pin: PA1
+enable_pin: !PA2
+microsteps: 16
+rotation_distance: 40
+endstop_pin: PA3
+position_endstop: 0
+position_max: 300
+homing_speed: 80
+
+[stepper_y]
+step_pin: PA4
+dir_pin: PA5
+enable_pin: !PA6
+microsteps: 16
+rotation_distance: 40
+endstop_pin: PA7
+position_endstop: 0
+position_max: 300
+homing_speed: 80
+
+[stepper_z]
+step_pin: PB0
+dir_pin: PB1
+enable_pin: !PB2
+microsteps: 16
+rotation_distance: 8
+endstop_pin: probe:z_virtual_endstop
+position_min: -5
+position_max: 250
+homing_speed: 15
+
+[probe]
+pin: PC0
+z_offset: 0.0
+speed: 15.0
+samples: 1
+lift_speed: 25.0
+
+[safe_z_home]
+home_xy_position: 150, 150
+speed: 150
+z_hop: 5
+z_hop_speed: 25
+
+[bed_mesh]
+speed: 200
+horizontal_move_z: 5
+mesh_min: 30, 30
+mesh_max: 270, 270
+probe_count: 3, 3
+fade_start: 1.0
+fade_end: 10.0
+
+[extruder]
+step_pin: PC1
+dir_pin: PC2
+enable_pin: !PC3
+microsteps: 16
+rotation_distance: 4.637
+nozzle_diameter: 0.4
+filament_diameter: 1.75
+max_extrude_only_distance: 500
+max_extrude_cross_section: 50
+heater_pin: PD0
+sensor_type: Generic 3950
+sensor_pin: PC4
+min_temp: 0
+max_temp: 320
+min_extrude_temp: 0
+control: mpc
+heater_power: 100.0
+cooling_fan: fan
+block_heat_capacity: 12.0
+sensor_responsiveness: 0.90
+ambient_transfer: 0.14
+fan_ambient_transfer: 0.14, 0.18, 0.22
+filament_density: 1.24
+filament_heat_capacity: 1.80
+pressure_advance: 0.025
+pressure_advance_model: power_law
+power_law_exponent: 0.72
+linearization_velocity: 3.0
+pressure_advance_smooth_time: 0.020
+
+[heater_bed]
+heater_pin: PD1
+sensor_type: Generic 3950
+sensor_pin: PC5
+control: pid
+pid_Kp: 30.0
+pid_Ki: 1.0
+pid_Kd: 100.0
+min_temp: 0
+max_temp: 130
+
+[fan]
+pin: PE5
+
+[cpap_lookahead]
+fan: fan
+spinup_lead_time: 0.20
+
+[input_shaper]
+shaper_type_x: smooth_flatness
+shaper_freq_x: 128.0
+damping_ratio_x: 0.045
+shaper_type_y: smooth_flatness
+shaper_freq_y: 98.0
+damping_ratio_y: 0.050
+
+[belt_frequency_map]
+x_points: 30, 150, 270
+y_points: 30, 150, 270
+freq_x: 124.0, 127.0, 124.0, 126.0, 128.0, 126.0, 124.0, 127.0, 124.0
+freq_y: 94.0, 96.5, 94.0, 95.5, 98.0, 95.5, 94.0, 96.5, 94.0
+time_scale_shapers: True
+
+[shape_aware_shaping]
+enabled: True
+curve_pre_expand_gain: 1.0
+corner_flare_gain: 0.55
+corner_flare_auto_lead: True
+short_tip_boost_gain: 0.75
+detail_shaper_type_x: smooth_flatness
+detail_shaper_type_y: smooth_flatness
+runway_shaper_type_x: smooth_flatness_zvd
+runway_shaper_type_y: smooth_flatness_zvd
+zigzag_guard_enabled: True
+
+[feature_accel]
+outer_wall_max_x_accel: 12000
+outer_wall_max_y_accel: 12000
+inner_wall_max_x_accel: 18000
+inner_wall_max_y_accel: 18000
+sparse_infill_max_x_accel: 25000
+sparse_infill_max_y_accel: 25000
+overhang_max_x_accel: 8000
+overhang_max_y_accel: 8000
+travel_max_x_accel: 25000
+travel_max_y_accel: 25000
+
+[firmware_retraction]
+retract_length: 0.6
+retract_speed: 45
+unretract_extra_length: 0.0
+unretract_speed: 45
+z_hop_height: 0.4
+
+[gcode_arcs]
+resolution: 0.5
+
+[respond]
+"""
+    # Include >10 KB of comments + real slicer moves to verify chunked UDS KlippyApiClient.call()
+    pad_comments = "\n".join(f"; slicer_meta_block_{i:03d} " + ("x" * 64) for i in range(130))
+    torture_gcode = (
+        pad_comments
+        + """
+G90
+M83
+M106 S255
+SET_PRINT_FEATURE FEATURE=outer_wall
+; Short gear-tooth detail + runway corners (with spline=0 for corner flares & short tips)
+SET_VELOCITY_LIMIT CORNER_SPLINE_TOLERANCE=0.0 MAX_JERK=0 SCURVE=0
+G0 X100 Y100 Z0.40 F24000
+G1 X120 Y100 E0.66 F12000
+G1 X120.5 Y99.2 E0.03 F9000
+G1 X121.0 Y100.0 E0.03 F9000
+G1 X140 Y100 E0.63 F12000
+G1 X140 Y120 E0.66 F12000
+; Shallow 2.5D Z-ramp corners
+G1 X140 Y140 Z0.55 E0.66 F12000
+G1 X120 Y140 Z0.70 E0.66 F12000
+; Firmware retract + z_hop + PA/speed/flow overrides + SAVE/RESTORE_GCODE_STATE pause/resume
+G10
+G0 X160 Y140 F24000
+G11
+SET_VELOCITY_LIMIT CORNER_SPLINE_TOLERANCE=0.015 MAX_JERK=500000 SCURVE=1
+SET_PRESSURE_ADVANCE ADVANCE=0.032 SMOOTH_TIME=0.018
+M220 S115
+M221 S95
+G1 X180 Y140 E0.66 F12000
+SAVE_GCODE_STATE NAME=pause_test
+G10
+G0 X60 Y60 Z12.0 F24000
+M106 S64
+G4 P50
+RESTORE_GCODE_STATE NAME=pause_test MOVE=1 MOVE_SPEED=200
+G11
+M106 S200
+; G2/G3 arcs + segmented G1 curve
+SET_PRINT_FEATURE FEATURE=overhang
+G2 X180 Y160 I0 J10 E1.04 F9000
+G3 X180 Y140 I0 J-10 E1.04 F9000
+SET_PRINT_FEATURE FEATURE=outer_wall
+G1 X182.00 Y140.20 E0.07 F12000
+G1 X183.85 Y140.85 E0.07 F12000
+G1 X185.35 Y141.95 E0.07 F12000
+G1 X186.45 Y143.45 E0.07 F12000
+G1 X187.10 Y145.30 E0.07 F12000
+G10
+M220 S100
+M221 S100
+M400
+"""
+    )
+    assert len(torture_gcode.encode("utf-8")) > 10_000
+
+    with LiveKlippySession(
+        repo,
+        cfg,
+        plant=plant,
+        time_scale=3.0,
+        ready_timeout_s=30.0,
+        probe_kind="probe_tap",
+    ) as sess:
+        assert sess.api is not None
+        sess.api.run_gcode("G28\nM104 S215\nM140 S60", timeout_s=30.0)
+        sess.api.run_gcode("BED_MESH_CALIBRATE", timeout_s=45.0)
+        out = sess.api.run_gcode(torture_gcode, timeout_s=60.0)
+        for ln in out:
+            assert "Unknown command" not in ln and not ln.startswith("!!"), f"Error: {ln}"
+
+        objs = sess.api.query_objects(
+            {
+                "shape_aware_shaping": None,
+                "extruder": None,
+                "cpap_lookahead": None,
+                "bed_mesh": None,
+            }
+        )
+        sas = objs["shape_aware_shaping"]
+        assert sess.api.info().get("state") == "ready"
+        assert len(objs["bed_mesh"]["probed_matrix"]) == 3
+        assert sas["enabled"] is True
+        assert sas["corner_flares_inserted"] > 0
+        assert sas["short_tips_boosted"] > 0
+        assert sas["curve_vertices_expanded"] > 0
+        assert sas["z_ramp_moves_shaped"] > 0
+        assert int(objs["cpap_lookahead"]["updates_total"]) >= 2
+        assert "thermal_margin" in objs["extruder"].get("control_stats", {})
+
+

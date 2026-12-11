@@ -2572,8 +2572,21 @@ class KlippyApiClient:
             {"id": req_id, "method": method, "params": params or {}},
             separators=(",", ":"),
         ).encode("utf-8") + b"\x03"
-        self._sock.sendall(payload)
         deadline = time.monotonic() + float(timeout_s)
+        view = memoryview(payload)
+        sent = 0
+        while sent < len(payload):
+            rem = deadline - time.monotonic()
+            if rem <= 0.0:
+                raise TimeoutError(f"Klippy API call '{method}' send timed out after {timeout_s:.1f}s")
+            try:
+                n = self._sock.send(view[sent:])
+                if n <= 0:
+                    raise BrokenPipeError("Klippy API socket closed during send")
+                sent += n
+            except BlockingIOError:
+                select.select([], [self._sock], [], min(0.05, rem))
+                self._poll_messages(0.0)
         while time.monotonic() < deadline:
             if req_id in self._responses:
                 msg = self._responses.pop(req_id)
