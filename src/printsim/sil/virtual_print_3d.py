@@ -2146,6 +2146,76 @@ def build_virtual_print_3d_from_sim2d(
     )
 
 
+def _project_points_to_nominal_segments(
+    xa: np.ndarray,
+    ya: np.ndarray,
+    za: np.ndarray,
+    is_travel: np.ndarray,
+    nominal_segments: Sequence[tuple[float, float, float, float, float, str]],
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Project actual extruded points onto closest same-layer nominal CAD G-code segments."""
+    n = len(xa)
+    xc = xa.copy()
+    yc = ya.copy()
+    labels = ["travel" if bool(is_travel[i]) else "outer_wall" for i in range(n)]
+    if n == 0 or not nominal_segments:
+        return xc, yc, labels
+
+    seg_x0 = np.array([s[0] for s in nominal_segments], dtype=np.float64)
+    seg_y0 = np.array([s[1] for s in nominal_segments], dtype=np.float64)
+    seg_x1 = np.array([s[2] for s in nominal_segments], dtype=np.float64)
+    seg_y1 = np.array([s[3] for s in nominal_segments], dtype=np.float64)
+    seg_z = np.array([s[4] for s in nominal_segments], dtype=np.float64)
+    seg_feat = [str(s[5]) for s in nominal_segments]
+    dx = seg_x1 - seg_x0
+    dy = seg_y1 - seg_y0
+    len2 = np.maximum(dx * dx + dy * dy, 1e-12)
+
+    active_idx = np.flatnonzero(~is_travel)
+    if len(active_idx) == 0:
+        return xc, yc, labels
+
+    # Process in chunks to keep memory tiny even on long prints
+    best_seg = np.full(len(active_idx), -1, dtype=np.int32)
+    chunk = 1024
+    for start in range(0, len(active_idx), chunk):
+        idx = active_idx[start : start + chunk]
+        px = xa[idx][:, None]
+        py = ya[idx][:, None]
+        pz = za[idx][:, None]
+        t_proj = np.clip(((px - seg_x0[None, :]) * dx[None, :] + (py - seg_y0[None, :]) * dy[None, :]) / len2[None, :], 0.0, 1.0)
+        qx = seg_x0[None, :] + t_proj * dx[None, :]
+        qy = seg_y0[None, :] + t_proj * dy[None, :]
+        # Prefer segments on the same layer via strong Z penalty
+        d2 = (px - qx) ** 2 + (py - qy) ** 2 + 1e4 * (pz - seg_z[None, :]) ** 2
+        best = np.argmin(d2, axis=1)
+        best_seg[start : start + len(idx)] = best
+        row_arange = np.arange(len(idx))
+        xc[idx] = qx[row_arange, best]
+        yc[idx] = qy[row_arange, best]
+        for k, sample_i in enumerate(idx):
+            labels[int(sample_i)] = seg_feat[int(best[k])]
+
+    # Preserve exact sharp CAD vertices where consecutive samples cross from segment p to c
+    for k in range(1, len(active_idx)):
+        if active_idx[k] != active_idx[k - 1] + 1:
+            continue
+        sp = int(best_seg[k - 1])
+        sc = int(best_seg[k])
+        if sp == sc or sp < 0 or sc < 0:
+            continue
+        if math.hypot(float(seg_x1[sp] - seg_x0[sc]), float(seg_y1[sp] - seg_y0[sc])) < 0.05:
+            lp = math.hypot(float(dx[sp]), float(dy[sp]))
+            lc = math.hypot(float(dx[sc]), float(dy[sc]))
+            if lp > 1e-4 and lc > 1e-4:
+                cos_ang = (float(dx[sp]) * float(dx[sc]) + float(dy[sp]) * float(dy[sc])) / (lp * lc)
+                if cos_ang < 0.85:  # turn angle > ~31 deg -> snap reference vertex to exact CAD corner
+                    i_snap = int(active_idx[k])
+                    xc[i_snap] = float(seg_x1[sp])
+                    yc[i_snap] = float(seg_y1[sp])
+    return xc, yc, labels
+
+
 def build_virtual_print_3d_from_wire(
     wire_result: WireToPlantResult,
     params: PlantParams,
@@ -2153,6 +2223,11 @@ def build_virtual_print_3d_from_wire(
     layer_height_mm: float = 0.20,
     config: VirtualPrint3DConfig | None = None,
     thresholds: MetrologyThresholds | None = None,
+    xy_offset_mm: tuple[float, float] = (0.0, 0.0),
+    z_offset_mm: float | None = None,
+    nominal_segments: Sequence[tuple[float, float, float, float, float, str]] | None = None,
+    nominal_od_mm: float | None = None,
+    nominal_id_hole_mm: float | None = None,
 ) -> VirtualPrint3DResult:
     """Build a 3D deposited-bead part & virtual metrology scorecard from a ``WireToPlantResult``."""
     cfg = dataclasses.replace(config) if config is not None else VirtualPrint3DConfig()
@@ -2163,20 +2238,33 @@ def build_virtual_print_3d_from_wire(
     dt_orig = float(wire_result.t_s[1] - wire_result.t_s[0]) if n_orig > 1 else 4e-5
     stride = max(1, int(round(2e-4 / max(dt_orig, 1e-6))))
 
+    ox, oy = float(xy_offset_mm[0]), float(xy_offset_mm[1])
     t_s = wire_result.t_s[::stride].astype(np.float64)
-    xc = wire_result.x_cmd_mm[::stride].astype(np.float64)
-    yc = wire_result.y_cmd_mm[::stride].astype(np.float64)
-    xa = wire_result.x_act_mm[::stride].astype(np.float64)
-    ya = wire_result.y_act_mm[::stride].astype(np.float64)
+    xc = wire_result.x_cmd_mm[::stride].astype(np.float64) + ox
+    yc = wire_result.y_cmd_mm[::stride].astype(np.float64) + oy
+    xa = wire_result.x_act_mm[::stride].astype(np.float64) + ox
+    ya = wire_result.y_act_mm[::stride].astype(np.float64) + oy
     n = len(t_s)
 
+    z0 = cfg.layer_height_mm if z_offset_mm is None else float(z_offset_mm)
+    if wire_result.z_cmd_mm is not None and len(wire_result.z_cmd_mm) == n_orig:
+        zc = wire_result.z_cmd_mm[::stride].astype(np.float64) + z0
+        za = zc.copy()
+        layer_idx = np.maximum(0, np.round((zc - z0) / max(cfg.layer_height_mm, 1e-4)).astype(np.int32))
+    else:
+        zc = np.full(n, z0, dtype=np.float64)
+        za = np.full(n, z0, dtype=np.float64)
+        layer_idx = np.zeros(n, dtype=np.int32)
+
+    dt_g = np.maximum(np.gradient(t_s), 1e-6) if n > 1 else np.ones(n)
+    v_xy_act_est = np.hypot(np.gradient(xa) / dt_g, np.gradient(ya) / dt_g) if n > 1 else np.zeros(n)
     a_fil_mm2 = 0.25 * math.pi * (cfg.filament_diameter_mm ** 2)
     if wire_result.e_vel_mm_s is not None and len(wire_result.e_vel_mm_s) == n_orig:
         e_vel = wire_result.e_vel_mm_s[::stride].astype(np.float64)
-        q_cmd = a_fil_mm2 * np.maximum(0.0, e_vel)
-        is_retract = e_vel < -1.0
+        # Exclude stationary prime/unretract moves (v_xy < 1 mm/s) from bead deposition flow
+        q_cmd = np.where(v_xy_act_est >= 1.0, a_fil_mm2 * np.maximum(0.0, e_vel), 0.0)
+        is_retract = (e_vel < -1.0) & (v_xy_act_est < 5.0)
     else:
-        dt_g = np.maximum(np.gradient(t_s), 1e-6) if n > 1 else np.ones(n)
         v_xy = np.hypot(np.gradient(xc) / dt_g, np.gradient(yc) / dt_g) if n > 1 else np.zeros(n)
         q_cmd = np.where(v_xy > 2.0, v_xy * cfg.line_width_mm * cfg.layer_height_mm, 0.0)
         is_retract = np.zeros(n, dtype=bool)
@@ -2191,24 +2279,82 @@ def build_virtual_print_3d_from_wire(
         if len(wire_result.t_thermal_s) >= 2
         else None
     )
-    is_travel = q_cmd <= 0.05
-    labels = ["travel" if bool(is_travel[i]) else "outer_wall" for i in range(n)]
+    is_travel = (q_cmd <= 0.05) | (v_xy_act_est < 1.0)
+    # Bridge brief PA corner-braking dips (< 40 ms, no stationary retraction, same layer, < 4.5 mm gap)
+    # so continuous perimeters do not fracture right at 90-degree corners.
+    if n > 4:
+        dt_est = max(float(np.median(np.diff(t_s))), 1e-5)
+        max_gap_pts = max(1, int(round(0.040 / dt_est)))
+        i = 0
+        while i < n:
+            if is_travel[i]:
+                j = i
+                while j < n and is_travel[j]:
+                    j += 1
+                if (
+                    i > 0
+                    and j < n
+                    and (j - i) <= max_gap_pts
+                    and layer_idx[i - 1] == layer_idx[j]
+                    and not np.any(is_retract[i:j])
+                    and float(np.min(v_xy_act_est[i:j])) >= 2.0
+                    and math.hypot(float(xa[j] - xa[i - 1]), float(ya[j] - ya[i - 1])) < 4.5
+                ):
+                    is_travel[i:j] = False
+                i = j
+            else:
+                i += 1
+    # When real firmware e_vel (with PA baked in) is present, compute the physical nozzle
+    # outflow q_act via a viscoelastic melt-zone chamber ODE driven by Kalico's actual e_vel,
+    # while keeping q_cmd = nominal geometric flow (v_xy * w0 * h0) so bead-width metrology
+    # compares actual deposited cross-section against the true nominal CAD bead!
+    q_act_override: np.ndarray | None = None
+    if wire_result.e_vel_mm_s is not None and len(wire_result.e_vel_mm_s) == n_orig and n > 1:
+        e_vel_signed = wire_result.e_vel_mm_s[::stride].astype(np.float64)
+        q_mot_signed = np.where(~is_travel, a_fil_mm2 * e_vel_signed, 0.0)
+        tau_m = max(float(cfg.melt_chamber_tau_s), 0.025)
+        q_noz = np.zeros(n, dtype=np.float64)
+        q_state = 0.0
+        for idx_t in range(n):
+            dt_t = float(t_s[idx_t] - t_s[idx_t - 1]) if idx_t > 0 else 0.0
+            if is_travel[idx_t]:
+                if is_retract[idx_t]:
+                    q_state = 0.0
+                else:
+                    q_state *= math.exp(-dt_t / tau_m)
+                q_noz[idx_t] = 0.0
+            else:
+                if idx_t > 0 and is_travel[idx_t - 1]:
+                    # Primed nozzle at start of extrusion run
+                    q_state = max(q_state, float(v_xy_act_est[idx_t] * cfg.line_width_mm * cfg.layer_height_mm))
+                alpha_m = dt_t / (tau_m + dt_t) if dt_t > 0.0 else 1.0
+                q_state = max(0.0, q_state + alpha_m * (float(q_mot_signed[idx_t]) - q_state))
+                q_noz[idx_t] = q_state
+        q_act_override = q_noz
+        q_cmd = np.where(~is_travel, v_xy_act_est * cfg.line_width_mm * cfg.layer_height_mm, 0.0)
+    if nominal_segments:
+        xc, yc, labels = _project_points_to_nominal_segments(xa, ya, za, is_travel, nominal_segments)
+    else:
+        labels = ["travel" if bool(is_travel[i]) else "outer_wall" for i in range(n)]
 
     traj = NozzleTrajectory3D(
         t_s=t_s,
         x_cmd_mm=xc,
         y_cmd_mm=yc,
-        z_cmd_mm=np.full(n, cfg.layer_height_mm, dtype=np.float64),
+        z_cmd_mm=zc,
         x_act_mm=xa,
         y_act_mm=ya,
-        z_act_mm=np.full(n, cfg.layer_height_mm, dtype=np.float64),
+        z_act_mm=za,
         q_cmd_mm3_s=q_cmd,
+        q_act_mm3_s=q_act_override,
         cpap_duty=cpap,
         hotend_temp_c=t_blk,
         feature_labels=labels,
-        layer_idx=np.zeros(n, dtype=np.int32),
+        layer_idx=layer_idx,
         is_travel=is_travel,
         is_retract=is_retract,
+        nominal_od_mm=nominal_od_mm,
+        nominal_id_hole_mm=nominal_id_hole_mm,
         printer_name=params.name,
         source=f"wire_to_plant:{wire_result.plant_mode}",
     )
@@ -2415,6 +2561,272 @@ def generate_calibration_coupon_trajectory(
     )
 
 
+def generate_calibration_coupon_gcode(
+    *,
+    layers: int = 2,
+    layer_height_mm: float = 0.20,
+    od_square_mm: float = 24.0,
+    id_hole_diameter_mm: float = 10.0,
+    bridge_span_mm: float = 16.0,
+    feed_mm_s: float = 200.0,
+    center_xy_mm: tuple[float, float] = (150.0, 150.0),
+    line_width_mm: float = 0.45,
+    filament_diameter_mm: float = 1.75,
+    hole_segments: int = 48,
+    use_feature_tags: bool = True,
+) -> tuple[str, list[tuple[float, float, float, float, float, str]], tuple[float, float, float]]:
+    """Generate real G-code for the multi-layer 3D calibration coupon (OD square + ID hole + bridge).
+
+    Returns ``(gcode_text, nominal_segments, origin_xyz_mm)`` where ``origin_xyz_mm`` is the
+    exact ``SET_KINEMATIC_POSITION`` starting coordinate used by Kalico batch mode.
+    """
+    cx, cy = float(center_xy_mm[0]), float(center_xy_mm[1])
+    half_od = 0.5 * float(od_square_mm)
+    r_hole = 0.5 * float(id_hole_diameter_mm)
+    a_fil = 0.25 * math.pi * (float(filament_diameter_mm) ** 2)
+    e_per_mm = (float(line_width_mm) * float(layer_height_mm)) / max(a_fil, 1e-6)
+    f_print = float(feed_mm_s) * 60.0
+    f_bridge = 0.75 * f_print
+    f_travel = 21000.0
+    f_retract = 2400.0
+
+    sq = [
+        (cx - half_od, cy - half_od),
+        (cx + half_od, cy - half_od),
+        (cx + half_od, cy + half_od),
+        (cx - half_od, cy + half_od),
+    ]
+    origin_xyz = (sq[0][0], sq[0][1], float(layer_height_mm))
+    lines = [
+        "G90",
+        "M83",
+        f"SET_KINEMATIC_POSITION X={origin_xyz[0]:.3f} Y={origin_xyz[1]:.3f} Z={origin_xyz[2]:.3f}",
+        "M106 S128",
+    ]
+    nominal_segments: list[tuple[float, float, float, float, float, str]] = []
+
+    for l_idx in range(max(1, int(layers))):
+        z_mm = (l_idx + 1) * float(layer_height_mm)
+        if l_idx > 0:
+            lines.append(f"G0 Z{z_mm:.3f} F1800")
+            lines.append(f"G0 X{sq[0][0]:.3f} Y{sq[0][1]:.3f} F{f_travel:.0f}")
+            lines.append(f"G1 E0.6000 F{f_retract:.0f}")
+
+        # 1. Outer square perimeter
+        if use_feature_tags:
+            lines.append('SET_PRINT_FEATURE FEATURE="Outer wall"')
+        px, py = sq[0]
+        for nxt in (sq[1], sq[2], sq[3], sq[0]):
+            dist = math.hypot(nxt[0] - px, nxt[1] - py)
+            lines.append(f"G1 X{nxt[0]:.3f} Y{nxt[1]:.3f} E{dist * e_per_mm:.5f} F{f_print:.0f}")
+            nominal_segments.append((px, py, nxt[0], nxt[1], z_mm, "outer_wall"))
+            px, py = nxt
+
+        # 2. Retract & travel to inner hole
+        hx0, hy0 = cx + r_hole, cy
+        lines.append(f"G1 E-0.6000 F{f_retract:.0f}")
+        if use_feature_tags:
+            lines.append('SET_PRINT_FEATURE FEATURE="Travel"')
+        lines.append(f"G0 X{hx0:.3f} Y{hy0:.3f} F{f_travel:.0f}")
+        lines.append(f"G1 E0.6000 F{f_retract:.0f}")
+
+        # 3. Inner hole polygon
+        if use_feature_tags:
+            lines.append('SET_PRINT_FEATURE FEATURE="Outer wall"')
+        px, py = hx0, hy0
+        n_seg = max(16, int(hole_segments))
+        for k in range(1, n_seg + 1):
+            ang = 2.0 * math.pi * k / n_seg
+            nx = cx + r_hole * math.cos(ang)
+            ny = cy + r_hole * math.sin(ang)
+            dist = math.hypot(nx - px, ny - py)
+            lines.append(f"G1 X{nx:.3f} Y{ny:.3f} E{dist * e_per_mm:.5f} F{0.85 * f_print:.0f}")
+            nominal_segments.append((px, py, nx, ny, z_mm, "hole"))
+            px, py = nx, ny
+
+        # 4. Retract & travel to bridge span with CPAP boost
+        bx0, by0 = cx - 0.5 * float(bridge_span_mm), cy + half_od + 4.0
+        bx1, by1 = cx + 0.5 * float(bridge_span_mm), cy + half_od + 4.0
+        lines.append(f"G1 E-0.6000 F{f_retract:.0f}")
+        if use_feature_tags:
+            lines.append('SET_PRINT_FEATURE FEATURE="Bridge"')
+        lines.append("M106 S255")
+        lines.append(f"G0 X{bx0:.3f} Y{by0:.3f} F{f_travel:.0f}")
+        lines.append(f"G1 E0.6000 F{f_retract:.0f}")
+        bdist = math.hypot(bx1 - bx0, by1 - by0)
+        lines.append(f"G1 X{bx1:.3f} Y{by1:.3f} E{bdist * e_per_mm:.5f} F{f_bridge:.0f}")
+        nominal_segments.append((bx0, by0, bx1, by1, z_mm, "bridge"))
+        lines.append("M106 S128")
+        lines.append(f"G1 E-0.6000 F{f_retract:.0f}")
+
+    lines.append("G4 P50")
+    return "\n".join(lines) + "\n", nominal_segments, origin_xyz
+
+
+def run_live_klippy_virtual_print_3d(
+    spec: Any,
+    kalico_repo: str | pathlib.Path | None = None,
+    *,
+    gcode_text: str | None = None,
+    cfg_text: str | None = None,
+    layers: int = 2,
+    layer_height_mm: float = 0.20,
+    line_width_mm: float = 0.45,
+    feed_mm_s: float = 200.0,
+    od_square_mm: float = 24.0,
+    id_hole_diameter_mm: float = 10.0,
+    bridge_span_mm: float = 16.0,
+    shaper_type_x: str = "smooth_flatness",
+    shaper_type_y: str | None = None,
+    damping_ratio_x: float | None = None,
+    damping_ratio_y: float | None = None,
+    max_accel_mm_s2: float | None = None,
+    scv_mm_s: float | None = None,
+    corner_spline_tolerance_mm: float = 0.0,
+    max_jerk_mm_s3: float = 0.0,
+    enable_shape_aware_shaping: bool = False,
+    time_scale_shapers: bool = False,
+    enable_belt_map: bool = False,
+    pa_model: str = "recipr",
+    cpap_lookahead: bool = True,
+    plant_mode: str = "foc",
+    include_frame_mode: bool = True,
+    config: VirtualPrint3DConfig | None = None,
+    thresholds: MetrologyThresholds | None = None,
+    timeout_s: float = 45.0,
+) -> tuple[VirtualPrint3DResult, WireToPlantResult]:
+    """Boot real Kalico ``klippy.py`` in batch mode, replay its binary step stream into
+    PrintSim's 25 kHz multiphysics plant, and build a full 3D deposited-bead metrology result.
+    """
+    from .kalico_bridge import resolve_kalico_repo
+    from .klippy_batch import generate_dual_ouroboros_batch_cfg
+    from .plant import PlantParams
+    from .wire_to_plant import WirePlantConfig, replay_klippy_batch_to_plant
+
+    repo = resolve_kalico_repo(kalico_repo)
+    params = PlantParams.from_printer_spec(spec)
+    bx_mm, by_mm, bz_mm = (float(v) for v in spec.kinematics.build_volume_mm)
+    center_xy = (0.5 * bx_mm, 0.5 * by_mm)
+
+    nominal_segments: list[tuple[float, float, float, float, float, str]] | None = None
+    origin_xyz = (center_xy[0] - 0.5 * od_square_mm, center_xy[1] - 0.5 * od_square_mm, layer_height_mm)
+    nom_od: float | None = od_square_mm
+    nom_id: float | None = id_hole_diameter_mm
+    if gcode_text is None:
+        gcode_text, nominal_segments, origin_xyz = generate_calibration_coupon_gcode(
+            layers=layers,
+            layer_height_mm=layer_height_mm,
+            od_square_mm=od_square_mm,
+            id_hole_diameter_mm=id_hole_diameter_mm,
+            bridge_span_mm=bridge_span_mm,
+            feed_mm_s=feed_mm_s,
+            center_xy_mm=center_xy,
+            line_width_mm=line_width_mm,
+            use_feature_tags=(cfg_text is None),
+        )
+    else:
+        nom_od = None
+        nom_id = None
+        if "SET_KINEMATIC_POSITION" not in gcode_text.upper() and "G28" not in gcode_text.upper():
+            gcode_text = f"SET_KINEMATIC_POSITION X=0 Y=0 Z={layer_height_mm:.3f}\n" + gcode_text
+            origin_xyz = (0.0, 0.0, layer_height_mm)
+        else:
+            origin_xyz = (0.0, 0.0, 0.0)
+
+    if cfg_text is None:
+        a_lim = float(max_accel_mm_s2 or spec.kinematics.max_accel_mm_s2)
+        v_lim = float(spec.kinematics.max_velocity_mm_s)
+        scv = float(scv_mm_s or spec.kinematics.square_corner_velocity_mm_s)
+        sh_y = shaper_type_y or shaper_type_x
+        fx_center = params.sample_spatial_freq_hz(center_xy[0], center_xy[1], "x")
+        fy_center = params.sample_spatial_freq_hz(center_xy[0], center_xy[1], "y")
+        bm_pts_x = [0.15 * bx_mm, 0.5 * bx_mm, 0.85 * bx_mm]
+        bm_pts_y = [0.15 * by_mm, 0.5 * by_mm, 0.85 * by_mm]
+        bm_grid_x = [[params.sample_spatial_freq_hz(px, py, "x") for px in bm_pts_x] for py in bm_pts_y]
+        bm_grid_y = [[params.sample_spatial_freq_hz(px, py, "y") for px in bm_pts_x] for py in bm_pts_y]
+        cfg_text = generate_dual_ouroboros_batch_cfg(
+            f_x_hz=fx_center,
+            f_y_hz=fy_center,
+            max_x_accel_mm_s2=a_lim,
+            max_y_accel_mm_s2=a_lim,
+            max_velocity_mm_s=v_lim,
+            square_corner_velocity_mm_s=scv,
+            bed_x_mm=bx_mm,
+            bed_y_mm=by_mm,
+            bed_z_mm=bz_mm,
+            shaper_type_x=shaper_type_x,
+            shaper_type_y=sh_y,
+            damping_ratio_x=damping_ratio_x,
+            damping_ratio_y=damping_ratio_y,
+            pa_model=pa_model if pa_model in ("linear", "tanh", "recipr") else "linear",
+            linear_advance=0.0 if pa_model == "none" else (0.015 if pa_model == "recipr" else 0.025),
+            nonlinear_offset=0.0 if pa_model != "recipr" else 0.025,
+            enable_feature_accel=True,
+            enable_cpap_lookahead=bool(cpap_lookahead),
+            enable_belt_map=bool(enable_belt_map),
+            time_scale_shapers=bool(time_scale_shapers),
+            belt_map_x_points=bm_pts_x if enable_belt_map else None,
+            belt_map_y_points=bm_pts_y if enable_belt_map else None,
+            belt_map_freq_x_grid=bm_grid_x if enable_belt_map else None,
+            belt_map_freq_y_grid=bm_grid_y if enable_belt_map else None,
+            enable_shape_aware_shaping=bool(enable_shape_aware_shaping),
+            corner_spline_tolerance_mm=float(corner_spline_tolerance_mm),
+            max_jerk_mm_s3=float(max_jerk_mm_s3),
+            scurve_enabled=(max_jerk_mm_s3 > 0.0),
+            enable_gcode_arcs=True,
+            feature_overrides={
+                "outer_wall_max_x_accel": a_lim,
+                "outer_wall_max_y_accel": a_lim,
+                "bridge_max_x_accel": a_lim,
+                "bridge_max_y_accel": a_lim,
+                "travel_max_x_accel": min(a_lim * 1.5, 100_000.0),
+                "travel_max_y_accel": min(a_lim * 1.5, 100_000.0),
+            },
+        )
+
+    wcfg = WirePlantConfig(
+        include_frame_mode=bool(include_frame_mode),
+        use_spatial_fea_stiffness=True,
+        bed_origin_xy_mm=(float(origin_xyz[0]), float(origin_xyz[1])),
+    )
+    wire_res = replay_klippy_batch_to_plant(
+        repo,
+        cfg_text,
+        gcode_text,
+        params=params,
+        config=wcfg,
+        plant_mode=plant_mode,
+        timeout_s=timeout_s,
+    )
+    if not wire_res.klippy_batch_passed:
+        errs = wire_res.extra.get("klippy_error_lines", [])
+        tail = wire_res.extra.get("klippy_log_tail", "")
+        raise RuntimeError(f"Live klippy.py batch failed: {errs}\n{tail}")
+
+    vp_cfg = dataclasses.replace(config) if config is not None else VirtualPrint3DConfig(
+        line_width_mm=float(line_width_mm),
+        layer_height_mm=float(layer_height_mm),
+        # Real klippy.py wire e_vel already carries Kalico's live kin_extruder.c PA;
+        # avoid double-applying synthetic PA on top of real firmware PA.
+        pa_mode="none",
+        cpap_lookahead_ms=200.0 if cpap_lookahead else 0.0,
+    )
+    vp_res = build_virtual_print_3d_from_wire(
+        wire_res,
+        params,
+        layer_height_mm=layer_height_mm,
+        config=vp_cfg,
+        thresholds=thresholds,
+        xy_offset_mm=(origin_xyz[0], origin_xyz[1]),
+        z_offset_mm=origin_xyz[2],
+        nominal_segments=nominal_segments,
+        nominal_od_mm=nom_od,
+        nominal_id_hole_mm=nom_id,
+    )
+    vp_res.source = f"live_klippy:{shaper_type_x}:{plant_mode}"
+    return vp_res, wire_res
+
+
 __all__ = [
     "DEFECT_CHANNEL_NAMES",
     "BeadMesh3D",
@@ -2429,5 +2841,7 @@ __all__ = [
     "build_virtual_print_3d_from_wire",
     "export_bead_mesh_ply",
     "export_bead_mesh_stl",
+    "generate_calibration_coupon_gcode",
     "generate_calibration_coupon_trajectory",
+    "run_live_klippy_virtual_print_3d",
 ]

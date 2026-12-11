@@ -782,3 +782,54 @@ def test_track4_modules_stay_outside_wasm_dispatch() -> None:
     )
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"WASM isolation probe failed:\n{proc.stderr}"
+
+
+def test_live_klippy_virtual_print_3d_state_shape_improves_holes_and_speed() -> None:
+    """End-to-end real klippy.py step-stream -> 25 kHz plant -> 3D Virtual Print metrology."""
+    from printsim.schema import PrinterSpec
+    from printsim.sil.kalico_bridge import resolve_kalico_repo
+    from printsim.sil.klippy_batch import is_klippy_batch_available
+    from printsim.sil.plant import PlantParams
+    from printsim.sil.virtual_print_3d import run_live_klippy_virtual_print_3d
+
+    kalico_repo = resolve_kalico_repo(None)
+    if not is_klippy_batch_available(kalico_repo):
+        pytest.skip("Sibling Kalico checkout not available for live klippy.py virtual print")
+
+    spec = PrinterSpec.from_yaml(
+        pathlib.Path(__file__).resolve().parents[1] / "examples" / "voron_monolith_awd.yaml"
+    )
+    params = PlantParams.from_printer_spec(spec)
+
+    vp_stock, wr_stock = run_live_klippy_virtual_print_3d(
+        spec,
+        kalico_repo,
+        layers=2,
+        max_accel_mm_s2=25000.0,
+        shaper_type_x="mzv",
+        damping_ratio_x=0.10,
+        damping_ratio_y=0.10,
+    )
+    vp_full, wr_full = run_live_klippy_virtual_print_3d(
+        spec,
+        kalico_repo,
+        layers=2,
+        max_accel_mm_s2=25000.0,
+        shaper_type_x="smooth_flatness",
+        damping_ratio_x=params.zeta_x,
+        damping_ratio_y=params.zeta_y,
+        enable_belt_map=True,
+        time_scale_shapers=True,
+        enable_shape_aware_shaping=True,
+        corner_spline_tolerance_mm=0.015,
+    )
+
+    assert vp_stock.mesh.layer_count == 2
+    assert vp_full.mesh.layer_count == 2
+    assert vp_stock.scorecard.corner_count >= 6
+    assert vp_full.scorecard.corner_count >= 6
+    assert wr_full.missed_steps == 0
+    # Full State+Shape+AUTO-zeta+C2 prints faster with tighter ID holes & lower ringing
+    assert wr_full.sim_duration_s < wr_stock.sim_duration_s
+    assert vp_full.scorecard.id_hole_abs_error_um < vp_stock.scorecard.id_hole_abs_error_um
+    assert vp_full.scorecard.ringing_peak_um < vp_stock.scorecard.ringing_peak_um

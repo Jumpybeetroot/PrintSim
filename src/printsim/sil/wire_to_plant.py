@@ -449,6 +449,7 @@ class DecodedWireBundle:
     corexy_sync: CoreXYSyncReport
     command_counts: dict[str, int]
     e_pos_mm: np.ndarray | None = None
+    z_pos_mm: np.ndarray | None = None
 
 
 @dataclasses.dataclass
@@ -532,6 +533,7 @@ class WireToPlantResult:
     vy_cmd_mm_s: np.ndarray | None = None
     e_cmd_mm: np.ndarray | None = None
     e_vel_mm_s: np.ndarray | None = None
+    z_cmd_mm: np.ndarray | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1743,6 +1745,8 @@ def reconstruct_wire_signals(
     traj_e = steppers_by_role.get("extruder")
     e_pos = traj_e.pos_mm if traj_e is not None else zeros
     e_vel = traj_e.vel_mm_s if traj_e is not None else zeros
+    traj_z = steppers_by_role.get("stepper_z")
+    z_pos = traj_z.pos_mm if traj_z is not None else None
 
     # Pass 4: Build PWM timelines (heater / CPAP / arbitrary PWM OIDs)
     pwm_by_oid: dict[int | str, PwmTimeline] = {}
@@ -1835,6 +1839,7 @@ def reconstruct_wire_signals(
         vb_cmd_mm_s=b_vel,
         e_vel_mm_s=e_vel,
         e_pos_mm=e_pos,
+        z_pos_mm=z_pos,
         pwm_by_oid=pwm_by_oid,
         pwm_by_role=pwm_by_role,
         ff_knots=ff_knots,
@@ -2418,6 +2423,7 @@ def replay_wire_commands_to_plant(
         vy_cmd_mm_s=bundle.vy_cmd_mm_s,
         e_cmd_mm=bundle.e_pos_mm,
         e_vel_mm_s=bundle.e_vel_mm_s,
+        z_cmd_mm=bundle.z_pos_mm,
     )
 
 

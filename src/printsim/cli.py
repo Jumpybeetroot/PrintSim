@@ -4458,6 +4458,14 @@ def virtual_print_cmd(
     id_hole_mm: float = typer.Option(10.0, "--id-hole", help="Calibration coupon ID hole (mm)"),
     pa_mode: str = typer.Option("recipr", "--pa-mode", help="Pressure advance mode: recipr, linear, none"),
     cpap_lookahead: bool = typer.Option(True, "--cpap-lookahead/--no-cpap-lookahead", help="Enable CPAP pre-spool lookahead"),
+    live_klippy: bool = typer.Option(False, "--live-klippy", help="Boot real Kalico klippy.py batch mode and replay binary step stream into 25 kHz plant"),
+    kalico_repo: Optional[Path] = typer.Option(None, "--kalico", help="Path to local Kalico checkout (used with --live-klippy)"),
+    gcode_file: Optional[Path] = typer.Option(None, "--gcode", help="Optional custom G-code file (used with --live-klippy)"),
+    shaper: str = typer.Option("smooth_flatness", "--shaper", help="Input shaper/smoother for --live-klippy"),
+    damping_ratio: Optional[float] = typer.Option(None, "--damping-ratio", help="Override shaper damping ratio for --live-klippy (default: plant FEA zeta)"),
+    corner_spline_tol_mm: float = typer.Option(0.0, "--corner-spline-tol", help="Kalico C^2 corner_spline_tolerance in mm (used with --live-klippy)"),
+    shape_aware: bool = typer.Option(False, "--shape-aware/--no-shape-aware", help="Enable Kalico [shape_aware_shaping] + time_scale_shapers (used with --live-klippy)"),
+    plant_mode: str = typer.Option("foc", "--plant-mode", help="Plant drive mode for --live-klippy: foc or open_loop_stepper"),
     export_stl: Optional[Path] = typer.Option(None, "--export-stl", help="Export 3D deposited bead mesh as STL"),
     export_ply: Optional[Path] = typer.Option(None, "--export-ply", help="Export defect-colored bead mesh as PLY"),
     ply_channel: str = typer.Option("contour_error_um", "--ply-channel", help="Defect channel for PLY vertex colors"),
@@ -4472,6 +4480,7 @@ def virtual_print_cmd(
         export_bead_mesh_ply,
         export_bead_mesh_stl,
         generate_calibration_coupon_trajectory,
+        run_live_klippy_virtual_print_3d,
     )
 
     if not spec_file.is_file():
@@ -4480,23 +4489,57 @@ def virtual_print_cmd(
 
     spec = PrinterSpec.from_yaml(spec_file)
     params = PlantParams.from_printer_spec(spec)
-    traj = generate_calibration_coupon_trajectory(
-        layers=int(layers),
-        layer_height_mm=float(layer_height_mm),
-        od_square_mm=float(od_square_mm),
-        id_hole_diameter_mm=float(id_hole_mm),
-        feed_mm_s=float(feed_mm_s),
-        ringing_freq_hz=float(params.f_x_hz),
-        center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
-        line_width_mm=float(line_width_mm),
-    )
-    cfg = VirtualPrint3DConfig(
-        line_width_mm=float(line_width_mm),
-        layer_height_mm=float(layer_height_mm),
-        pa_mode=str(pa_mode),
-        cpap_lookahead_ms=200.0 if cpap_lookahead else 0.0,
-    )
-    res = build_virtual_print_3d_from_trajectory(traj, params, config=cfg)
+    wire_summary: dict[str, Any] | None = None
+    if live_klippy:
+        custom_gcode = gcode_file.read_text(encoding="utf-8") if gcode_file is not None else None
+        dr_x = float(damping_ratio) if damping_ratio is not None else float(params.zeta_x)
+        dr_y = float(damping_ratio) if damping_ratio is not None else float(params.zeta_y)
+        res, wire_res = run_live_klippy_virtual_print_3d(
+            spec,
+            kalico_repo=kalico_repo,
+            gcode_text=custom_gcode,
+            layers=int(layers),
+            layer_height_mm=float(layer_height_mm),
+            line_width_mm=float(line_width_mm),
+            feed_mm_s=float(feed_mm_s),
+            od_square_mm=float(od_square_mm),
+            id_hole_diameter_mm=float(id_hole_mm),
+            shaper_type_x=str(shaper),
+            damping_ratio_x=dr_x,
+            damping_ratio_y=dr_y,
+            corner_spline_tolerance_mm=float(corner_spline_tol_mm),
+            enable_shape_aware_shaping=bool(shape_aware),
+            enable_belt_map=bool(shape_aware),
+            time_scale_shapers=bool(shape_aware),
+            pa_model=str(pa_mode),
+            cpap_lookahead=bool(cpap_lookahead),
+            plant_mode=str(plant_mode),
+        )
+        wire_summary = {
+            "sim_duration_s": round(float(wire_res.sim_duration_s), 4),
+            "missed_steps": int(wire_res.missed_steps),
+            "peak_iq_a": round(float(wire_res.peak_iq_a), 3),
+            "peak_vq_v": round(float(wire_res.peak_vq_v), 2),
+            "wire_commands": int(sum(wire_res.command_counts.values())),
+        }
+    else:
+        traj = generate_calibration_coupon_trajectory(
+            layers=int(layers),
+            layer_height_mm=float(layer_height_mm),
+            od_square_mm=float(od_square_mm),
+            id_hole_diameter_mm=float(id_hole_mm),
+            feed_mm_s=float(feed_mm_s),
+            ringing_freq_hz=float(params.f_x_hz),
+            center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
+            line_width_mm=float(line_width_mm),
+        )
+        cfg = VirtualPrint3DConfig(
+            line_width_mm=float(line_width_mm),
+            layer_height_mm=float(layer_height_mm),
+            pa_mode=str(pa_mode),
+            cpap_lookahead_ms=200.0 if cpap_lookahead else 0.0,
+        )
+        res = build_virtual_print_3d_from_trajectory(traj, params, config=cfg)
 
     exports: dict[str, str] = {}
     if export_stl is not None:
@@ -4518,6 +4561,8 @@ def virtual_print_cmd(
         "layer_summaries": list(res.layer_summaries),
         "exports": exports,
     }
+    if wire_summary is not None:
+        payload["wire_summary"] = wire_summary
     if save_json is not None:
         save_json.parent.mkdir(parents=True, exist_ok=True)
         save_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
