@@ -1200,6 +1200,36 @@ TOOLS_SCHEMA = [
                     "default": True,
                     "description": "Enable CPAP pre-spool lookahead.",
                 },
+                "use_live_klippy": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, boot real Kalico klippy.py batch mode and replay binary step pulses through PrintSim's 25 kHz multiphysics plant.",
+                },
+                "kalico_repo": {
+                    "type": "string",
+                    "description": "Optional path to local Kalico checkout (used with use_live_klippy=true).",
+                },
+                "shaper_type": {
+                    "type": "string",
+                    "default": "smooth_flatness",
+                    "description": "Input shaper/smoother type when use_live_klippy=true (e.g. smooth_flatness, smooth_mzv, mzv).",
+                },
+                "enable_shape_aware": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Enable Kalico [shape_aware_shaping] + time_scale_shapers when use_live_klippy=true.",
+                },
+                "corner_spline_tolerance_mm": {
+                    "type": "number",
+                    "default": 0.0,
+                    "description": "Kalico C^2 corner_spline_tolerance in mm when use_live_klippy=true.",
+                },
+                "plant_mode": {
+                    "type": "string",
+                    "enum": ["foc", "open_loop_stepper"],
+                    "default": "foc",
+                    "description": "Plant drive mode when use_live_klippy=true.",
+                },
                 "export_stl_path": {
                     "type": "string",
                     "description": "Optional output path to export deposited bead mesh as STL.",
@@ -2332,6 +2362,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             export_bead_mesh_ply,
             export_bead_mesh_stl,
             generate_calibration_coupon_trajectory,
+            run_live_klippy_virtual_print_3d,
         )
 
         if args.get("spec_yaml"):
@@ -2349,22 +2380,52 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         feed = float(args.get("feed_mm_s", 200.0))
         pa_mode = str(args.get("pa_mode") or "recipr")
         use_cpap = bool(args.get("use_cpap_lookahead", True))
+        use_live = bool(args.get("use_live_klippy", False))
+        wire_summary: dict[str, Any] | None = None
 
-        traj = generate_calibration_coupon_trajectory(
-            layers=layers,
-            layer_height_mm=lh,
-            feed_mm_s=feed,
-            ringing_freq_hz=float(params.f_x_hz),
-            center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
-            line_width_mm=lw,
-        )
-        cfg = VirtualPrint3DConfig(
-            line_width_mm=lw,
-            layer_height_mm=lh,
-            pa_mode=pa_mode,
-            cpap_lookahead_ms=200.0 if use_cpap else 0.0,
-        )
-        res = build_virtual_print_3d_from_trajectory(traj, params, config=cfg)
+        if use_live:
+            enable_sa = bool(args.get("enable_shape_aware", False))
+            res, wire_res = run_live_klippy_virtual_print_3d(
+                spec,
+                kalico_repo=args.get("kalico_repo") or None,
+                layers=layers,
+                layer_height_mm=lh,
+                line_width_mm=lw,
+                feed_mm_s=feed,
+                shaper_type_x=str(args.get("shaper_type") or "smooth_flatness"),
+                damping_ratio_x=float(params.zeta_x),
+                damping_ratio_y=float(params.zeta_y),
+                corner_spline_tolerance_mm=float(args.get("corner_spline_tolerance_mm", 0.0)),
+                enable_shape_aware_shaping=enable_sa,
+                enable_belt_map=enable_sa,
+                time_scale_shapers=enable_sa,
+                pa_model=pa_mode,
+                cpap_lookahead=use_cpap,
+                plant_mode=str(args.get("plant_mode") or "foc"),
+            )
+            wire_summary = {
+                "sim_duration_s": round(float(wire_res.sim_duration_s), 4),
+                "missed_steps": int(wire_res.missed_steps),
+                "peak_iq_a": round(float(wire_res.peak_iq_a), 3),
+                "peak_vq_v": round(float(wire_res.peak_vq_v), 2),
+                "wire_commands": int(sum(wire_res.command_counts.values())),
+            }
+        else:
+            traj = generate_calibration_coupon_trajectory(
+                layers=layers,
+                layer_height_mm=lh,
+                feed_mm_s=feed,
+                ringing_freq_hz=float(params.f_x_hz),
+                center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
+                line_width_mm=lw,
+            )
+            cfg = VirtualPrint3DConfig(
+                line_width_mm=lw,
+                layer_height_mm=lh,
+                pa_mode=pa_mode,
+                cpap_lookahead_ms=200.0 if use_cpap else 0.0,
+            )
+            res = build_virtual_print_3d_from_trajectory(traj, params, config=cfg)
         exports: dict[str, str] = {}
         if args.get("export_stl_path"):
             p_stl = Path(str(args["export_stl_path"]))
@@ -2387,6 +2448,8 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "layer_summaries": list(res.layer_summaries),
             "exports": exports,
         }
+        if wire_summary is not None:
+            out["wire_summary"] = wire_summary
         if args.get("include_mesh"):
             out["mesh"] = res.mesh.to_threejs_dict(encoding="list")
         return out

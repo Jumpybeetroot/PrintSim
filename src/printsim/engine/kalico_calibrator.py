@@ -2445,6 +2445,11 @@ def export_kalico_state_shape_config(
                 # Also show optional short-jerk Global C^2 value as a comment hint
                 opt_jerk = float(max(5_000_000.0, round(rec_accel / 0.0006, -5)))
                 lines.append(f"#   # Optional Global C^2 (cuts short-smooth-time PA bead error): max_jerk: {opt_jerk:.0f}")
+    pa_st_rec = max(0.005, min(0.025, round(0.75 * 200.0 / max(rec_accel, 1000.0), 3)))
+    lines.append(
+        f"# Recommended [extruder] pressure_advance_smooth_time: {pa_st_rec:.3f}  "
+        f"# sized to ~0.75 * 200 mm/s / {rec_accel:.0f} mm/s^2 so PA tracks sharp corners"
+    )
     lines.extend([
         "",
         "[input_shaper]",

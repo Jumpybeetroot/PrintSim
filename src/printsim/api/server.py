@@ -454,6 +454,13 @@ class VirtualPrintRequest(BaseModel):
     id_hole_diameter_mm: float = Field(10.0, ge=2.0, le=60.0)
     pa_mode: str = "recipr"
     use_cpap_lookahead: bool = True
+    use_live_klippy: bool = False
+    kalico_repo: str | None = None
+    shaper_type: str = "smooth_flatness"
+    damping_ratio: float | None = None
+    corner_spline_tolerance_mm: float = 0.0
+    enable_shape_aware: bool = False
+    plant_mode: str = "foc"
     mesh_encoding: str = "list"
     include_mesh: bool = True
 
@@ -2450,6 +2457,7 @@ def create_app() -> FastAPI:
             VirtualPrint3DConfig,
             build_virtual_print_3d_from_trajectory,
             generate_calibration_coupon_trajectory,
+            run_live_klippy_virtual_print_3d,
         )
 
         if req.mesh_encoding not in ("list", "base64"):
@@ -2466,25 +2474,57 @@ def create_app() -> FastAPI:
         spec = _resolve_sil_spec(req.spec_yaml, req.spec_path)
         try:
             params = PlantParams.from_printer_spec(spec)
-            cx = 0.5 * float(spec.bed.size_mm[0])
-            cy = 0.5 * float(spec.bed.size_mm[1])
-            traj = generate_calibration_coupon_trajectory(
-                layers=int(req.layers),
-                layer_height_mm=float(req.layer_height_mm),
-                od_square_mm=float(req.od_square_mm),
-                id_hole_diameter_mm=float(req.id_hole_diameter_mm),
-                feed_mm_s=float(req.feed_mm_s),
-                ringing_freq_hz=float(params.f_x_hz),
-                center_xy_mm=(cx, cy),
-                line_width_mm=float(req.line_width_mm),
-            )
-            cfg = VirtualPrint3DConfig(
-                line_width_mm=float(req.line_width_mm),
-                layer_height_mm=float(req.layer_height_mm),
-                pa_mode=str(req.pa_mode),
-                cpap_lookahead_ms=200.0 if req.use_cpap_lookahead else 0.0,
-            )
-            result = build_virtual_print_3d_from_trajectory(traj, params, config=cfg)
+            wire_summary: dict[str, Any] | None = None
+            if req.use_live_klippy:
+                dr_x = float(req.damping_ratio) if req.damping_ratio is not None else float(params.zeta_x)
+                dr_y = float(req.damping_ratio) if req.damping_ratio is not None else float(params.zeta_y)
+                result, wire_res = run_live_klippy_virtual_print_3d(
+                    spec,
+                    kalico_repo=req.kalico_repo,
+                    layers=int(req.layers),
+                    layer_height_mm=float(req.layer_height_mm),
+                    line_width_mm=float(req.line_width_mm),
+                    feed_mm_s=float(req.feed_mm_s),
+                    od_square_mm=float(req.od_square_mm),
+                    id_hole_diameter_mm=float(req.id_hole_diameter_mm),
+                    shaper_type_x=str(req.shaper_type),
+                    damping_ratio_x=dr_x,
+                    damping_ratio_y=dr_y,
+                    corner_spline_tolerance_mm=float(req.corner_spline_tolerance_mm),
+                    enable_shape_aware_shaping=bool(req.enable_shape_aware),
+                    enable_belt_map=bool(req.enable_shape_aware),
+                    time_scale_shapers=bool(req.enable_shape_aware),
+                    pa_model=str(req.pa_mode),
+                    cpap_lookahead=bool(req.use_cpap_lookahead),
+                    plant_mode=str(req.plant_mode),
+                )
+                wire_summary = {
+                    "sim_duration_s": round(float(wire_res.sim_duration_s), 4),
+                    "missed_steps": int(wire_res.missed_steps),
+                    "peak_iq_a": round(float(wire_res.peak_iq_a), 3),
+                    "peak_vq_v": round(float(wire_res.peak_vq_v), 2),
+                    "wire_commands": int(sum(wire_res.command_counts.values())),
+                }
+            else:
+                cx = 0.5 * float(spec.bed.size_mm[0])
+                cy = 0.5 * float(spec.bed.size_mm[1])
+                traj = generate_calibration_coupon_trajectory(
+                    layers=int(req.layers),
+                    layer_height_mm=float(req.layer_height_mm),
+                    od_square_mm=float(req.od_square_mm),
+                    id_hole_diameter_mm=float(req.id_hole_diameter_mm),
+                    feed_mm_s=float(req.feed_mm_s),
+                    ringing_freq_hz=float(params.f_x_hz),
+                    center_xy_mm=(cx, cy),
+                    line_width_mm=float(req.line_width_mm),
+                )
+                cfg = VirtualPrint3DConfig(
+                    line_width_mm=float(req.line_width_mm),
+                    layer_height_mm=float(req.layer_height_mm),
+                    pa_mode=str(req.pa_mode),
+                    cpap_lookahead_ms=200.0 if req.use_cpap_lookahead else 0.0,
+                )
+                result = build_virtual_print_3d_from_trajectory(traj, params, config=cfg)
             payload: dict[str, Any] = {
                 "printer_name": result.printer_name,
                 "source": result.source,
@@ -2492,6 +2532,8 @@ def create_app() -> FastAPI:
                 "layer_summaries": list(result.layer_summaries),
                 "bed_size_mm": [float(spec.bed.size_mm[0]), float(spec.bed.size_mm[1])],
             }
+            if wire_summary is not None:
+                payload["wire_summary"] = wire_summary
             if req.include_mesh:
                 payload["mesh"] = result.mesh.to_threejs_dict(encoding=req.mesh_encoding)
             return payload

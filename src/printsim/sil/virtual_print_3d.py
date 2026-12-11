@@ -644,7 +644,11 @@ def _solve_viscoelastic_melt_flow_si(
     active = (~is_travel) & (q_cmd_m3_s > 1e-10) & (v_xy_act_m_s > 2e-3)
     if np.any(active):
         a_act = q_act_m3_s[active] / v_xy_act_m_s[active]
-        a_cmd = q_cmd_m3_s[active] / v_xy_cmd_m_s[active]
+        if q_act_override_mm3_s is not None:
+            # Nominal bead cross-section is exact w0 * h0 (avoid derivative spikes in snapped CAD x_cmd)
+            a_cmd = np.full_like(a_act, w0_m * h0_m)
+        else:
+            a_cmd = q_cmd_m3_s[active] / v_xy_cmd_m_s[active]
         area_ratio = np.clip((a_act / np.maximum(a_cmd, 1e-12)) * cfg.die_swell_factor, 0.15, 2.5)
         # Nozzle gap constrains height mostly; excess/deficit flow spreads laterally as width
         w_scale = np.power(area_ratio, 0.85)
@@ -2761,6 +2765,7 @@ def run_live_klippy_virtual_print_3d(
             pa_model=pa_model if pa_model in ("linear", "tanh", "recipr") else "linear",
             linear_advance=0.0 if pa_model == "none" else (0.015 if pa_model == "recipr" else 0.025),
             nonlinear_offset=0.0 if pa_model != "recipr" else 0.025,
+            pa_smooth_time_s=max(0.005, min(0.020, 0.75 * float(feed_mm_s) / max(a_lim, 1000.0))),
             enable_feature_accel=True,
             enable_cpap_lookahead=bool(cpap_lookahead),
             enable_belt_map=bool(enable_belt_map),
@@ -2803,14 +2808,25 @@ def run_live_klippy_virtual_print_3d(
         tail = wire_res.extra.get("klippy_log_tail", "")
         raise RuntimeError(f"Live klippy.py batch failed: {errs}\n{tail}")
 
-    vp_cfg = dataclasses.replace(config) if config is not None else VirtualPrint3DConfig(
-        line_width_mm=float(line_width_mm),
-        layer_height_mm=float(layer_height_mm),
-        # Real klippy.py wire e_vel already carries Kalico's live kin_extruder.c PA;
-        # avoid double-applying synthetic PA on top of real firmware PA.
-        pa_mode="none",
-        cpap_lookahead_ms=200.0 if cpap_lookahead else 0.0,
-    )
+    if config is not None:
+        vp_cfg = dataclasses.replace(config)
+    else:
+        ext_spec = getattr(spec, "extruder", None)
+        ext_type = str(getattr(ext_spec, "drive_type", getattr(ext_spec, "type", "direct"))).lower()
+        bowden_len = (
+            float(getattr(ext_spec, "bowden_length_mm", 450.0) or 450.0)
+            if "bowden" in ext_type
+            else 65.0
+        )
+        vp_cfg = VirtualPrint3DConfig(
+            line_width_mm=float(line_width_mm),
+            layer_height_mm=float(layer_height_mm),
+            bowden_length_mm=bowden_len,
+            # Real klippy.py wire e_vel already carries Kalico's live kin_extruder.c PA;
+            # avoid double-applying synthetic PA on top of real firmware PA.
+            pa_mode="none",
+            cpap_lookahead_ms=200.0 if cpap_lookahead else 0.0,
+        )
     vp_res = build_virtual_print_3d_from_wire(
         wire_res,
         params,

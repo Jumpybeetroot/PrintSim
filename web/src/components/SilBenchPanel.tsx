@@ -237,6 +237,9 @@ export const SilBenchPanel: React.FC<Props> = ({
   const [vpLayers, setVpLayers] = useState<number>(3);
   const [vpPaMode, setVpPaMode] = useState<"recipr" | "linear" | "none">("recipr");
   const [vpCpapLookahead, setVpCpapLookahead] = useState<boolean>(true);
+  const [vpLiveKlippy, setVpLiveKlippy] = useState<boolean>(false);
+  const [vpShaperType, setVpShaperType] = useState<string>("smooth_flatness");
+  const [vpShapeAwareC2, setVpShapeAwareC2] = useState<boolean>(true);
   const [vpChannel, setVpChannel] = useState<VirtualPrintDefectChannel>("contour_error_um");
   const [vpResult, setVpResult] = useState<VirtualPrintResponse | null>(null);
 
@@ -460,6 +463,10 @@ export const SilBenchPanel: React.FC<Props> = ({
           layers: vpLayers,
           pa_mode: vpPaMode,
           use_cpap_lookahead: vpCpapLookahead,
+          use_live_klippy: vpLiveKlippy,
+          shaper_type: vpShaperType,
+          enable_shape_aware: vpLiveKlippy && vpShapeAwareC2,
+          corner_spline_tolerance_mm: vpLiveKlippy && vpShapeAwareC2 ? 0.015 : 0.0,
           mesh_encoding: "list",
           include_mesh: true,
         },
@@ -964,6 +971,43 @@ export const SilBenchPanel: React.FC<Props> = ({
               />
               <span>Enable CPAP pre-spool lookahead</span>
             </label>
+            <label className="checkbox-row">
+              <input
+                id="sil-vp-live-klippy"
+                type="checkbox"
+                checked={vpLiveKlippy}
+                onChange={(e) => setVpLiveKlippy(e.target.checked)}
+                disabled={loading}
+              />
+              <span>Run Live Kalico Firmware (klippy.py step stream)</span>
+            </label>
+            {vpLiveKlippy && (
+              <>
+                <div className="field-row">
+                  <label htmlFor="sil-vp-shaper">Kalico Input Shaper</label>
+                  <select
+                    id="sil-vp-shaper"
+                    value={vpShaperType}
+                    onChange={(e) => setVpShaperType(e.target.value)}
+                    disabled={loading}
+                  >
+                    <option value="smooth_flatness">smooth_flatness (Inverse-Model)</option>
+                    <option value="smooth_mzv">smooth_mzv</option>
+                    <option value="mzv">mzv (Stock)</option>
+                  </select>
+                </div>
+                <label className="checkbox-row">
+                  <input
+                    id="sil-vp-shape-aware"
+                    type="checkbox"
+                    checked={vpShapeAwareC2}
+                    onChange={(e) => setVpShapeAwareC2(e.target.checked)}
+                    disabled={loading}
+                  />
+                  <span>Enable State+Shape &amp; C² Corner Spline (0.015 mm)</span>
+                </label>
+              </>
+            )}
             <div className="sil-action-row">
               <button
                 type="button"

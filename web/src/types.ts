@@ -5026,6 +5026,13 @@ export interface VirtualPrintRequest {
   id_hole_diameter_mm?: number;
   pa_mode?: "recipr" | "linear" | "none";
   use_cpap_lookahead?: boolean;
+  use_live_klippy?: boolean;
+  kalico_repo?: string;
+  shaper_type?: string;
+  damping_ratio?: number;
+  corner_spline_tolerance_mm?: number;
+  enable_shape_aware?: boolean;
+  plant_mode?: "foc" | "open_loop_stepper";
   mesh_encoding?: "list" | "base64";
   include_mesh?: boolean;
 }
@@ -5102,6 +5109,13 @@ export interface VirtualPrintResponse {
   }>;
   bed_size_mm?: [number, number];
   mesh?: VirtualPrintThreeJsMesh;
+  wire_summary?: {
+    sim_duration_s: number;
+    missed_steps: number;
+    peak_iq_a: number;
+    peak_vq_v: number;
+    wire_commands: number;
+  };
 }
 
 export interface ReplayTimelineData {
