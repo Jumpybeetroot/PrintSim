@@ -39,6 +39,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import struct
+import threading
 from typing import Any
 
 import numpy as np
@@ -630,6 +631,7 @@ class VirtualEndstopConfig:
     repeatability_um: float = 0.0
     bltouch_control_pin: str | None = None
     stallguard_driver_pin: str | None = None
+    mcu_name: str = "mcu"
 
 
 class VirtualBLTouchState:
@@ -1124,8 +1126,10 @@ class VirtualTMC4671:
         motor_type: int = 2,  # 2 = 2-phase stepper
         rotation_distance_mm: float = 40.0,
         ma_per_lsb: float = TMC4671_MA_PER_LSB,
+        mcu_name: str = "mcu",
     ) -> None:
         self.cs_pin = cs_pin.upper()
+        self.mcu_name = str(mcu_name or "mcu").lower()
         self.axis = axis.lower()
         self.role = role
         self.rotation_distance_mm = float(rotation_distance_mm)
@@ -1138,7 +1142,10 @@ class VirtualTMC4671:
             (0x00, 3): 0x00000000,
             (0x00, 4): 0x00000000,
             (0x00, 5): 0x00000001,
+            (0x02, 0): (32768 << 16) | 32768,  # ADC_I1_RAW_ADC_I0_RAW (midpoint)
         }
+        self.v_bus_v: float = 48.0
+        self.voltage_scale_ratio: float = 48.667
         self.regs: dict[int, int] = {
             0x01: 0,  # CHIPINFO_ADDR
             0x03: 0,  # ADC_RAW_ADDR
@@ -1195,6 +1202,21 @@ class VirtualTMC4671:
 
     def read_reg(self, reg: int) -> int:
         reg = int(reg) & 0x7F
+        if reg == 0x02:
+            addr_idx = self.regs.get(0x03, 0)
+            if addr_idx == 1:
+                # ADC_AGPI_A_RAW_ADC_VM_RAW driven by DS_ANALOG_INPUT_STAGE_CFG (0x0C) CFG_ADC_VM [11:8]
+                cfg_vm = (self.regs.get(0x0C, 0x400) >> 8) & 0xF
+                if cfg_vm == 5:
+                    vm_raw = 32768  # GND offset calibration
+                elif cfg_vm == 3:
+                    vm_raw = 32768 + 16384  # +1.25 V internal reference
+                elif cfg_vm == 2:
+                    vm_raw = 32768 - 16384  # low rail
+                else:
+                    pin_v = self.v_bus_v / max(self.voltage_scale_ratio, 1.0)
+                    vm_raw = max(0, min(65535, int(round(32768 + (pin_v / 1.25) * 16384))))
+                return ((32768 << 16) | (vm_raw & 0xFFFF)) & 0xFFFFFFFF
         if reg in self._mux_data_to_addr:
             addr_idx = self.regs.get(self._mux_data_to_addr[reg], 0)
             return self.subregs.get((reg, addr_idx), 0) & 0xFFFFFFFF
@@ -1248,6 +1270,7 @@ class StepperChannelConfig:
     initial_pos_mm: float = 0.0
     min_pos_mm: float | None = None
     max_pos_mm: float | None = None
+    mcu_name: str = "mcu"
 
 
 class VirtualPrinterPlant:
@@ -1299,6 +1322,7 @@ class VirtualPrinterPlant:
         )
         self.filament_area_m2 = math.pi * ((float(filament_diameter_mm) * 0.5e-3) ** 2)
         self.rng = np.random.default_rng(int(seed))
+        self._lock = threading.RLock()
 
         # Stepper channel configs indexed by canonical step_pin and role
         self.stepper_by_pin: dict[str, StepperChannelConfig] = {}
@@ -1409,14 +1433,31 @@ class VirtualPrinterPlant:
 
     # -- Peripheral registration helpers ------------------------------------
 
+    @staticmethod
+    def _scoped_pin(mcu_name: str, pin: str) -> str:
+        return f"{str(mcu_name or 'mcu').upper()}:{str(pin).upper()}"
+
+    def lookup_pin(self, table: dict[str, Any], mcu_name: str, pin: str | None) -> Any:
+        if not pin:
+            return None
+        p = str(pin).upper()
+        scoped = self._scoped_pin(mcu_name, p)
+        if scoped in table:
+            return table[scoped]
+        return table.get(p)
+
     def register_stepper(self, cfg: StepperChannelConfig) -> None:
-        pin = cfg.step_pin.upper()
-        self.stepper_by_pin[pin] = cfg
-        self.stepper_by_role[cfg.role] = cfg
-        self.stepper_pos_mm[cfg.role] = float(cfg.initial_pos_mm)
-        self.stepper_vel_mm_s[cfg.role] = 0.0
-        self.stepper_steps[cfg.role] = 0
-        self._sync_kinematics_from_steppers(dt_s=0.0, snap_load=True)
+        with self._lock:
+            pin = cfg.step_pin.upper()
+            scoped = self._scoped_pin(cfg.mcu_name, pin)
+            self.stepper_by_pin[scoped] = cfg
+            if cfg.mcu_name.lower() == "mcu" or pin not in self.stepper_by_pin:
+                self.stepper_by_pin[pin] = cfg
+            self.stepper_by_role[cfg.role] = cfg
+            self.stepper_pos_mm[cfg.role] = float(cfg.initial_pos_mm)
+            self.stepper_vel_mm_s[cfg.role] = 0.0
+            self.stepper_steps[cfg.role] = 0
+            self._sync_kinematics_from_steppers(dt_s=0.0, snap_load=True)
 
     def register_heater(
         self,
@@ -1431,13 +1472,18 @@ class VirtualPrinterPlant:
         self.part_fan_pins.add(pin.upper())
 
     def register_endstop(self, cfg: VirtualEndstopConfig) -> None:
-        pin = cfg.pin.upper()
-        self.endstops_by_pin[pin] = cfg
-        if cfg.kind == "probe_bltouch":
-            state = VirtualBLTouchState()
-            self.bltouch_by_sensor_pin[pin] = state
-            if cfg.bltouch_control_pin:
-                self.bltouch_by_control_pin[cfg.bltouch_control_pin.upper()] = state
+        with self._lock:
+            pin = cfg.pin.upper()
+            scoped = self._scoped_pin(cfg.mcu_name, pin)
+            self.endstops_by_pin[scoped] = cfg
+            if cfg.mcu_name.lower() == "mcu" or pin not in self.endstops_by_pin:
+                self.endstops_by_pin[pin] = cfg
+            if cfg.kind == "probe_bltouch":
+                state = VirtualBLTouchState()
+                self.bltouch_by_sensor_pin[scoped] = state
+                self.bltouch_by_sensor_pin[pin] = state
+                if cfg.bltouch_control_pin:
+                    self.bltouch_by_control_pin[cfg.bltouch_control_pin.upper()] = state
 
     def register_adxl345(self, dev: VirtualADXL345) -> None:
         self.adxl_by_cs_pin[dev.cs_pin.upper()] = dev
@@ -1456,7 +1502,12 @@ class VirtualPrinterPlant:
             self.stallguard_driver_by_diag_pin[drv.diag_pin.upper()] = drv
 
     def register_tmc4671(self, drv: VirtualTMC4671) -> None:
-        self.tmc4671_by_cs_pin[drv.cs_pin.upper()] = drv
+        with self._lock:
+            pin = drv.cs_pin.upper()
+            scoped = self._scoped_pin(drv.mcu_name, pin)
+            self.tmc4671_by_cs_pin[scoped] = drv
+            if drv.mcu_name.lower() == "mcu" or pin not in self.tmc4671_by_cs_pin:
+                self.tmc4671_by_cs_pin[pin] = drv
 
     def register_load_cell(self, lc: VirtualLoadCell) -> None:
         self.load_cell = lc
@@ -1483,16 +1534,22 @@ class VirtualPrinterPlant:
 
     def update_stepper_steps(self, role: str, mcu_steps: int, dt_s: float) -> None:
         """Update one stepper's raw MCU step count and compute its physical position [mm]."""
-        cfg = self.stepper_by_role.get(role)
-        if cfg is None:
-            return
-        self.stepper_steps[role] = int(mcu_steps)
-        sign = -1.0 if cfg.dir_invert else 1.0
-        new_pos_mm = cfg.initial_pos_mm + sign * float(mcu_steps) * cfg.step_distance_mm
-        old_pos_mm = self.stepper_pos_mm.get(role, new_pos_mm)
-        self.stepper_pos_mm[role] = new_pos_mm
-        if dt_s > 1e-9:
-            self.stepper_vel_mm_s[role] = (new_pos_mm - old_pos_mm) / dt_s
+        with self._lock:
+            cfg = self.stepper_by_role.get(role)
+            if cfg is None:
+                return
+            self.stepper_steps[role] = int(mcu_steps)
+            sign = -1.0 if cfg.dir_invert else 1.0
+            new_pos_mm = cfg.initial_pos_mm + sign * float(mcu_steps) * cfg.step_distance_mm
+            old_pos_mm = self.stepper_pos_mm.get(role, new_pos_mm)
+            self.stepper_pos_mm[role] = new_pos_mm
+            if dt_s > 1e-9:
+                self.stepper_vel_mm_s[role] = (new_pos_mm - old_pos_mm) / dt_s
+
+    def refresh_kinematics(self, dt_s: float = 0.0) -> None:
+        """Refresh Cartesian toolhead kinematics from current stepper positions (thread-safe)."""
+        with self._lock:
+            self._sync_kinematics_from_steppers(dt_s=dt_s, snap_load=False)
 
     def _sync_kinematics_from_steppers(self, dt_s: float, snap_load: bool = False) -> None:
         """Compute Cartesian toolhead targets (x, y, z, e) from individual stepper positions."""
@@ -1577,6 +1634,10 @@ class VirtualPrinterPlant:
         """Advance coupled structural oscillator, thermal ODEs, and TMC state by ``dt_s``."""
         if dt_s <= 0.0:
             return
+        with self._lock:
+            self._step_physics_locked(dt_s)
+
+    def _step_physics_locked(self, dt_s: float) -> None:
         self.sim_time_s += dt_s
         self._sync_kinematics_from_steppers(dt_s=dt_s, snap_load=False)
 
@@ -1655,13 +1716,32 @@ class VirtualPrinterPlant:
                 stalled=self.y_stalled if is_y else self.x_stalled,
                 microstep_pos=self.stepper_steps.get("stepper_y" if is_y else "stepper_x", 0),
             )
+        seen_tmc4671: set[int] = set()
+        is_corexy = "corexy" in self.kinematics
         for drv in self.tmc4671_by_cs_pin.values():
+            did = id(drv)
+            if did in seen_tmc4671:
+                continue
+            seen_tmc4671.add(did)
             is_y = drv.axis == "y"
+            if is_corexy:
+                # CoreXY: Loop A (stepper_x / x1) = X + Y; Loop B (stepper_y / y1) = X - Y
+                tgt_mm = (self.x_cmd_m - self.y_cmd_m if is_y else self.x_cmd_m + self.y_cmd_m) * 1e3
+                act_mm = (self.x_load_m - self.y_load_m if is_y else self.x_load_m + self.y_load_m) * 1e3
+                vel_mm_s = (
+                    self.vx_load_m_s - self.vy_load_m_s if is_y else self.vx_load_m_s + self.vy_load_m_s
+                ) * 1e3
+                iq_a = 0.5 * (self.iq_x_a - self.iq_y_a) if is_y else 0.5 * (self.iq_x_a + self.iq_y_a)
+            else:
+                tgt_mm = (self.y_cmd_m if is_y else self.x_cmd_m) * 1e3
+                act_mm = (self.y_load_m if is_y else self.x_load_m) * 1e3
+                vel_mm_s = (self.vy_load_m_s if is_y else self.vx_load_m_s) * 1e3
+                iq_a = self.iq_y_a if is_y else self.iq_x_a
             drv.update_from_plant(
-                target_pos_mm=(self.y_cmd_m if is_y else self.x_cmd_m) * 1e3,
-                actual_pos_mm=(self.y_load_m if is_y else self.x_load_m) * 1e3,
-                actual_vel_mm_s=(self.vy_load_m_s if is_y else self.vx_load_m_s) * 1e3,
-                iq_actual_a=self.iq_y_a if is_y else self.iq_x_a,
+                target_pos_mm=tgt_mm,
+                actual_pos_mm=act_mm,
+                actual_vel_mm_s=vel_mm_s,
+                iq_actual_a=iq_a,
             )
 
         # Advance thermal ODEs at >= 5 ms granularity (avoid redundant tiny calls)
@@ -1717,10 +1797,14 @@ class VirtualPrinterPlant:
             return 0.0
         return penetration_mm * max(self.bed_surface.z_stiffness_n_per_mm, 1.0)
 
-    def read_endstop_pin_value(self, pin: str) -> int:
+    def read_endstop_pin_value(self, pin: str, *, mcu_name: str = "mcu") -> int:
         """Evaluate live digital state (0 or 1) of a registered endstop or probe pin."""
+        with self._lock:
+            return self._read_endstop_pin_value_locked(pin, mcu_name=mcu_name)
+
+    def _read_endstop_pin_value_locked(self, pin: str, *, mcu_name: str = "mcu") -> int:
         p = pin.upper()
-        cfg = self.endstops_by_pin.get(p)
+        cfg = self.lookup_pin(self.endstops_by_pin, mcu_name, p)
         if cfg is None:
             # Check if bound directly to a TMC StallGuard DIAG pin
             drv = self.stallguard_driver_by_diag_pin.get(p)

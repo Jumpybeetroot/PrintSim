@@ -49,6 +49,7 @@ import math
 import os
 import pathlib
 import pty
+import re
 import select
 import socket
 import struct
@@ -659,8 +660,10 @@ class VirtualMCU:
         clock_mode: str = "realtime",
         time_scale: float = 1.0,
         name: str = "mcu",
+        advance_physics: bool = True,
     ) -> None:
         self.name = str(name)
+        self.advance_physics = bool(advance_physics)
         self.plant = plant if plant is not None else VirtualPrinterPlant()
         self.clock_freq_hz = int(clock_freq_hz)
         self.clock_mode = str(clock_mode).lower()
@@ -1223,11 +1226,14 @@ class VirtualMCU:
                         st.advance_to(sub_t)
                         if st.role is not None:
                             self.plant.update_stepper_steps(st.role, st.position, sub_dt)
-                    self.plant.step_physics(sub_dt)
+                    if self.advance_physics:
+                        self.plant.step_physics(sub_dt)
+                    else:
+                        self.plant.refresh_kinematics(sub_dt)
                     for e in list(self.endstops.values()):
                         if not e.homing or sub_t < e.next_poll_clock:
                             continue
-                        val = self.plant.read_endstop_pin_value(e.pin)
+                        val = self.plant.read_endstop_pin_value(e.pin, mcu_name=self.name)
                         if val == e.expected_pin_value:
                             if e.matched_count == 0:
                                 e.first_match_clock = sub_t
@@ -1258,13 +1264,16 @@ class VirtualMCU:
                         self.plant.update_stepper_steps(st.role, st.position, dt_s)
 
                 # 3. Advance coupled physical plant (structural oscillator + thermal + TMC)
-                self.plant.step_physics(dt_s)
+                if self.advance_physics:
+                    self.plant.step_physics(dt_s)
+                else:
+                    self.plant.refresh_kinematics(dt_s)
 
             # 4. Evaluate active endstops / probes
             for e in list(self.endstops.values()):
                 if not e.homing or cur < e.next_poll_clock:
                     continue
-                val = self.plant.read_endstop_pin_value(e.pin)
+                val = self.plant.read_endstop_pin_value(e.pin, mcu_name=self.name)
                 if val == e.expected_pin_value:
                     if e.matched_count == 0:
                         e.first_match_clock = cur
@@ -1406,20 +1415,28 @@ class VirtualMCU:
                     ldr_spi = self.spis.get(sync.leader_spi_oid)
                     flw_spi = self.spis.get(sync.follower_spi_oid)
                     ldr_drv = (
-                        self.plant.tmc4671_by_cs_pin.get(ldr_spi.cs_pin)
+                        self.plant.lookup_pin(self.plant.tmc4671_by_cs_pin, self.name, ldr_spi.cs_pin)
                         if (ldr_spi and ldr_spi.cs_pin)
                         else None
                     )
                     flw_drv = (
-                        self.plant.tmc4671_by_cs_pin.get(flw_spi.cs_pin)
+                        self.plant.lookup_pin(self.plant.tmc4671_by_cs_pin, self.name, flw_spi.cs_pin)
                         if (flw_spi and flw_spi.cs_pin)
                         else None
                     )
                     if ldr_drv is not None:
-                        sync.last_leader_value = ldr_drv.read_reg(0x68 if sync.sync_mode == 1 else 0x64)
+                        # Match src/tmc4671_sync.c: both position_equalizer (1) and torque_mirror (0)
+                        # report PID_TORQUE_FLUX_TARGET (0x64) in last_leader/follower_value.
+                        sync.last_leader_value = ldr_drv.read_reg(0x64)
+                        ldr_mode = ldr_drv.read_reg(0x63) & 0xFF
+                        if sync.sync_mode == 1 and ldr_mode == 3 and flw_drv is not None:
+                            ldr_pos_tgt = ldr_drv.read_reg(0x68)
+                            flw_tgt = (ldr_pos_tgt + sync.pos_offset + sync.trim_counts) & 0xFFFFFFFF
+                            flw_drv.write_reg(0x68, flw_tgt)
                     if flw_drv is not None:
-                        sync.last_follower_value = flw_drv.read_reg(0x68 if sync.sync_mode == 1 else 0x64)
+                        sync.last_follower_value = flw_drv.read_reg(0x64)
                     # Drain due host FF table entries
+                    dual_seen = bool(sync.ff_queues[1] or sync.ff_table_applied[1] > 0)
                     for m_idx in (0, 1):
                         q = sync.ff_queues[m_idx]
                         while q and q[0][0] <= cur:
@@ -1427,6 +1444,18 @@ class VirtualMCU:
                             sync.last_vel_ff = vel_ff
                             sync.last_torque_ff = tq_ff
                             sync.ff_table_applied[m_idx] += 1
+                            if sync.ff_table_polarity[m_idx] == 0 and (vel_ff != 0 or tq_ff != 0):
+                                sync.ff_table_polarity[m_idx] = 1
+                            tf_off = ((tq_ff & 0xFFFF) << 16)
+                            if m_idx == 0 and ldr_drv is not None:
+                                ldr_drv.write_reg(0x67, vel_ff & 0xFFFFFFFF)
+                                ldr_drv.write_reg(0x65, tf_off)
+                                if not dual_seen and sync.sync_mode == 1 and flw_drv is not None:
+                                    flw_drv.write_reg(0x67, vel_ff & 0xFFFFFFFF)
+                                    flw_drv.write_reg(0x65, tf_off)
+                            elif m_idx == 1 and flw_drv is not None:
+                                flw_drv.write_reg(0x67, vel_ff & 0xFFFFFFFF)
+                                flw_drv.write_reg(0x65, tf_off)
 
             # 10. Periodic MCU stats (every 5.0 s virtual time)
             stats_period = self.seconds_to_ticks(5.0)
@@ -1556,7 +1585,7 @@ class VirtualMCU:
             oid = int(p["oid"])
             spin = _canonical_pin_name(p["step_pin"]) or str(p["step_pin"])
             dpin = _canonical_pin_name(p["dir_pin"]) or str(p["dir_pin"])
-            cfg = self.plant.stepper_by_pin.get(spin)
+            cfg = self.plant.lookup_pin(self.plant.stepper_by_pin, self.name, spin)
             role = cfg.role if cfg is not None else None
             self.steppers[oid] = _McuStepperState(
                 oid=oid, step_pin=spin, dir_pin=dpin, role=role
@@ -1731,7 +1760,7 @@ class VirtualMCU:
             if e is None:
                 self._send_response("endstop_state", oid=oid, homing=0, next_clock=0, pin_value=0)
                 return
-            val = self.plant.read_endstop_pin_value(e.pin)
+            val = self.plant.read_endstop_pin_value(e.pin, mcu_name=self.name)
             self._send_response(
                 "endstop_state",
                 oid=oid,
@@ -2237,8 +2266,9 @@ class VirtualMCU:
             if cs_pin in self.plant.lis2dw_by_cs_pin:
                 accel = self.plant.sample_accelerometer_mm_s2(noise_rms=0.0)
                 return self.plant.lis2dw_by_cs_pin[cs_pin].handle_spi(tx_data, accel)
-            if cs_pin in self.plant.tmc4671_by_cs_pin:
-                return self.plant.tmc4671_by_cs_pin[cs_pin].handle_spi(tx_data)
+            tmc4671_drv = self.plant.lookup_pin(self.plant.tmc4671_by_cs_pin, self.name, cs_pin)
+            if tmc4671_drv is not None:
+                return tmc4671_drv.handle_spi(tx_data)
             if cs_pin in self.plant.tmc5160_by_cs_pin:
                 return self.plant.tmc5160_by_cs_pin[cs_pin].handle_spi(tx_data)
         return bytes(len(tx_data))
@@ -2270,14 +2300,15 @@ def bind_plant_from_printer_cfg(
     stepper_sections = [
         sec
         for sec in parser.sections()
-        if sec.startswith("stepper_") or sec == "extruder"
+        if sec.startswith("stepper_") or sec.startswith("kalico_follower_stepper ") or sec == "extruder"
     ]
     for sec in stepper_sections:
         if not parser.has_option(sec, "step_pin"):
             continue
-        _, step_pin, _ = _parse_pin_spec(parser.get(sec, "step_pin"))
+        mcu_pfx, step_pin, _ = _parse_pin_spec(parser.get(sec, "step_pin"))
         if not step_pin:
             continue
+        role_name = sec.split(None, 1)[1].strip() if sec.startswith("kalico_follower_stepper ") else sec
         dir_inv = False
         if parser.has_option(sec, "dir_pin"):
             _, _, dir_inv = _parse_pin_spec(parser.get(sec, "dir_pin"))
@@ -2290,26 +2321,27 @@ def bind_plant_from_printer_cfg(
         pos_endstop = parser.getfloat(sec, "position_endstop", fallback=0.0) if parser.has_option(sec, "position_endstop") else None
 
         # Choose sensible initial physical position away from endstop so G28 moves cleanly
-        if sec in init_pos:
-            start_mm = float(init_pos[sec])
-        elif sec == "stepper_x":
+        if role_name in init_pos:
+            start_mm = float(init_pos[role_name])
+        elif role_name in ("stepper_x", "stepper_x1"):
             start_mm = 100.0 if "corexy" in plant.kinematics else 50.0
-        elif sec == "stepper_y":
+        elif role_name in ("stepper_y", "stepper_y1"):
             start_mm = 0.0 if "corexy" in plant.kinematics else 50.0
-        elif sec.startswith("stepper_z"):
+        elif role_name.startswith("stepper_z"):
             start_mm = 15.0
         else:
             start_mm = 0.0
 
         plant.register_stepper(
             StepperChannelConfig(
-                role=sec,
+                role=role_name,
                 step_pin=step_pin,
                 step_distance_mm=step_dist,
                 dir_invert=dir_inv,
                 initial_pos_mm=start_mm,
                 min_pos_mm=pos_min,
                 max_pos_mm=pos_max,
+                mcu_name=mcu_pfx or "mcu",
             )
         )
 
@@ -2317,9 +2349,9 @@ def bind_plant_from_printer_cfg(
         if parser.has_option(sec, "endstop_pin"):
             raw_ep = parser.get(sec, "endstop_pin").strip()
             if not raw_ep.startswith("probe:") and "virtual_endstop" not in raw_ep:
-                _, ep_pin, ep_inv = _parse_pin_spec(raw_ep)
+                ep_mcu, ep_pin, ep_inv = _parse_pin_spec(raw_ep)
                 if ep_pin and pos_endstop is not None:
-                    axis = "x" if "x" in sec else ("y" if "y" in sec else "z")
+                    axis = "x" if "x" in role_name else ("y" if "y" in role_name else "z")
                     is_max = pos_max is not None and abs(pos_endstop - pos_max) < 1.0 and pos_endstop > 1.0
                     plant.register_endstop(
                         VirtualEndstopConfig(
@@ -2328,6 +2360,7 @@ def bind_plant_from_printer_cfg(
                             axis=axis,
                             trigger_pos_mm=float(pos_endstop),
                             invert_pin=ep_inv,
+                            mcu_name=ep_mcu or "mcu",
                         )
                     )
 
@@ -2431,9 +2464,19 @@ def bind_plant_from_printer_cfg(
         elif sec.startswith("tmc4671 "):
             stepper_name = sec.split(None, 1)[1].strip()
             axis = "y" if "y" in stepper_name else "x"
-            _, cs_pin, _ = _parse_pin_spec(parser.get(sec, "cs_pin", fallback=""))
-            if cs_pin and cs_pin not in plant.tmc4671_by_cs_pin:
-                plant.register_tmc4671(VirtualTMC4671(cs_pin=cs_pin, axis=axis))
+            role = "follower" if stepper_name.endswith("1") else "leader"
+            cs_mcu, cs_pin, _ = _parse_pin_spec(parser.get(sec, "cs_pin", fallback=""))
+            mcu_name = cs_mcu or "mcu"
+            scoped_key = plant._scoped_pin(mcu_name, cs_pin) if cs_pin else ""
+            if cs_pin and scoped_key not in plant.tmc4671_by_cs_pin:
+                plant.register_tmc4671(
+                    VirtualTMC4671(
+                        cs_pin=cs_pin,
+                        axis=axis,
+                        role=role,
+                        mcu_name=mcu_name,
+                    )
+                )
 
     # 6. Load cell (HX71x)
     for sec in ("load_cell", "load_cell_probe"):
@@ -2629,6 +2672,7 @@ class LiveKlippySession:
         self.ready_timeout_s = float(ready_timeout_s)
 
         self.mcu: VirtualMCU | None = None
+        self.mcus: dict[str, VirtualMCU] = {}
         self.api: KlippyApiClient | None = None
         self.proc: subprocess.Popen[str] | None = None
         self._tmpdir: tempfile.TemporaryDirectory[str] | None = None
@@ -2662,9 +2706,27 @@ class LiveKlippySession:
             clock_mode="realtime",
             time_scale=self.time_scale,
             name="mcu",
+            advance_physics=True,
         )
+        self.mcus = {"mcu": self.mcu}
         serial_path = self.mcu.start_pty()
         rendered_cfg = self.raw_cfg_text.replace("{serial}", serial_path)
+        # Auto-spawn secondary VirtualMCUs for any [mcu <name>] using {serial_<name>}
+        for match in re.finditer(r"\{serial_([A-Za-z0-9_]+)\}", rendered_cfg):
+            extra_name = match.group(1)
+            if extra_name in self.mcus:
+                continue
+            extra_mcu = VirtualMCU(
+                plant=self.plant,
+                clock_freq_hz=self.clock_freq_hz,
+                clock_mode="realtime",
+                time_scale=self.time_scale,
+                name=extra_name,
+                advance_physics=False,
+            )
+            extra_serial = extra_mcu.start_pty()
+            self.mcus[extra_name] = extra_mcu
+            rendered_cfg = rendered_cfg.replace(f"{{serial_{extra_name}}}", extra_serial)
         self.cfg_path.write_text(rendered_cfg, encoding="utf-8")
 
         env = dict(os.environ)
@@ -2808,9 +2870,10 @@ class LiveKlippySession:
                     self.proc.kill()
                     self.proc.wait(timeout=2.0)
             self.proc = None
-        if self.mcu is not None:
-            self.mcu.stop()
-            self.mcu = None
+        for m in list(self.mcus.values()):
+            m.stop()
+        self.mcus.clear()
+        self.mcu = None
         if self._tmpdir is not None:
             self._tmpdir.cleanup()
             self._tmpdir = None

@@ -964,3 +964,277 @@ def test_live_klippy_full_stack_state_shape_and_ring_trim_drift_recovery() -> No
         assert -6.0 <= float(bmap["global_trim_pct_x"]) <= -3.0
         assert -6.0 <= float(bmap["global_trim_pct_y"]) <= -3.0
         assert st["shape_aware_shaping"]["enabled"] is True
+
+
+def test_live_klippy_dual_ouroboros_3mcu_awd_full_stack() -> None:
+    """Boot real klippy.py across 3 live VirtualMCUs (mcu + ouroboros_a + ouroboros_b)
+    with 4x TMC4671, dual followers, host_table FF, iq_logger, crash_guard, rls_drift,
+    and awd_commission, exercising G28, AWD_COMMISSION_CHECK, SYNC_START, motion,
+    concurrent status polling + DUMP_SYNC, and clean SYNC_STOP."""
+    import time
+
+    from printsim.sil.plant import PlantParams
+
+    repo = _require_kalico()
+    cfg = """
+[mcu]
+serial: {serial}
+
+[mcu ouroboros_a]
+serial: {serial_ouroboros_a}
+
+[mcu ouroboros_b]
+serial: {serial_ouroboros_b}
+
+[printer]
+kinematics: corexy
+max_velocity: 600
+max_accel: 20000
+max_z_velocity: 20
+max_z_accel: 200
+square_corner_velocity: 5.0
+corner_spline_tolerance: 0.015
+
+[stepper_x]
+step_pin: ouroboros_a:PC6
+dir_pin: ouroboros_a:PC7
+enable_pin: !ouroboros_a:PC8
+microsteps: 16
+rotation_distance: 40
+endstop_pin: PA1
+position_endstop: 0
+position_max: 300
+homing_speed: 60
+
+[kalico_follower_stepper stepper_x1]
+step_pin: ouroboros_a:PD0
+dir_pin: ouroboros_a:PD1
+enable_pin: !ouroboros_a:PD2
+microsteps: 16
+rotation_distance: 40
+kinematics: corexy
+axis: a
+
+[tmc4671 stepper_x]
+cs_pin: ouroboros_a:PA4
+spi_bus: spi2
+spi_speed: 8000000
+board_profile: Ouroboros
+motor_profile: Ouroboros_Stepper
+run_current: 2.5
+pwm_freq_target: 25000
+foc_MODE_PID_TYPE: 0
+foc_MODE_PID_SMPL: 0
+foc_PID_VELOCITY_I: 0
+foc_PID_POSITION_I: 0
+biquad_strict_validation: True
+biquad_flux_frequency: 1200
+biquad_torque_filter: lpf
+biquad_torque_frequency: 1200
+biquad_velocity_frequency: 0
+
+[tmc4671 stepper_x1]
+cs_pin: ouroboros_a:PA5
+spi_bus: spi2
+spi_speed: 8000000
+board_profile: Ouroboros
+motor_profile: Ouroboros_Stepper
+run_current: 2.5
+pwm_freq_target: 25000
+foc_MODE_PID_TYPE: 0
+foc_MODE_PID_SMPL: 0
+foc_PID_VELOCITY_I: 0
+foc_PID_POSITION_I: 0
+biquad_strict_validation: True
+biquad_flux_frequency: 1200
+biquad_torque_filter: lpf
+biquad_torque_frequency: 1200
+biquad_velocity_frequency: 0
+
+[tmc4671_sync awd_a_loop]
+leader: stepper_x
+follower: stepper_x1
+follower_stepper: stepper_x1
+sync_mode: position_equalizer
+sync_rate: 1000
+trajectory_rate: 500
+ff_source: host_table
+ff_velocity_gain: 0.85
+ff_accel_ma_per_m_s2: 10.0
+ff_max_torque_ma: 900.0
+motor_burst_current_ma: 3500.0
+
+[stepper_y]
+step_pin: ouroboros_b:PC6
+dir_pin: ouroboros_b:PC7
+enable_pin: !ouroboros_b:PC8
+microsteps: 16
+rotation_distance: 40
+endstop_pin: PA2
+position_endstop: 0
+position_max: 300
+homing_speed: 60
+
+[kalico_follower_stepper stepper_y1]
+step_pin: ouroboros_b:PD0
+dir_pin: ouroboros_b:PD1
+enable_pin: !ouroboros_b:PD2
+microsteps: 16
+rotation_distance: 40
+kinematics: corexy
+axis: b
+
+[tmc4671 stepper_y]
+cs_pin: ouroboros_b:PA4
+spi_bus: spi2
+spi_speed: 8000000
+board_profile: Ouroboros
+motor_profile: Ouroboros_Stepper
+run_current: 2.5
+pwm_freq_target: 25000
+foc_MODE_PID_TYPE: 0
+foc_MODE_PID_SMPL: 0
+foc_PID_VELOCITY_I: 0
+foc_PID_POSITION_I: 0
+biquad_strict_validation: True
+biquad_flux_frequency: 1200
+biquad_torque_filter: lpf
+biquad_torque_frequency: 1200
+biquad_velocity_frequency: 0
+
+[tmc4671 stepper_y1]
+cs_pin: ouroboros_b:PA5
+spi_bus: spi2
+spi_speed: 8000000
+board_profile: Ouroboros
+motor_profile: Ouroboros_Stepper
+run_current: 2.5
+pwm_freq_target: 25000
+foc_MODE_PID_TYPE: 0
+foc_MODE_PID_SMPL: 0
+foc_PID_VELOCITY_I: 0
+foc_PID_POSITION_I: 0
+biquad_strict_validation: True
+biquad_flux_frequency: 1200
+biquad_torque_filter: lpf
+biquad_torque_frequency: 1200
+biquad_velocity_frequency: 0
+
+[tmc4671_sync awd_b_loop]
+leader: stepper_y
+follower: stepper_y1
+follower_stepper: stepper_y1
+sync_mode: position_equalizer
+sync_rate: 1000
+trajectory_rate: 500
+ff_source: host_table
+ff_velocity_gain: 0.85
+ff_accel_ma_per_m_s2: 10.0
+ff_max_torque_ma: 900.0
+motor_burst_current_ma: 3500.0
+
+[stepper_z]
+step_pin: PB0
+dir_pin: PB1
+enable_pin: !PB2
+microsteps: 16
+rotation_distance: 8
+endstop_pin: PA3
+position_endstop: 0
+position_max: 250
+
+[extruder]
+step_pin: PC0
+dir_pin: PC1
+enable_pin: !PC2
+microsteps: 16
+rotation_distance: 4.637
+nozzle_diameter: 0.4
+filament_diameter: 1.75
+heater_pin: PE0
+sensor_type: Generic 3950
+sensor_pin: PF0
+control: pid
+pid_Kp: 22.0
+pid_Ki: 1.2
+pid_Kd: 100.0
+min_temp: 0
+max_temp: 320
+min_extrude_temp: 0
+
+[input_shaper]
+shaper_type_x: smooth_flatness
+shaper_freq_x: 130.0
+damping_ratio_x: 0.045
+shaper_type_y: smooth_flatness
+shaper_freq_y: 97.0
+damping_ratio_y: 0.050
+
+[belt_frequency_map]
+x_points: 30, 150, 270
+y_points: 30, 150, 270
+freq_x: 126.0, 129.0, 126.0, 128.0, 130.0, 128.0, 126.0, 129.0, 126.0
+freq_y: 94.0, 96.0, 94.0, 95.5, 97.0, 95.5, 94.0, 96.0, 94.0
+time_scale_shapers: True
+
+[shape_aware_shaping]
+enabled: True
+corner_flare_auto_lead: True
+
+[tmc4671_iq_logger]
+
+[tmc4671_crash_guard]
+enabled: True
+action: log
+
+[tmc4671_rls_drift]
+enabled: True
+auto_trim: True
+
+[awd_commission]
+"""
+    plant = VirtualPrinterPlant(
+        kinematics="corexy",
+        plant_params=PlantParams(
+            name="dual_ouroboros", f_x_hz=130.0, f_y_hz=97.0, zeta_x=0.045, zeta_y=0.050
+        ),
+    )
+    with LiveKlippySession(repo, cfg, plant=plant, time_scale=1.0, ready_timeout_s=30.0) as sess:
+        assert sess.api is not None
+        assert set(sess.mcus.keys()) == {"mcu", "ouroboros_a", "ouroboros_b"}
+        time.sleep(1.1)
+        assert sess.api.info().get("state") == "ready"
+
+        sess.api.run_gcode("G28", timeout_s=30.0)
+        chk = "\n".join(sess.api.run_gcode("AWD_COMMISSION_CHECK", timeout_s=30.0))
+        assert "AWD_COMMISSION_CHECK: PASS (2 sync loop(s))" in chk
+
+        sess.api.run_gcode(
+            "SYNC_START_AWD_A_LOOP\nSYNC_START_AWD_B_LOOP\n"
+            "IQ_LOGGER_START\nCRASH_GUARD_ENABLE\nRLS_DRIFT_ENABLE",
+            timeout_s=30.0,
+        )
+        sess.api.run_gcode(
+            "G90\nM204 S15000\nG1 X150 Y150 Z10 F18000\n"
+            "G1 X220 Y150 F18000\nG1 X220 Y220 F18000\n"
+            "G1 X150 Y220 F18000\nG1 X150 Y150 F18000\nM400",
+            timeout_s=45.0,
+        )
+        dump_a = "\n".join(sess.api.run_gcode("DUMP_SYNC_AWD_A_LOOP", timeout_s=20.0))
+        dump_b = "\n".join(sess.api.run_gcode("DUMP_SYNC_AWD_B_LOOP", timeout_s=20.0))
+        assert "Feedforward table: on" in dump_a and "underruns=0" in dump_a
+        assert "Feedforward table: on" in dump_b and "underruns=0" in dump_b
+
+        stop_out = "\n".join(
+            sess.api.run_gcode(
+                "IQ_LOGGER_STOP\nSYNC_STOP_AWD_A_LOOP\nSYNC_STOP_AWD_B_LOOP",
+                timeout_s=30.0,
+            )
+        )
+        assert "buffered=" in stop_out
+        assert sess.api.info().get("state") == "ready"
+        for mname in ("ouroboros_a", "ouroboros_b"):
+            syncs = list(sess.mcus[mname].tmc4671_syncs.values())
+            assert len(syncs) == 1
+            assert syncs[0].cycle_count >= 100
+            assert syncs[0].ff_table_applied[0] >= 100
