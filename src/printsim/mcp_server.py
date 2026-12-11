@@ -1016,6 +1016,249 @@ TOOLS_SCHEMA = [
             "required": ["baseline_path", "candidate_path"],
         },
     },
+    {
+        "name": "export_kalico_state_shape",
+        "description": (
+            "Export a ready-to-paste Kalico state- & shape-aware shaping printer.cfg block "
+            "([input_shaper], [belt_frequency_map], [shape_aware_shaping]) from PrintSim's "
+            "3D FEA model, including bed-center-anchored 5x5 XY grid, optional 3-height Z "
+            "sweep, CoreXY off-diagonal cross-coupling gain, secondary modes, and bedslinger "
+            "Y moving mass."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "yaml_text": {
+                    "type": "string",
+                    "description": "Full YAML text of the PrintSim printer specification.",
+                },
+                "shaper_profile": {
+                    "type": "string",
+                    "default": "auto",
+                    "description": (
+                        "Shaper profile: 'auto' (smooth_flatness on AWD/FOC CoreXY, "
+                        "smooth_mzv otherwise), smooth_flatness, smooth_mzv, smooth_zv, "
+                        "smooth_ei, mzv, zv, or ei."
+                    ),
+                },
+                "include_z_sweep": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "If true, run a 3-height Z FEA sweep (10%, 50%, 90% Z) and emit "
+                        "z_points/z_freq_scale_x/y."
+                    ),
+                },
+                "blend_time_s": {
+                    "type": "number",
+                    "default": 0.020,
+                    "description": "Zero-stop C2 shaper crossfade duration in seconds (default 0.020).",
+                },
+            },
+            "required": ["yaml_text"],
+        },
+    },
+    {
+        "name": "run_virtual_printer_session",
+        "description": (
+            "Boot a live bidirectional VirtualMCU + unmodified Kalico klippy.py session "
+            "against PrintSim's virtual printer plant and execute G-code calibration commands "
+            "(e.g. G28, QUAD_GANTRY_LEVEL, PROBE_ACCURACY, BED_MESH_CALIBRATE)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "spec_path": {
+                    "type": "string",
+                    "default": "examples/voron_monolith_awd.yaml",
+                    "description": "Path to a PrintSim printer YAML spec.",
+                },
+                "spec_yaml": {
+                    "type": "string",
+                    "description": "Optional inline printer YAML spec (overrides spec_path).",
+                },
+                "kalico_repo": {
+                    "type": "string",
+                    "description": "Optional local Kalico checkout path.",
+                },
+                "printer_cfg_text": {
+                    "type": "string",
+                    "description": "Optional custom printer.cfg text (with {serial} placeholder).",
+                },
+                "gcode_commands": {
+                    "type": "string",
+                    "default": "G28\\nPROBE_ACCURACY SAMPLES=3",
+                    "description": "G-code commands to execute inside the live klippy.py session.",
+                },
+                "probe_kind": {
+                    "type": "string",
+                    "default": "probe_tap",
+                    "description": "Virtual probe model (probe_tap, inductive, bltouch, load_cell).",
+                },
+                "time_scale": {
+                    "type": "number",
+                    "default": 2.0,
+                    "description": "Virtual MCU clock speedup factor.",
+                },
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "compare_firmwares_sil",
+        "description": (
+            "Run PrintSim's unified multi-firmware A/B SIL bake-off across Kalico, Mainline Klipper, "
+            "Serval, Marlin, and RepRapFirmware on the coupled 3D printer plant, returning per-firmware "
+            "RMS XY/Z error, corner deviation, print duration, and Pareto verdicts."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "spec_path": {
+                    "type": "string",
+                    "default": "examples/voron_monolith_awd.yaml",
+                    "description": "Path to a PrintSim printer YAML spec.",
+                },
+                "spec_yaml": {
+                    "type": "string",
+                    "description": "Optional inline printer YAML spec (overrides spec_path).",
+                },
+                "firmwares": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "default": ["kalico", "klipper", "marlin", "rrf"],
+                    "description": "List of firmware adapters: kalico, klipper, serval, marlin, rrf.",
+                },
+                "benchmark_name": {
+                    "type": "string",
+                    "default": "benchy_bow",
+                    "description": "Canonical benchmark: benchy_bow, m3_m5_holes, arachne_thin_wall, multi_island_seam, full_suite.",
+                },
+                "gcode_text": {
+                    "type": "string",
+                    "description": "Optional custom G-code program.",
+                },
+                "baseline_name": {
+                    "type": "string",
+                    "description": "Optional baseline adapter name for pairwise deltas.",
+                },
+                "shaper_type_override": {
+                    "type": "string",
+                    "description": "Optional input shaper override for shaper-capable adapters.",
+                },
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "run_virtual_print_metrology",
+        "description": (
+            "Sweep 3D variable-width/height deposited beads on PrintSim's virtual print engine "
+            "and return the automated virtual metrology scorecard (OD/ID hole error, corner rounding, "
+            "ringing decay, VFA striations, Z-seam scar, overhang droop, retraction ooze) with optional STL/PLY export."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "spec_path": {
+                    "type": "string",
+                    "default": "examples/voron_monolith_awd.yaml",
+                    "description": "Path to a PrintSim printer YAML spec.",
+                },
+                "spec_yaml": {
+                    "type": "string",
+                    "description": "Optional inline printer YAML spec.",
+                },
+                "layers": {
+                    "type": "integer",
+                    "default": 3,
+                    "description": "Number of stacked layers.",
+                },
+                "layer_height_mm": {
+                    "type": "number",
+                    "default": 0.20,
+                    "description": "Layer height in mm.",
+                },
+                "line_width_mm": {
+                    "type": "number",
+                    "default": 0.45,
+                    "description": "Nominal line width in mm.",
+                },
+                "feed_mm_s": {
+                    "type": "number",
+                    "default": 200.0,
+                    "description": "Nominal print speed in mm/s.",
+                },
+                "pa_mode": {
+                    "type": "string",
+                    "enum": ["recipr", "linear", "none"],
+                    "default": "recipr",
+                    "description": "Pressure advance model.",
+                },
+                "use_cpap_lookahead": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Enable CPAP pre-spool lookahead.",
+                },
+                "export_stl_path": {
+                    "type": "string",
+                    "description": "Optional output path to export deposited bead mesh as STL.",
+                },
+                "export_ply_path": {
+                    "type": "string",
+                    "description": "Optional output path to export defect-colored bead mesh as PLY.",
+                },
+                "include_mesh": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, include Three.js-ready BufferGeometry payload.",
+                },
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "inspect_sil_replay_bundle",
+        "description": (
+            "Verify a deterministic SILReplayBundle (.json or .npz) and optionally diff two bundles "
+            "(or run an on-demand A/B firmware replay diff) returning digest verification, summary metrics, "
+            "and top millisecond regression/improvement hotspots."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bundle_path": {
+                    "type": "string",
+                    "description": "Path to baseline SILReplayBundle (.json or .npz).",
+                },
+                "bundle_b_path": {
+                    "type": "string",
+                    "description": "Optional path to candidate SILReplayBundle (.json or .npz) for A/B diff.",
+                },
+                "spec_path": {
+                    "type": "string",
+                    "default": "examples/voron_monolith_awd.yaml",
+                    "description": "Printer YAML spec (used when bundle_path is omitted to generate an on-demand A/B diff).",
+                },
+                "baseline_firmware": {
+                    "type": "string",
+                    "default": "klipper",
+                    "description": "Baseline firmware for on-demand A/B diff.",
+                },
+                "candidate_firmware": {
+                    "type": "string",
+                    "default": "kalico",
+                    "description": "Candidate firmware for on-demand A/B diff.",
+                },
+                "top_k_events": {
+                    "type": "integer",
+                    "default": 8,
+                    "description": "Maximum number of diff hotspot events to return.",
+                },
+            },
+            "required": [],
+        },
+    },
 ]
 
 
@@ -1961,6 +2204,303 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             )
             out["report_html_path"] = str(written)
         return out
+
+    if name == "export_kalico_state_shape":
+        from printsim.engine.kalico_calibrator import export_kalico_state_shape_config
+
+        yaml_text = str(args["yaml_text"])
+        spec = PrinterSpec.model_validate(yaml.safe_load(yaml_text))
+        shaper_profile = str(args.get("shaper_profile") or "auto")
+        include_z_sweep = bool(args.get("include_z_sweep", False))
+        blend_time_s = float(args.get("blend_time_s", 0.020))
+        exp = export_kalico_state_shape_config(
+            spec,
+            shaper_profile=shaper_profile,
+            include_z_sweep=include_z_sweep,
+            blend_time_s=blend_time_s,
+        )
+        return exp.to_dict()
+
+    if name == "run_virtual_printer_session":
+        from printsim.cli import _cli_default_virtual_printer_cfg
+        from printsim.sil.kalico_bridge import resolve_kalico_repo
+        from printsim.sil.klippy_batch import is_klippy_batch_available
+        from printsim.sil.virtual_mcu import LiveKlippySession
+        from printsim.sil.virtual_peripherals import VirtualPrinterPlant
+
+        if args.get("spec_yaml"):
+            spec = PrinterSpec.model_validate(yaml.safe_load(str(args["spec_yaml"])))
+        else:
+            spec_p = Path(str(args.get("spec_path") or "examples/voron_monolith_awd.yaml"))
+            if not spec_p.is_absolute():
+                spec_p = EXAMPLES_DIR.parent / spec_p
+            spec = PrinterSpec.from_yaml(spec_p)
+
+        kalico_repo = resolve_kalico_repo(args.get("kalico_repo"))
+        if not is_klippy_batch_available(kalico_repo):
+            raise FileNotFoundError(f"Kalico checkout not found at {kalico_repo}")
+
+        cfg_text = (
+            str(args["printer_cfg_text"])
+            if args.get("printer_cfg_text")
+            else _cli_default_virtual_printer_cfg(spec)
+        )
+        gcode_cmds = str(args.get("gcode_commands") or "G28\nPROBE_ACCURACY SAMPLES=3")
+        probe_kind = str(args.get("probe_kind") or "probe_tap")
+        time_scale = float(args.get("time_scale", 2.0))
+        plant = VirtualPrinterPlant.from_printer_spec(spec)
+        with LiveKlippySession(
+            kalico_repo,
+            cfg_text,
+            plant=plant,
+            time_scale=time_scale,
+            probe_kind=probe_kind,
+        ) as sess:
+            assert sess.api is not None
+            out_lines = sess.api.run_gcode(gcode_cmds, timeout_s=45.0)
+            status = sess.api.query_objects(
+                {"toolhead": None, "probe": None, "extruder": None, "heater_bed": None}
+            )
+            return {
+                "passed": True,
+                "printer_name": spec.name,
+                "kalico_repo": str(kalico_repo),
+                "probe_kind": probe_kind,
+                "gcode_output": list(out_lines),
+                "status": status,
+            }
+
+    if name == "compare_firmwares_sil":
+        from printsim.sil.firmware_adapter import (
+            KalicoAdapter,
+            MainlineKlipperAdapter,
+            MarlinAdapter,
+            RepRapFirmwareAdapter,
+            ServalAdapter,
+            SlicerConfig,
+            run_firmware_ab_benchmark,
+        )
+
+        if args.get("spec_yaml"):
+            spec = PrinterSpec.model_validate(yaml.safe_load(str(args["spec_yaml"])))
+        else:
+            spec_p = Path(str(args.get("spec_path") or "examples/voron_monolith_awd.yaml"))
+            if not spec_p.is_absolute():
+                spec_p = EXAMPLES_DIR.parent / spec_p
+            spec = PrinterSpec.from_yaml(spec_p)
+
+        fw_list = args.get("firmwares") or ["kalico", "klipper", "marlin", "rrf"]
+        shaper_override = args.get("shaper_type_override")
+        adapters = []
+        for raw in fw_list:
+            key = str(raw).strip().lower()
+            if key == "kalico":
+                adapters.append(KalicoAdapter(shaper_type=shaper_override or "smooth_flatness"))
+            elif key in ("klipper", "mainline_klipper"):
+                adapters.append(MainlineKlipperAdapter(shaper_type=shaper_override or "mzv"))
+            elif key == "serval":
+                adapters.append(ServalAdapter(shaper_type=shaper_override or "zv"))
+            elif key == "marlin":
+                adapters.append(MarlinAdapter())
+            elif key in ("rrf", "reprapfirmware"):
+                adapters.append(RepRapFirmwareAdapter(shaper_type=shaper_override or "mzv"))
+            else:
+                raise ValueError(f"Unsupported firmware adapter: {raw!r}")
+
+        bench_name = str(args.get("benchmark_name") or "benchy_bow")
+        slicer_cfg = SlicerConfig(
+            benchmark_name=bench_name,  # type: ignore[arg-type]
+            center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
+            enable_kalico_postprocess=False,
+        )
+        rep = run_firmware_ab_benchmark(
+            spec,
+            adapters,
+            slicer_config=slicer_cfg,
+            gcode_text=args.get("gcode_text") or None,
+            baseline_name=args.get("baseline_name") or None,
+        )
+        payload = rep.to_dict()
+        payload["markdown"] = rep.to_markdown()
+        return payload
+
+    if name == "run_virtual_print_metrology":
+        from printsim.sil.plant import PlantParams
+        from printsim.sil.virtual_print_3d import (
+            VirtualPrint3DConfig,
+            build_virtual_print_3d_from_trajectory,
+            export_bead_mesh_ply,
+            export_bead_mesh_stl,
+            generate_calibration_coupon_trajectory,
+        )
+
+        if args.get("spec_yaml"):
+            spec = PrinterSpec.model_validate(yaml.safe_load(str(args["spec_yaml"])))
+        else:
+            spec_p = Path(str(args.get("spec_path") or "examples/voron_monolith_awd.yaml"))
+            if not spec_p.is_absolute():
+                spec_p = EXAMPLES_DIR.parent / spec_p
+            spec = PrinterSpec.from_yaml(spec_p)
+
+        params = PlantParams.from_printer_spec(spec)
+        layers = int(args.get("layers", 3))
+        lh = float(args.get("layer_height_mm", 0.20))
+        lw = float(args.get("line_width_mm", 0.45))
+        feed = float(args.get("feed_mm_s", 200.0))
+        pa_mode = str(args.get("pa_mode") or "recipr")
+        use_cpap = bool(args.get("use_cpap_lookahead", True))
+
+        traj = generate_calibration_coupon_trajectory(
+            layers=layers,
+            layer_height_mm=lh,
+            feed_mm_s=feed,
+            ringing_freq_hz=float(params.f_x_hz),
+            center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
+            line_width_mm=lw,
+        )
+        cfg = VirtualPrint3DConfig(
+            line_width_mm=lw,
+            layer_height_mm=lh,
+            pa_mode=pa_mode,
+            cpap_lookahead_ms=200.0 if use_cpap else 0.0,
+        )
+        res = build_virtual_print_3d_from_trajectory(traj, params, config=cfg)
+        exports: dict[str, str] = {}
+        if args.get("export_stl_path"):
+            p_stl = Path(str(args["export_stl_path"]))
+            p_stl.parent.mkdir(parents=True, exist_ok=True)
+            export_bead_mesh_stl(res.mesh, p_stl)
+            exports["stl"] = str(p_stl)
+        if args.get("export_ply_path"):
+            p_ply = Path(str(args["export_ply_path"]))
+            p_ply.parent.mkdir(parents=True, exist_ok=True)
+            export_bead_mesh_ply(res.mesh, p_ply)
+            exports["ply"] = str(p_ply)
+
+        out: dict[str, Any] = {
+            "printer_name": res.printer_name,
+            "source": res.source,
+            "vertex_count": int(res.mesh.vertex_count),
+            "triangle_count": int(res.mesh.triangle_count),
+            "layer_count": int(res.mesh.layer_count),
+            "scorecard": res.scorecard.to_dict(),
+            "layer_summaries": list(res.layer_summaries),
+            "exports": exports,
+        }
+        if args.get("include_mesh"):
+            out["mesh"] = res.mesh.to_threejs_dict(encoding="list")
+        return out
+
+    if name == "inspect_sil_replay_bundle":
+        import numpy as np
+        from printsim.sil.firmware_adapter import (
+            KalicoAdapter,
+            MainlineKlipperAdapter,
+            MarlinAdapter,
+            RepRapFirmwareAdapter,
+            ServalAdapter,
+            SlicerConfig,
+            run_firmware_ab_benchmark,
+        )
+        from printsim.sil.plant_3d import Plant3DParams
+        from printsim.sil.replay_bundle import (
+            ReplayTimeline,
+            build_replay_bundle,
+            diff_replay_bundles,
+            load_replay_bundle,
+            verify_replay_bundle,
+        )
+
+        top_k = int(args.get("top_k_events", 8))
+        b_path = args.get("bundle_path")
+        b2_path = args.get("bundle_b_path")
+        if b_path:
+            bundle_a = load_replay_bundle(str(b_path))
+            ver_a = verify_replay_bundle(bundle_a)
+            if b2_path:
+                bundle_b = load_replay_bundle(str(b2_path))
+                ver_b = verify_replay_bundle(bundle_b)
+                diff = diff_replay_bundles(bundle_a, bundle_b, top_k_events=top_k)
+                return {
+                    "mode": "diff",
+                    "verification_a": ver_a.to_dict(),
+                    "verification_b": ver_b.to_dict(),
+                    "diff": diff.to_dict(),
+                }
+            return {
+                "mode": "verify",
+                "label": bundle_a.label,
+                "bundle_digest": bundle_a.digests.bundle_digest,
+                "sample_count": int(bundle_a.timeline.sample_count),
+                "summary_metrics": dict(bundle_a.summary_metrics),
+                "verification": ver_a.to_dict(),
+            }
+
+        # On-demand A/B firmware replay diff
+        spec_p = Path(str(args.get("spec_path") or "examples/voron_monolith_awd.yaml"))
+        if not spec_p.is_absolute():
+            spec_p = EXAMPLES_DIR.parent / spec_p
+        spec = PrinterSpec.from_yaml(spec_p)
+        plant_3d = Plant3DParams.from_printer_spec(spec)
+        amap = {
+            "kalico": lambda: KalicoAdapter(),
+            "klipper": lambda: MainlineKlipperAdapter(),
+            "serval": lambda: ServalAdapter(),
+            "marlin": lambda: MarlinAdapter(),
+            "rrf": lambda: RepRapFirmwareAdapter(),
+        }
+        base_fw = str(args.get("baseline_firmware") or "klipper").strip().lower()
+        cand_fw = str(args.get("candidate_firmware") or "kalico").strip().lower()
+        if base_fw not in amap or cand_fw not in amap:
+            raise ValueError(f"Unsupported firmware in ({base_fw!r}, {cand_fw!r})")
+        slicer_cfg = SlicerConfig(
+            benchmark_name="benchy_bow",
+            center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
+            enable_kalico_postprocess=False,
+        )
+        rep = run_firmware_ab_benchmark(
+            plant_3d, [amap[base_fw](), amap[cand_fw]()], slicer_config=slicer_cfg
+        )
+        bundles = []
+        for entry in rep.entries:
+            sr = entry.sim_result
+            tr = entry.plan_result.trajectory_3d
+            t_orig = np.asarray(sr.t_s, dtype=np.float64)
+            n_g = min(max(2, int(np.floor((t_orig[-1] - t_orig[0]) / 0.002)) + 1), 2000) if len(t_orig) > 1 else 1
+            tg = np.linspace(float(t_orig[0]), float(t_orig[-1]), n_g) if len(t_orig) > 1 else np.array([0.0])
+            xc = np.interp(tg, tr.t_s, tr.x_mm)
+            yc = np.interp(tg, tr.t_s, tr.y_mm)
+            zc = np.interp(tg, tr.t_s, tr.z_mm)
+            xa = np.interp(tg, t_orig, sr.x_load_mm)
+            ya = np.interp(tg, t_orig, sr.y_load_mm)
+            za = np.interp(tg, t_orig, sr.z_load_mm)
+            eu = np.hypot(np.interp(tg, t_orig, sr.x_err_um), np.interp(tg, t_orig, sr.y_err_um))
+            n = len(tg)
+            tl = ReplayTimeline.from_feature_strings(
+                t_s=tg,
+                gcode_line=np.arange(1, n + 1, dtype=np.int32),
+                feature_type=["outer_wall"] * n,
+                move_idx=np.arange(n, dtype=np.int32),
+                wire_cmd_idx=np.arange(n, dtype=np.int32),
+                pos_cmd_mm=np.column_stack([xc, yc, zc]),
+                pos_actual_mm=np.column_stack([xa, ya, za]),
+                err_um=eu,
+                iq_a=np.full(n, 1.2),
+                v_bus_v=np.full(n, float(plant_3d.base_plant.v_bus_usable_v)),
+                belt_min_t_n=np.full(n, 42.0),
+                flow_mm3_s=np.full(n, 12.0),
+                bead_err_pct=np.clip((eu / 450.0) * 100.0, -50.0, 50.0),
+            )
+            bundles.append(build_replay_bundle(tl, label=entry.adapter_name, spec=spec))
+        ver_a = verify_replay_bundle(bundles[0])
+        ver_b = verify_replay_bundle(bundles[1])
+        diff = diff_replay_bundles(bundles[0], bundles[1], top_k_events=top_k)
+        return {
+            "mode": "on_demand_diff",
+            "verification_a": ver_a.to_dict(),
+            "verification_b": ver_b.to_dict(),
+            "diff": diff.to_dict(),
+        }
 
     raise ValueError(f"Unknown MCP tool: {name}")
 

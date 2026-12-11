@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CompareFirmwaresResponse,
+  ReplayDiffResponse,
   SilBenchRequest,
   SilBenchResponse,
   SilScenarioResult,
   SimulationResponse,
+  VirtualPrintDefectChannel,
+  VirtualPrinterResponse,
+  VirtualPrintResponse,
 } from "../types";
 import { humanizeId, prettifySolverText, prettifyUnits } from "../utils/displayText";
 import {
@@ -11,7 +16,42 @@ import {
   IS_STATIC_PAGES,
   subscribePagesEngineStatus,
 } from "../utils/pagesApiBridge";
-import { runSilBench } from "../utils/silBenchApi";
+import {
+  compareFirmwaresSil,
+  runSilBench,
+  runSilReplayDiff,
+  runVirtualPrint3d,
+  runVirtualPrinterSession,
+  virtualPrintViewportStore,
+} from "../utils/silBenchApi";
+import { SilTimeTravelDebugger } from "./SilTimeTravelDebugger";
+import { VIRTUAL_PRINT_CHANNELS } from "./VirtualPrintViewportLayer";
+
+type SilToolTab = "bench" | "virtual_mcu" | "compare_fw" | "virtual_print" | "time_travel";
+
+const SIL_TOOL_TABS: ReadonlyArray<{ id: SilToolTab; label: string }> = [
+  { id: "bench", label: "SIL Bench" },
+  { id: "virtual_mcu", label: "Virtual MCU" },
+  { id: "compare_fw", label: "Firmware A/B" },
+  { id: "virtual_print", label: "3D Bead" },
+  { id: "time_travel", label: "Time-Travel" },
+];
+
+const FIRMWARE_CHOICES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "kalico", label: "Kalico" },
+  { id: "klipper", label: "Klipper" },
+  { id: "serval", label: "Serval" },
+  { id: "marlin", label: "Marlin" },
+  { id: "rrf", label: "RepRapFW" },
+];
+
+const BENCHMARK_CHOICES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "benchy_bow", label: "Benchy Bow" },
+  { id: "m3_m5_holes", label: "M3/M5 Holes" },
+  { id: "arachne_thin_wall", label: "Arachne Thin Wall" },
+  { id: "multi_island_seam", label: "Multi-Island Seam" },
+  { id: "full_suite", label: "Full Suite" },
+];
 
 interface Props {
   sim: SimulationResponse;
@@ -169,6 +209,7 @@ export const SilBenchPanel: React.FC<Props> = ({
   const [isLocalEngine, setIsLocalEngine] = useState<boolean>(
     () => !IS_STATIC_PAGES || getEngineMode() === "local"
   );
+  const [activeTab, setActiveTab] = useState<SilToolTab>("bench");
   const [frameProfile, setFrameProfile] = useState<string>("");
   const [kalicoRepo, setKalicoRepo] = useState<string>("");
   const [advanced, setAdvanced] = useState<boolean>(false);
@@ -176,12 +217,42 @@ export const SilBenchPanel: React.FC<Props> = ({
   const [printerCfgText, setPrinterCfgText] = useState<string>("");
   const [gcodeText, setGcodeText] = useState<string>("");
 
+  // Virtual MCU state
+  const [vmcuGcode, setVmcuGcode] = useState<string>("G28\nPROBE_ACCURACY SAMPLES=3");
+  const [vmcuProbeKind, setVmcuProbeKind] = useState<string>("probe_tap");
+  const [vmcuTimeScale, setVmcuTimeScale] = useState<number>(2.0);
+  const [vmcuResult, setVmcuResult] = useState<VirtualPrinterResponse | null>(null);
+
+  // Multi-firmware A/B state
+  const [selectedFirmwares, setSelectedFirmwares] = useState<string[]>([
+    "kalico",
+    "klipper",
+    "marlin",
+    "rrf",
+  ]);
+  const [fwBenchmark, setFwBenchmark] = useState<string>("benchy_bow");
+  const [fwResult, setFwResult] = useState<CompareFirmwaresResponse | null>(null);
+
+  // 3D Virtual Print state
+  const [vpLayers, setVpLayers] = useState<number>(3);
+  const [vpPaMode, setVpPaMode] = useState<"recipr" | "linear" | "none">("recipr");
+  const [vpCpapLookahead, setVpCpapLookahead] = useState<boolean>(true);
+  const [vpChannel, setVpChannel] = useState<VirtualPrintDefectChannel>("contour_error_um");
+  const [vpResult, setVpResult] = useState<VirtualPrintResponse | null>(null);
+
+  // Time-Travel Replay Diff state
+  const [ttBaselineFw, setTtBaselineFw] = useState<string>("klipper");
+  const [ttCandidateFw, setTtCandidateFw] = useState<string>("kalico");
+  const [ttResult, setTtResult] = useState<ReplayDiffResponse | null>(null);
+
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SilBenchResponse | null>(null);
   const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const cfgFileInputRef = useRef<HTMLInputElement | null>(null);
+  const gcodeFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!IS_STATIC_PAGES) return;
@@ -289,6 +360,155 @@ export const SilBenchPanel: React.FC<Props> = ({
     abortRef.current?.abort();
   };
 
+  const handleUploadTextFile = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+    setter: (text: string) => void
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setter(content);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to read uploaded file.");
+    } finally {
+      event.target.value = "";
+    }
+  };
+
+  const toggleFirmwareChoice = (fwId: string) => {
+    setSelectedFirmwares((prev) => {
+      if (prev.includes(fwId)) {
+        return prev.length > 1 ? prev.filter((x) => x !== fwId) : prev;
+      }
+      return [...prev, fwId];
+    });
+  };
+
+  const handleRunVirtualMcu = async () => {
+    if (isStaticWasm || loading) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setError(null);
+    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
+    try {
+      const data = await runVirtualPrinterSession(
+        {
+          spec_yaml: activeSpecYaml,
+          kalico_repo: kalicoRepo.trim() || undefined,
+          printer_cfg_text: printerCfgText.trim() || undefined,
+          gcode_commands: vmcuGcode,
+          probe_kind: vmcuProbeKind,
+          time_scale: vmcuTimeScale,
+        },
+        controller.signal
+      );
+      setVmcuResult(data);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCompareFirmwares = async () => {
+    if (isStaticWasm || loading) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setError(null);
+    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
+    try {
+      const data = await compareFirmwaresSil(
+        {
+          spec_yaml: activeSpecYaml,
+          firmwares: selectedFirmwares,
+          benchmark_name: fwBenchmark,
+          gcode_text: gcodeText.trim() || undefined,
+          kalico_repo: kalicoRepo.trim() || undefined,
+        },
+        controller.signal
+      );
+      setFwResult(data);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRunVirtualPrint = async () => {
+    if (isStaticWasm || loading) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setError(null);
+    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
+    try {
+      const data = await runVirtualPrint3d(
+        {
+          spec_yaml: activeSpecYaml,
+          layers: vpLayers,
+          pa_mode: vpPaMode,
+          use_cpap_lookahead: vpCpapLookahead,
+          mesh_encoding: "list",
+          include_mesh: true,
+        },
+        controller.signal
+      );
+      setVpResult(data);
+      virtualPrintViewportStore.setChannel(vpChannel);
+      virtualPrintViewportStore.setVirtualPrint(data, true);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRunTimeTravel = async () => {
+    if (isStaticWasm || loading) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setError(null);
+    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
+    try {
+      const data = await runSilReplayDiff(
+        {
+          spec_yaml: activeSpecYaml,
+          baseline_firmware: ttBaselineFw,
+          candidate_firmware: ttCandidateFw,
+          benchmark_name: fwBenchmark,
+          gcode_text: gcodeText.trim() || undefined,
+          sample_dt_ms: 2.0,
+          top_k_events: 8,
+          include_timelines: true,
+        },
+        controller.signal
+      );
+      setTtResult(data);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const activeSpecProfileLabel = useMemo(() => {
     const id = sim.spec?.frame?.profile;
     if (!id) return "Current printer spec";
@@ -312,10 +532,28 @@ export const SilBenchPanel: React.FC<Props> = ({
         </div>
 
         <p className="sil-subtitle">
-          Run real Kalico firmware in a closed-loop Software/Firmware-in-the-Loop (SIL/FIL)
-          virtual bench against the PrintSim multiphysics plant for{" "}
+          Run real Kalico firmware, live Virtual MCU calibrations, multi-firmware A/B bake-offs,
+          3D deposited-bead metrology, and millisecond time-travel debugging for{" "}
           <strong>{sim.spec.name}</strong>.
         </p>
+
+        <div className="sil-action-row" role="tablist" aria-label="SIL Bench Modes">
+          {SIL_TOOL_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              className={`chip-btn ${activeTab === tab.id ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab(tab.id);
+                setError(null);
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
 
         {isStaticWasm && (
           <div className="diag-item warn sil-static-banner" role="status">
@@ -432,6 +670,41 @@ export const SilBenchPanel: React.FC<Props> = ({
             </span>
           </summary>
           <div className="sub-accordion-body">
+            <div className="sil-action-row">
+              <input
+                ref={cfgFileInputRef}
+                type="file"
+                accept=".cfg,.conf,.txt"
+                hidden
+                onChange={(e) => handleUploadTextFile(e, setPrinterCfgText)}
+              />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => cfgFileInputRef.current?.click()}
+                disabled={loading}
+                title="Load a Klipper/Kalico printer.cfg file from disk"
+              >
+                Upload printer.cfg…
+              </button>
+              <input
+                ref={gcodeFileInputRef}
+                type="file"
+                accept=".gcode,.gco,.g,.txt"
+                hidden
+                onChange={(e) => handleUploadTextFile(e, setGcodeText)}
+              />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => gcodeFileInputRef.current?.click()}
+                disabled={loading}
+                title="Load a sliced .gcode file from disk"
+              >
+                Upload .gcode…
+              </button>
+            </div>
+
             <div className="field-row">
               <label
                 htmlFor="sil-printer-cfg"
@@ -484,46 +757,288 @@ export const SilBenchPanel: React.FC<Props> = ({
           </div>
         </details>
 
-        <div className="sil-action-row">
-          <button
-            type="button"
-            className="btn primary sil-run-btn"
-            onClick={handleRun}
-            disabled={isStaticWasm || loading}
-            title={
-              isStaticWasm
-                ? "Requires local printsim serve backend with a local Kalico checkout"
-                : "Execute Kalico SIL/FIL virtual bench via POST /api/sil/run"
-            }
-          >
-            {loading ? "Running SIL Bench…" : "Run SIL Bench"}
-          </button>
-
-          {loading && (
+        {activeTab === "bench" && (
+          <div className="sil-action-row">
             <button
               type="button"
-              className="btn"
-              onClick={handleCancel}
-              title="Abort the running SIL bench request"
+              className="btn primary sil-run-btn"
+              onClick={handleRun}
+              disabled={isStaticWasm || loading}
+              title={
+                isStaticWasm
+                  ? "Requires local printsim serve backend with a local Kalico checkout"
+                  : "Execute Kalico SIL/FIL virtual bench via POST /api/sil/run"
+              }
             >
-              Cancel
+              {loading ? "Running SIL Bench…" : "Run SIL Bench"}
             </button>
-          )}
 
-          {!loading && result && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setResult(null);
-                setError(null);
-              }}
-              title="Clear SIL bench results"
-            >
-              Clear
-            </button>
-          )}
-        </div>
+            {loading && (
+              <button
+                type="button"
+                className="btn"
+                onClick={handleCancel}
+                title="Abort the running SIL bench request"
+              >
+                Cancel
+              </button>
+            )}
+
+            {!loading && result && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setResult(null);
+                  setError(null);
+                }}
+                title="Clear SIL bench results"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        )}
+
+        {activeTab === "virtual_mcu" && (
+          <div className="sub-block">
+            <div className="sub-block-title">Live Virtual MCU Calibration</div>
+            <div className="field-row">
+              <label htmlFor="sil-vmcu-probe">Probe Type</label>
+              <select
+                id="sil-vmcu-probe"
+                value={vmcuProbeKind}
+                onChange={(e) => setVmcuProbeKind(e.target.value)}
+                disabled={loading}
+              >
+                <option value="probe_tap">Voron Tap (Nozzle)</option>
+                <option value="inductive">Inductive</option>
+                <option value="bltouch">BLTouch</option>
+                <option value="load_cell">Load Cell</option>
+              </select>
+            </div>
+            <div className="field-row">
+              <label htmlFor="sil-vmcu-scale">Clock Time Scale</label>
+              <input
+                id="sil-vmcu-scale"
+                type="number"
+                min={0.5}
+                max={10}
+                step={0.5}
+                value={vmcuTimeScale}
+                onChange={(e) => setVmcuTimeScale(Number(e.target.value) || 2.0)}
+                disabled={loading}
+              />
+            </div>
+            <div className="field-row">
+              <label htmlFor="sil-vmcu-gcode">Calibration G-code</label>
+              <textarea
+                id="sil-vmcu-gcode"
+                className="sil-code-textarea"
+                rows={4}
+                value={vmcuGcode}
+                onChange={(e) => setVmcuGcode(e.target.value)}
+                disabled={loading}
+              />
+            </div>
+            <div className="sil-action-row">
+              <button
+                type="button"
+                className="btn primary sil-run-btn"
+                onClick={handleRunVirtualMcu}
+                disabled={isStaticWasm || loading}
+              >
+                {loading ? "Booting Virtual MCU…" : "Run Live Calibration"}
+              </button>
+              {loading && (
+                <button type="button" className="btn" onClick={handleCancel}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "compare_fw" && (
+          <div className="sub-block">
+            <div className="sub-block-title">Multi-Firmware A/B Bake-Off</div>
+            <div className="sil-action-row" role="group" aria-label="Select firmwares">
+              {FIRMWARE_CHOICES.map((fw) => (
+                <button
+                  key={fw.id}
+                  type="button"
+                  className={`chip-btn ${selectedFirmwares.includes(fw.id) ? "active" : ""}`}
+                  onClick={() => toggleFirmwareChoice(fw.id)}
+                  disabled={loading}
+                >
+                  {fw.label}
+                </button>
+              ))}
+            </div>
+            <div className="field-row">
+              <label htmlFor="sil-fw-benchmark">Canonical Benchmark</label>
+              <select
+                id="sil-fw-benchmark"
+                value={fwBenchmark}
+                onChange={(e) => setFwBenchmark(e.target.value)}
+                disabled={loading}
+              >
+                {BENCHMARK_CHOICES.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sil-action-row">
+              <button
+                type="button"
+                className="btn primary sil-run-btn"
+                onClick={handleCompareFirmwares}
+                disabled={isStaticWasm || loading}
+              >
+                {loading ? "Comparing Firmwares…" : "Run Firmware A/B"}
+              </button>
+              {loading && (
+                <button type="button" className="btn" onClick={handleCancel}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "virtual_print" && (
+          <div className="sub-block">
+            <div className="sub-block-title">3D Deposited-Bead Virtual Print</div>
+            <div className="field-row">
+              <label htmlFor="sil-vp-layers">Layers</label>
+              <input
+                id="sil-vp-layers"
+                type="number"
+                min={1}
+                max={12}
+                value={vpLayers}
+                onChange={(e) => setVpLayers(Number(e.target.value) || 3)}
+                disabled={loading}
+              />
+            </div>
+            <div className="field-row">
+              <label htmlFor="sil-vp-pa">Pressure Advance Model</label>
+              <select
+                id="sil-vp-pa"
+                value={vpPaMode}
+                onChange={(e) => setVpPaMode(e.target.value as "recipr" | "linear" | "none")}
+                disabled={loading}
+              >
+                <option value="recipr">Reciprocal Nonlinear PA</option>
+                <option value="linear">Linear PA</option>
+                <option value="none">PA Disabled</option>
+              </select>
+            </div>
+            <div className="field-row">
+              <label htmlFor="sil-vp-channel">3D Viewport Defect Channel</label>
+              <select
+                id="sil-vp-channel"
+                value={vpChannel}
+                onChange={(e) => {
+                  const ch = e.target.value as VirtualPrintDefectChannel;
+                  setVpChannel(ch);
+                  virtualPrintViewportStore.setChannel(ch);
+                }}
+              >
+                {VIRTUAL_PRINT_CHANNELS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label} ({c.unit})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="checkbox-row">
+              <input
+                id="sil-vp-cpap"
+                type="checkbox"
+                checked={vpCpapLookahead}
+                onChange={(e) => setVpCpapLookahead(e.target.checked)}
+                disabled={loading}
+              />
+              <span>Enable CPAP pre-spool lookahead</span>
+            </label>
+            <div className="sil-action-row">
+              <button
+                type="button"
+                className="btn primary sil-run-btn"
+                onClick={handleRunVirtualPrint}
+                disabled={isStaticWasm || loading}
+              >
+                {loading ? "Sweeping 3D Beads…" : "Run 3D Virtual Print"}
+              </button>
+              {vpResult && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setVpResult(null);
+                    virtualPrintViewportStore.setVirtualPrint(null, false);
+                  }}
+                >
+                  Clear 3D
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "time_travel" && (
+          <div className="sub-block">
+            <div className="sub-block-title">Millisecond Replay &amp; A/B Diff</div>
+            <div className="field-row">
+              <label htmlFor="sil-tt-base">Baseline Firmware</label>
+              <select
+                id="sil-tt-base"
+                value={ttBaselineFw}
+                onChange={(e) => setTtBaselineFw(e.target.value)}
+                disabled={loading}
+              >
+                {FIRMWARE_CHOICES.map((fw) => (
+                  <option key={fw.id} value={fw.id}>
+                    {fw.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-row">
+              <label htmlFor="sil-tt-cand">Candidate Firmware</label>
+              <select
+                id="sil-tt-cand"
+                value={ttCandidateFw}
+                onChange={(e) => setTtCandidateFw(e.target.value)}
+                disabled={loading}
+              >
+                {FIRMWARE_CHOICES.map((fw) => (
+                  <option key={fw.id} value={fw.id}>
+                    {fw.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sil-action-row">
+              <button
+                type="button"
+                className="btn primary sil-run-btn"
+                onClick={handleRunTimeTravel}
+                disabled={isStaticWasm || loading}
+              >
+                {loading ? "Recording Replay Diff…" : "Generate Time-Travel Diff"}
+              </button>
+              {loading && (
+                <button type="button" className="btn" onClick={handleCancel}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -532,7 +1047,172 @@ export const SilBenchPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {result && (
+      {activeTab === "virtual_mcu" && vmcuResult && (
+        <div className="section-card">
+          <div className="section-title">
+            <span>Virtual MCU Calibration Result</span>
+            <span className={`badge-pill ${vmcuResult.passed ? "ok" : "bad"}`}>
+              {vmcuResult.passed ? "READY" : "FAULT"}
+            </span>
+          </div>
+          <div className="sil-metrics-list">
+            <div className="sil-metric-row">
+              <span className="sil-metric-label">Probe Model</span>
+              <span className="sil-metric-val">{humanizeId(vmcuResult.probe_kind)}</span>
+            </div>
+            <div className="sil-metric-row">
+              <span className="sil-metric-label">MCU Clock</span>
+              <span className="sil-metric-val">
+                {(vmcuResult.mcu.clock_freq_hz / 1e6).toFixed(0)} MHz
+              </span>
+            </div>
+            <div className="sil-metric-row">
+              <span className="sil-metric-label">Protocol NAKs</span>
+              <span className="sil-metric-val">{vmcuResult.mcu.naks_sent}</span>
+            </div>
+          </div>
+          {vmcuResult.gcode_output.length > 0 && (
+            <pre className="sil-cli-cmd" aria-label="Virtual MCU console output">
+              {vmcuResult.gcode_output.join("\n")}
+            </pre>
+          )}
+        </div>
+      )}
+
+      {activeTab === "compare_fw" && fwResult && (
+        <div className="section-card">
+          <div className="section-title">
+            <span>Multi-Firmware A/B Scorecard</span>
+            <span className="badge-pill">{fwResult.entries.length} firmwares</span>
+          </div>
+          <div className="sil-metrics-list">
+            {fwResult.entries.map((entry) => (
+              <div key={entry.adapter_name} className="sil-metric-row">
+                <span className="sil-metric-label">
+                  {entry.adapter_name} ({entry.shaper_applied})
+                </span>
+                <span className="sil-metric-val">
+                  {entry.rms_xy_err_um.toFixed(1)} µm · {entry.duration_s.toFixed(2)} s
+                </span>
+              </div>
+            ))}
+          </div>
+          {fwResult.pairwise_deltas.length > 0 && (
+            <div className="sub-block">
+              <div className="sub-block-title">
+                Pairwise Deltas vs {fwResult.baseline_name}
+              </div>
+              <div className="sil-metrics-list">
+                {fwResult.pairwise_deltas.map((d) => (
+                  <div key={d.candidate_name} className="sil-metric-row">
+                    <span className="sil-metric-label">{d.candidate_name}</span>
+                    <span
+                      className={`badge-pill ${
+                        d.pareto_verdict === "pareto_dominant"
+                          ? "ok"
+                          : d.pareto_verdict.includes("regressed") ||
+                              d.pareto_verdict === "pareto_dominated"
+                            ? "bad"
+                            : "warn"
+                      }`}
+                    >
+                      {d.delta_rms_xy_err_um >= 0 ? "+" : ""}
+                      {d.delta_rms_xy_err_um.toFixed(1)} µm · {humanizeId(d.pareto_verdict)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "virtual_print" && vpResult && (
+        <div className="section-card">
+          <div className="section-title">
+            <span>Virtual Print Metrology</span>
+            <span className={`badge-pill ${vpResult.scorecard.passed ? "ok" : "bad"}`}>
+              {vpResult.scorecard.passed ? "PASS" : "FAIL"}
+            </span>
+          </div>
+          <div className="kpi-grid-3">
+            <div className="kpi-box">
+              <span className="kpi-label">
+                OD Error <span className="heading-unit">(µm)</span>
+              </span>
+              <span className="kpi-value">
+                {vpResult.scorecard.od_error_um.toFixed(1)}
+              </span>
+            </div>
+            <div className="kpi-box">
+              <span className="kpi-label">
+                ID Hole Err <span className="heading-unit">(µm)</span>
+              </span>
+              <span className="kpi-value">
+                {vpResult.scorecard.id_hole_error_um.toFixed(1)}
+              </span>
+            </div>
+            <div className="kpi-box">
+              <span className="kpi-label">
+                Corner Round <span className="heading-unit">(µm)</span>
+              </span>
+              <span className="kpi-value">
+                {vpResult.scorecard.corner_rounding_um.toFixed(1)}
+              </span>
+            </div>
+            <div className="kpi-box">
+              <span className="kpi-label">
+                Ringing Decay <span className="heading-unit">(mm)</span>
+              </span>
+              <span className="kpi-value">
+                {(vpResult.scorecard.ringing_decay_distance_mm ?? 0).toFixed(2)}
+              </span>
+            </div>
+            <div className="kpi-box">
+              <span className="kpi-label">
+                VFA Peak <span className="heading-unit">(µm)</span>
+              </span>
+              <span className="kpi-value">
+                {(vpResult.scorecard.vfa_peak_um ?? 0).toFixed(1)}
+              </span>
+            </div>
+            <div className="kpi-box">
+              <span className="kpi-label">
+                Overhang Droop <span className="heading-unit">(µm)</span>
+              </span>
+              <span className="kpi-value">
+                {(vpResult.scorecard.overhang_droop_max_um ?? 0).toFixed(1)}
+              </span>
+            </div>
+          </div>
+          <div className="sil-metrics-list">
+            <div className="sil-metric-row">
+              <span className="sil-metric-label">Z-Seam Scar</span>
+              <span className="sil-metric-val">
+                {(vpResult.scorecard.z_seam_scar_height_um ?? 0).toFixed(1)} µm
+              </span>
+            </div>
+            <div className="sil-metric-row">
+              <span className="sil-metric-label">Retraction Ooze</span>
+              <span className="sil-metric-val">
+                {(vpResult.scorecard.retraction_ooze_volume_mm3 ?? 0).toFixed(3)} mm³
+              </span>
+            </div>
+            <div className="sil-metric-row">
+              <span className="sil-metric-label">Bead Width P95 Error</span>
+              <span className="sil-metric-val">
+                {(vpResult.scorecard.bead_width_err_p95_pct ?? 0).toFixed(2)} %
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === "time_travel" && ttResult && (
+        <SilTimeTravelDebugger data={ttResult} />
+      )}
+
+      {activeTab === "bench" && result && (
         <>
           <div className="section-card">
             <div className="section-title">

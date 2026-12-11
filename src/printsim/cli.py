@@ -4161,7 +4161,7 @@ def export_kalico_cmd(
     ),
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
 ) -> None:
-    """Export pre-seeded Kalico [input_shaper], [belt_frequency_map], and [shape_aware_shaping] from 3D FEA."""
+    """Export pre-seeded Kalico input_shaper, belt_frequency_map, and shape_aware_shaping sections from 3D FEA."""
     from printsim.engine.kalico_calibrator import export_kalico_state_shape_config
 
     spec = PrinterSpec.from_yaml(spec_path)
@@ -4180,6 +4180,543 @@ def export_kalico_cmd(
         return
     if out is None:
         typer.echo(result.config_text)
+
+
+def _cli_default_virtual_printer_cfg(spec: PrinterSpec) -> str:
+    bx = max(120.0, float(spec.bed.size_mm[0]))
+    by = max(120.0, float(spec.bed.size_mm[1]))
+    bz = max(120.0, float(spec.frame.height_mm) - 100.0)
+    cx, cy = 0.5 * bx, 0.5 * by
+    m = min(30.0, 0.15 * min(bx, by))
+    kin = "corexy" if "corexy" in str(spec.architecture).lower() else "cartesian"
+    return (
+        "[mcu]\n"
+        "serial: {serial}\n\n"
+        "[printer]\n"
+        f"kinematics: {kin}\n"
+        "max_velocity: 400\n"
+        "max_accel: 20000\n"
+        "max_z_velocity: 30\n"
+        "max_z_accel: 500\n\n"
+        "[stepper_x]\n"
+        "step_pin: PA0\ndir_pin: PA1\nenable_pin: !PA2\n"
+        "rotation_distance: 40\nmicrosteps: 16\n"
+        f"endstop_pin: PA3\nposition_endstop: 0\nposition_max: {bx:.1f}\n"
+        "homing_speed: 80\nhoming_retract_dist: 3\n\n"
+        "[stepper_y]\n"
+        "step_pin: PA4\ndir_pin: PA5\nenable_pin: !PA6\n"
+        "rotation_distance: 40\nmicrosteps: 16\n"
+        f"endstop_pin: PA7\nposition_endstop: 0\nposition_max: {by:.1f}\n"
+        "homing_speed: 80\nhoming_retract_dist: 3\n\n"
+        "[stepper_z]\n"
+        "step_pin: PB0\ndir_pin: PB1\nenable_pin: !PB2\n"
+        "rotation_distance: 8\nmicrosteps: 16\n"
+        f"endstop_pin: probe:z_virtual_endstop\nposition_min: -5\nposition_max: {bz:.1f}\n"
+        "homing_speed: 15\nhoming_retract_dist: 2\n\n"
+        "[stepper_z1]\nstep_pin: PB3\ndir_pin: PB4\nenable_pin: !PB5\nrotation_distance: 8\nmicrosteps: 16\n\n"
+        "[stepper_z2]\nstep_pin: PB6\ndir_pin: PB7\nenable_pin: !PB8\nrotation_distance: 8\nmicrosteps: 16\n\n"
+        "[stepper_z3]\nstep_pin: PB9\ndir_pin: PB10\nenable_pin: !PB11\nrotation_distance: 8\nmicrosteps: 16\n\n"
+        "[probe]\n"
+        "pin: PC0\nz_offset: 0.0\nspeed: 15.0\nsamples: 1\nlift_speed: 25.0\n\n"
+        "[safe_z_home]\n"
+        f"home_xy_position: {cx:.1f}, {cy:.1f}\nspeed: 150\nz_hop: 5\nz_hop_speed: 25\n\n"
+        "[quad_gantry_level]\n"
+        f"gantry_corners:\n    0, 0\n    {bx:.1f}, {by:.1f}\n"
+        f"points:\n    {m:.1f}, {m:.1f}\n    {m:.1f}, {by - m:.1f}\n    {bx - m:.1f}, {by - m:.1f}\n    {bx - m:.1f}, {m:.1f}\n"
+        "speed: 200\nhorizontal_move_z: 8\nretries: 5\nretry_tolerance: 0.02\n\n"
+        "[bed_mesh]\n"
+        f"speed: 200\nhorizontal_move_z: 5\nmesh_min: {m:.1f}, {m:.1f}\nmesh_max: {bx - m:.1f}, {by - m:.1f}\nprobe_count: 3, 3\n\n"
+        "[extruder]\n"
+        "step_pin: PC1\ndir_pin: PC2\nenable_pin: !PC3\n"
+        "rotation_distance: 22.67895\nmicrosteps: 16\nnozzle_diameter: 0.4\nfilament_diameter: 1.75\n"
+        "heater_pin: PD0\nsensor_type: Generic 3950\nsensor_pin: PC4\n"
+        "control: pid\npid_Kp: 20.0\npid_Ki: 1.0\npid_Kd: 50.0\nmin_temp: 0\nmax_temp: 300\n\n"
+        "[heater_bed]\n"
+        "heater_pin: PD1\nsensor_type: Generic 3950\nsensor_pin: PC5\n"
+        "control: pid\npid_Kp: 50.0\npid_Ki: 1.0\npid_Kd: 100.0\nmin_temp: 0\nmax_temp: 130\n\n"
+        "[adxl345]\n"
+        "cs_pin: PD2\nspi_bus: spi1\nrate: 3200\n\n"
+        "[resonance_tester]\n"
+        f"accel_chip: adxl345\nprobe_points: {cx:.1f}, {cy:.1f}, 20\n"
+        "min_freq: 20\nmax_freq: 170\naccel_per_hz: 60\nhz_per_sec: 2.0\n\n"
+        "[input_shaper]\n\n"
+        "[belt_frequency_check]\n"
+    )
+
+
+@app.command("virtual-printer")
+def virtual_printer_cmd(
+    spec_file: Path = typer.Argument(
+        Path("examples/voron_monolith_awd.yaml"),
+        help="Path to PrintSim printer YAML spec",
+    ),
+    kalico: Optional[Path] = typer.Option(
+        None, "--kalico", help="Path to local Kalico/Klipper checkout (defaults to $KALICO_REPO or ../kalico)"
+    ),
+    printer_cfg: Optional[Path] = typer.Option(
+        None, "--printer-cfg", help="Optional custom printer.cfg (uses {serial} placeholder)"
+    ),
+    gcode: str = typer.Option(
+        "G28\nPROBE_ACCURACY SAMPLES=3",
+        "--gcode",
+        help="G-code commands to execute on the live virtual printer",
+    ),
+    uds_socket: Optional[Path] = typer.Option(
+        None, "--uds", help="Optional Moonraker-compatible UDS symlink path to expose while running"
+    ),
+    probe_kind: str = typer.Option(
+        "probe_tap", "--probe-kind", help="Virtual probe type: probe_tap, inductive, bltouch, load_cell"
+    ),
+    time_scale: float = typer.Option(
+        2.0, "--time-scale", help="Virtual MCU clock speedup factor"
+    ),
+    keep_alive: bool = typer.Option(
+        False, "--keep-alive", help="Keep the live VirtualMCU + klippy.py session running until Ctrl-C"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Boot a live VirtualMCU + unmodified klippy.py session (with optional Moonraker UDS socket)."""
+    import time as _time
+
+    from printsim.sil.kalico_bridge import resolve_kalico_repo
+    from printsim.sil.klippy_batch import is_klippy_batch_available
+    from printsim.sil.virtual_mcu import LiveKlippySession
+    from printsim.sil.virtual_peripherals import VirtualPrinterPlant
+
+    if not spec_file.is_file():
+        console.print(f"[red]Error:[/red] Printer spec not found: {spec_file}")
+        raise typer.Exit(code=2)
+
+    kalico_repo = resolve_kalico_repo(kalico)
+    if not is_klippy_batch_available(kalico_repo):
+        console.print(f"[red]Error:[/red] Kalico checkout not found at {kalico_repo}")
+        raise typer.Exit(code=2)
+
+    spec = PrinterSpec.from_yaml(spec_file)
+    cfg_text = (
+        printer_cfg.read_text(encoding="utf-8")
+        if printer_cfg is not None
+        else _cli_default_virtual_printer_cfg(spec)
+    )
+    plant = VirtualPrinterPlant.from_printer_spec(spec)
+    created_symlink = False
+
+    with LiveKlippySession(
+        kalico_repo,
+        cfg_text,
+        plant=plant,
+        time_scale=float(time_scale),
+        probe_kind=str(probe_kind),
+    ) as sess:
+        assert sess.api is not None
+        if uds_socket is not None and sess.uds_path is not None:
+            uds_socket.parent.mkdir(parents=True, exist_ok=True)
+            if uds_socket.is_symlink() or uds_socket.exists():
+                uds_socket.unlink()
+            uds_socket.symlink_to(sess.uds_path)
+            created_symlink = True
+        try:
+            gcode_output = sess.api.run_gcode(gcode, timeout_s=45.0) if gcode.strip() else []
+            status = sess.api.query_objects(
+                {"toolhead": None, "probe": None, "extruder": None, "heater_bed": None}
+            )
+            payload = {
+                "passed": True,
+                "printer_name": spec.name,
+                "kalico_repo": str(kalico_repo),
+                "uds_path": str(uds_socket or sess.uds_path),
+                "probe_kind": probe_kind,
+                "time_scale": float(time_scale),
+                "gcode_output": list(gcode_output),
+                "status": status,
+            }
+            if json_out:
+                typer.echo(json.dumps(payload, indent=2, default=str))
+            else:
+                console.print(
+                    f"[green]VirtualPrinter ready[/green] ({spec.name}) UDS={payload['uds_path']}"
+                )
+                for line in gcode_output:
+                    console.print(f"  {line}")
+            if keep_alive:
+                console.print("[cyan]Press Ctrl-C to stop VirtualPrinter...[/cyan]")
+                try:
+                    while True:
+                        _time.sleep(0.25)
+                except KeyboardInterrupt:
+                    pass
+        finally:
+            if created_symlink and uds_socket is not None and uds_socket.is_symlink():
+                uds_socket.unlink()
+
+
+@app.command("sil-compare-fw")
+def sil_compare_fw_cmd(
+    spec_file: Path = typer.Argument(
+        Path("examples/voron_monolith_awd.yaml"),
+        help="Path to PrintSim printer YAML spec",
+    ),
+    firmwares: str = typer.Option(
+        "kalico,klipper,marlin,rrf",
+        "--firmwares",
+        help="Comma-separated firmware adapters: kalico, klipper, serval, marlin, rrf",
+    ),
+    benchmark: str = typer.Option(
+        "benchy_bow",
+        "--benchmark",
+        help="Canonical benchmark: benchy_bow, m3_m5_holes, arachne_thin_wall, multi_island_seam, full_suite",
+    ),
+    gcode: Optional[Path] = typer.Option(
+        None, "--gcode", help="Optional custom .gcode file to benchmark"
+    ),
+    baseline: Optional[str] = typer.Option(
+        None, "--baseline", help="Optional baseline adapter name for pairwise A/B deltas"
+    ),
+    shaper: Optional[str] = typer.Option(
+        None, "--shaper", help="Optional input shaper override for shaper-capable adapters"
+    ),
+    kalico: Optional[Path] = typer.Option(
+        None, "--kalico", help="Optional local Kalico repo for post-processing"
+    ),
+    postprocess: bool = typer.Option(
+        False, "--postprocess", help="Run Kalico G-code post-processor before Kalico adapter"
+    ),
+    save_json: Optional[Path] = typer.Option(
+        None, "--save-json", help="Write full JSON scorecard to this path"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Run unified multi-firmware A/B SIL bake-off across Kalico, Klipper, Serval, Marlin, and RRF."""
+    from printsim.sil.firmware_adapter import (
+        KalicoAdapter,
+        MainlineKlipperAdapter,
+        MarlinAdapter,
+        RepRapFirmwareAdapter,
+        ServalAdapter,
+        SlicerConfig,
+        run_firmware_ab_benchmark,
+    )
+
+    if not spec_file.is_file():
+        console.print(f"[red]Error:[/red] Printer spec not found: {spec_file}")
+        raise typer.Exit(code=2)
+
+    spec = PrinterSpec.from_yaml(spec_file)
+    adapters = []
+    for raw in [s.strip().lower() for s in firmwares.split(",") if s.strip()]:
+        if raw == "kalico":
+            adapters.append(
+                KalicoAdapter(kalico_repo=kalico, shaper_type=shaper or "smooth_flatness")
+            )
+        elif raw in ("klipper", "mainline_klipper"):
+            adapters.append(MainlineKlipperAdapter(shaper_type=shaper or "mzv"))
+        elif raw == "serval":
+            adapters.append(ServalAdapter(shaper_type=shaper or "zv"))
+        elif raw == "marlin":
+            adapters.append(MarlinAdapter())
+        elif raw in ("rrf", "reprapfirmware"):
+            adapters.append(RepRapFirmwareAdapter(shaper_type=shaper or "mzv"))
+        else:
+            console.print(f"[red]Error:[/red] Unknown firmware adapter '{raw}'")
+            raise typer.Exit(code=2)
+
+    gcode_text = gcode.read_text(encoding="utf-8") if gcode is not None else None
+    slicer_cfg = SlicerConfig(
+        benchmark_name=benchmark,  # type: ignore[arg-type]
+        center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
+        enable_kalico_postprocess=bool(postprocess),
+        kalico_repo=kalico,
+    )
+    report = run_firmware_ab_benchmark(
+        spec,
+        adapters,
+        slicer_config=slicer_cfg,
+        gcode_text=gcode_text,
+        baseline_name=baseline,
+    )
+    payload = report.to_dict()
+    if save_json is not None:
+        save_json.parent.mkdir(parents=True, exist_ok=True)
+        save_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    if json_out:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    console.print(report.to_markdown())
+
+
+@app.command("virtual-print")
+def virtual_print_cmd(
+    spec_file: Path = typer.Argument(
+        Path("examples/voron_monolith_awd.yaml"),
+        help="Path to PrintSim printer YAML spec",
+    ),
+    layers: int = typer.Option(3, "--layers", help="Number of stacked layers"),
+    layer_height_mm: float = typer.Option(0.20, "--layer-height", help="Layer height (mm)"),
+    line_width_mm: float = typer.Option(0.45, "--line-width", help="Nominal line width (mm)"),
+    feed_mm_s: float = typer.Option(200.0, "--feed", help="Nominal print speed (mm/s)"),
+    od_square_mm: float = typer.Option(24.0, "--od-square", help="Calibration coupon OD (mm)"),
+    id_hole_mm: float = typer.Option(10.0, "--id-hole", help="Calibration coupon ID hole (mm)"),
+    pa_mode: str = typer.Option("recipr", "--pa-mode", help="Pressure advance mode: recipr, linear, none"),
+    cpap_lookahead: bool = typer.Option(True, "--cpap-lookahead/--no-cpap-lookahead", help="Enable CPAP pre-spool lookahead"),
+    export_stl: Optional[Path] = typer.Option(None, "--export-stl", help="Export 3D deposited bead mesh as STL"),
+    export_ply: Optional[Path] = typer.Option(None, "--export-ply", help="Export defect-colored bead mesh as PLY"),
+    ply_channel: str = typer.Option("contour_error_um", "--ply-channel", help="Defect channel for PLY vertex colors"),
+    save_json: Optional[Path] = typer.Option(None, "--save-json", help="Save metrology scorecard JSON"),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Sweep 3D deposited-bead geometry, compute virtual metrology scorecard, and optionally export STL/PLY."""
+    from printsim.sil.plant import PlantParams
+    from printsim.sil.virtual_print_3d import (
+        VirtualPrint3DConfig,
+        build_virtual_print_3d_from_trajectory,
+        export_bead_mesh_ply,
+        export_bead_mesh_stl,
+        generate_calibration_coupon_trajectory,
+    )
+
+    if not spec_file.is_file():
+        console.print(f"[red]Error:[/red] Printer spec not found: {spec_file}")
+        raise typer.Exit(code=2)
+
+    spec = PrinterSpec.from_yaml(spec_file)
+    params = PlantParams.from_printer_spec(spec)
+    traj = generate_calibration_coupon_trajectory(
+        layers=int(layers),
+        layer_height_mm=float(layer_height_mm),
+        od_square_mm=float(od_square_mm),
+        id_hole_diameter_mm=float(id_hole_mm),
+        feed_mm_s=float(feed_mm_s),
+        ringing_freq_hz=float(params.f_x_hz),
+        center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
+        line_width_mm=float(line_width_mm),
+    )
+    cfg = VirtualPrint3DConfig(
+        line_width_mm=float(line_width_mm),
+        layer_height_mm=float(layer_height_mm),
+        pa_mode=str(pa_mode),
+        cpap_lookahead_ms=200.0 if cpap_lookahead else 0.0,
+    )
+    res = build_virtual_print_3d_from_trajectory(traj, params, config=cfg)
+
+    exports: dict[str, str] = {}
+    if export_stl is not None:
+        export_stl.parent.mkdir(parents=True, exist_ok=True)
+        export_bead_mesh_stl(res.mesh, export_stl)
+        exports["stl"] = str(export_stl)
+    if export_ply is not None:
+        export_ply.parent.mkdir(parents=True, exist_ok=True)
+        export_bead_mesh_ply(res.mesh, export_ply, include_defect_channels=True)
+        exports["ply"] = str(export_ply)
+
+    payload = {
+        "printer_name": res.printer_name,
+        "source": res.source,
+        "vertex_count": int(res.mesh.vertex_count),
+        "triangle_count": int(res.mesh.triangle_count),
+        "layer_count": int(res.mesh.layer_count),
+        "scorecard": res.scorecard.to_dict(),
+        "layer_summaries": list(res.layer_summaries),
+        "exports": exports,
+    }
+    if save_json is not None:
+        save_json.parent.mkdir(parents=True, exist_ok=True)
+        save_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    if json_out:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+
+    sc = res.scorecard
+    console.print(
+        f"[bold]Virtual Print 3D[/bold] — {res.printer_name} "
+        f"({res.mesh.vertex_count} verts, {res.mesh.triangle_count} tris, {res.mesh.layer_count} layers)"
+    )
+    console.print(
+        f"  Overall: {'[green]PASS[/green]' if sc.passed else '[red]FAIL[/red]'} | "
+        f"OD err: {sc.od_error_um:+.1f} um | ID err: {sc.id_hole_error_um:+.1f} um | "
+        f"Corner: {sc.corner_rounding_um:.1f} um | Ringing decay: {sc.ringing_decay_distance_mm:.2f} mm | "
+        f"Overhang droop: {sc.overhang_droop_max_um:.1f} um"
+    )
+    for kind, path_str in exports.items():
+        console.print(f"  Exported {kind.upper()} -> {path_str}")
+
+
+@app.command("sil-replay")
+def sil_replay_cmd(
+    mode: str = typer.Option(
+        "verify",
+        "--mode",
+        help="Replay operation: record, verify, or diff",
+    ),
+    spec_file: Path = typer.Option(
+        Path("examples/voron_monolith_awd.yaml"),
+        "--spec",
+        help="Printer YAML spec (used for --mode record)",
+    ),
+    firmware: str = typer.Option(
+        "kalico", "--firmware", help="Firmware adapter for --mode record (kalico, klipper, serval, marlin, rrf)"
+    ),
+    benchmark: str = typer.Option(
+        "benchy_bow", "--benchmark", help="Canonical benchmark for --mode record"
+    ),
+    bundle: Optional[Path] = typer.Option(
+        None, "--bundle", help="Path to replay bundle (.json or .npz) for verify/diff"
+    ),
+    bundle_b: Optional[Path] = typer.Option(
+        None, "--bundle-b", help="Path to candidate replay bundle (.json or .npz) for diff"
+    ),
+    out: Optional[Path] = typer.Option(
+        None, "--out", "-o", help="Output path for recorded bundle (.json/.npz) or diff report (.json)"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Record, deterministically verify, or A/B diff SILReplayBundle archives (.json / .npz)."""
+    import numpy as np
+
+    from printsim.sil.firmware_adapter import (
+        KalicoAdapter,
+        MainlineKlipperAdapter,
+        MarlinAdapter,
+        RepRapFirmwareAdapter,
+        ServalAdapter,
+        SlicerConfig,
+        run_firmware_ab_benchmark,
+    )
+    from printsim.sil.plant_3d import Plant3DParams
+    from printsim.sil.replay_bundle import (
+        ReplayTimeline,
+        build_replay_bundle,
+        diff_replay_bundles,
+        load_replay_bundle,
+        save_replay_bundle,
+        verify_replay_bundle,
+    )
+
+    op = mode.strip().lower()
+    if op == "record":
+        if not spec_file.is_file():
+            console.print(f"[red]Error:[/red] Printer spec not found: {spec_file}")
+            raise typer.Exit(code=2)
+        spec = PrinterSpec.from_yaml(spec_file)
+        plant_3d = Plant3DParams.from_printer_spec(spec)
+        fw_key = firmware.strip().lower()
+        adapter_map = {
+            "kalico": lambda: KalicoAdapter(),
+            "klipper": lambda: MainlineKlipperAdapter(),
+            "serval": lambda: ServalAdapter(),
+            "marlin": lambda: MarlinAdapter(),
+            "rrf": lambda: RepRapFirmwareAdapter(),
+        }
+        if fw_key not in adapter_map:
+            console.print(f"[red]Error:[/red] Unsupported firmware '{firmware}'")
+            raise typer.Exit(code=2)
+        slicer_cfg = SlicerConfig(
+            benchmark_name=benchmark,  # type: ignore[arg-type]
+            center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
+            enable_kalico_postprocess=False,
+        )
+        rep = run_firmware_ab_benchmark(plant_3d, [adapter_map[fw_key]()], slicer_config=slicer_cfg)
+        entry = rep.entries[0]
+        sim_res = entry.sim_result
+        traj = entry.plan_result.trajectory_3d
+        t_orig = np.asarray(sim_res.t_s, dtype=np.float64)
+        n_grid = min(max(2, int(np.floor((t_orig[-1] - t_orig[0]) / 0.002)) + 1), 4000) if len(t_orig) > 1 else 1
+        t_grid = np.linspace(float(t_orig[0]), float(t_orig[-1]), n_grid) if len(t_orig) > 1 else np.array([0.0])
+        x_cmd = np.interp(t_grid, traj.t_s, traj.x_mm)
+        y_cmd = np.interp(t_grid, traj.t_s, traj.y_mm)
+        z_cmd = np.interp(t_grid, traj.t_s, traj.z_mm)
+        x_act = np.interp(t_grid, t_orig, sim_res.x_load_mm)
+        y_act = np.interp(t_grid, t_orig, sim_res.y_load_mm)
+        z_act = np.interp(t_grid, t_orig, sim_res.z_load_mm)
+        err_um = np.hypot(np.interp(t_grid, t_orig, sim_res.x_err_um), np.interp(t_grid, t_orig, sim_res.y_err_um))
+        dt_g = np.maximum(np.gradient(t_grid), 1e-4) if len(t_grid) > 1 else np.ones(1)
+        vx = np.gradient(x_cmd) / dt_g if len(t_grid) > 1 else np.zeros(1)
+        vy = np.gradient(y_cmd) / dt_g if len(t_grid) > 1 else np.zeros(1)
+        ax = np.gradient(vx) / dt_g if len(t_grid) > 1 else np.zeros(1)
+        ay = np.gradient(vy) / dt_g if len(t_grid) > 1 else np.zeros(1)
+        v_xy = np.hypot(vx, vy)
+        f_drive_n = float(plant_3d.base_plant.m_y_kg) * np.hypot(ax, ay) * 1e-3
+        iq_a = np.clip((f_drive_n * max(float(plant_3d.base_plant.pulley_radius_m), 1e-4)) / max(float(plant_3d.base_plant.kt_peak_nm_per_a), 1e-3), 0.0, float(plant_3d.base_plant.i_peak_max_a))
+        v_bus_v = np.maximum(0.0, float(plant_3d.base_plant.v_bus_usable_v) - 0.12 * iq_a)
+        belt_min_t_n = np.maximum(0.0, 45.0 - 0.5 * f_drive_n)
+        flow_mm3_s = np.where(v_xy > 1.0, v_xy * 0.45 * 0.20, 0.0)
+        bead_err_pct = np.clip((err_um / 450.0) * 100.0, -50.0, 50.0)
+        n = len(t_grid)
+        tl = ReplayTimeline.from_feature_strings(
+            t_s=t_grid,
+            gcode_line=np.arange(1, n + 1, dtype=np.int32),
+            feature_type=["outer_wall"] * n,
+            move_idx=np.arange(n, dtype=np.int32),
+            wire_cmd_idx=np.arange(n, dtype=np.int32),
+            pos_cmd_mm=np.column_stack([x_cmd, y_cmd, z_cmd]),
+            pos_actual_mm=np.column_stack([x_act, y_act, z_act]),
+            err_um=err_um,
+            iq_a=iq_a,
+            v_bus_v=v_bus_v,
+            belt_min_t_n=belt_min_t_n,
+            flow_mm3_s=flow_mm3_s,
+            bead_err_pct=bead_err_pct,
+        )
+        rec = build_replay_bundle(
+            tl,
+            label=entry.adapter_name,
+            spec=spec,
+            gcode_text=rep.slicer_result.raw_gcode,
+            extra_metadata={"firmware_family": entry.firmware_family, "benchmark": benchmark},
+        )
+        out_path = out or Path(f"sil_replay_{fw_key}.json")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        save_replay_bundle(rec, out_path)
+        payload = {
+            "mode": "record",
+            "saved_path": str(out_path),
+            "label": rec.label,
+            "sample_count": int(rec.timeline.sample_count),
+            "bundle_digest": rec.digests.bundle_digest,
+            "summary_metrics": rec.summary_metrics,
+        }
+        if json_out:
+            typer.echo(json.dumps(payload, indent=2))
+        else:
+            console.print(f"[green]Recorded replay bundle -> {out_path}[/green] (samples={rec.timeline.sample_count}, digest={rec.digests.bundle_digest[:12]})")
+        return
+
+    if op == "verify":
+        if bundle is None or not bundle.is_file():
+            console.print("[red]Error:[/red] --bundle path is required for --mode verify")
+            raise typer.Exit(code=2)
+        loaded = load_replay_bundle(bundle)
+        ver = verify_replay_bundle(loaded)
+        payload = {"mode": "verify", "bundle": str(bundle), "verification": ver.to_dict()}
+        if json_out:
+            typer.echo(json.dumps(payload, indent=2))
+        else:
+            console.print(f"Verify {bundle.name}: {'[green]PASS[/green]' if ver.passed else '[red]FAIL[/red]'} (digest={loaded.digests.bundle_digest[:12]})")
+        if not ver.passed:
+            raise typer.Exit(code=1)
+        return
+
+    if op == "diff":
+        if bundle is None or not bundle.is_file() or bundle_b is None or not bundle_b.is_file():
+            console.print("[red]Error:[/red] Both --bundle and --bundle-b are required for --mode diff")
+            raise typer.Exit(code=2)
+        a = load_replay_bundle(bundle)
+        b = load_replay_bundle(bundle_b)
+        diff = diff_replay_bundles(a, b)
+        payload = {"mode": "diff", "diff": diff.to_dict()}
+        if out is not None:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        if json_out:
+            typer.echo(json.dumps(payload, indent=2))
+        else:
+            console.print(
+                f"Diff {a.label} -> {b.label}: dRMS={diff.overall_deltas.get('delta_err_rms_um', 0.0):+.2f} um, "
+                f"dMax={diff.overall_deltas.get('delta_err_max_um', 0.0):+.2f} um, hotspots={len(diff.worst_error_timestamps)}"
+            )
+        return
+
+    console.print(f"[red]Error:[/red] Unknown --mode '{mode}'; expected record, verify, or diff")
+    raise typer.Exit(code=2)
 
 
 if __name__ == "__main__":

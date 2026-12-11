@@ -4905,3 +4905,293 @@ export interface SilBenchResponse {
   scenarios: SilScenarioResult[];
   advanced?: Record<string, unknown>;
 }
+
+export interface KalicoStateShapeExportResult {
+  printer_name: string;
+  architecture: string;
+  shaper_type_x: string;
+  shaper_type_y: string;
+  freq_x_hz: number;
+  freq_y_hz: number;
+  damping_ratio_x: number;
+  damping_ratio_y: number;
+  x_points_mm: number[];
+  y_points_mm: number[];
+  freq_x_grid_hz: number[][];
+  freq_y_grid_hz: number[][];
+  z_points_mm: number[] | null;
+  z_freq_scale_x: number[] | null;
+  z_freq_scale_y: number[] | null;
+  spatial_spread_pct: number;
+  corexy_cross_coupling_gain: number;
+  bed_mass_y_g: number | null;
+  secondary_mode_freq_x_hz: number | null;
+  secondary_mode_freq_y_hz: number | null;
+  config_text: string;
+}
+
+export interface VirtualPrinterRequest {
+  spec_yaml?: string;
+  spec_path?: string;
+  kalico_repo?: string;
+  printer_cfg_text?: string;
+  gcode_commands?: string;
+  probe_kind?: string;
+  time_scale?: number;
+  ready_timeout_s?: number;
+}
+
+export interface VirtualPrinterResponse {
+  passed: boolean;
+  printer_name: string;
+  kalico_repo: string;
+  probe_kind: string;
+  time_scale: number;
+  gcode_commands: string;
+  gcode_output: string[];
+  status: Record<string, unknown>;
+  mcu: {
+    clock_freq_hz: number;
+    naks_sent: number;
+    uds_path: string | null;
+  };
+}
+
+export interface CompareFirmwaresRequest {
+  spec_yaml?: string;
+  spec_path?: string;
+  firmwares?: string[];
+  benchmark_name?: string;
+  gcode_text?: string;
+  baseline_name?: string;
+  shaper_type_override?: string;
+  kalico_repo?: string;
+  enable_kalico_postprocess?: boolean;
+  include_bed_fea?: boolean;
+}
+
+export interface FirmwareBenchmarkEntry {
+  adapter_name: string;
+  firmware_family: string;
+  execution_mode: string;
+  shaper_applied: string;
+  duration_s: number;
+  rms_xy_err_um: number;
+  max_xy_err_um: number;
+  worst_geom_err_um: number;
+  ringing_tail_um: number;
+  rms_z_err_um: number;
+  max_z_err_um: number;
+  pa_corner_blob_mm3: number;
+  motor_saturation_pct: number;
+  missed_step_detected: boolean;
+}
+
+export interface FirmwarePairwiseDelta {
+  baseline_name: string;
+  candidate_name: string;
+  delta_duration_ms: number;
+  delta_duration_pct: number;
+  delta_rms_xy_err_um: number;
+  delta_worst_geom_err_um: number;
+  delta_rms_z_err_um: number;
+  pareto_verdict: string;
+}
+
+export interface CompareFirmwaresResponse {
+  printer_name: string;
+  architecture: string;
+  benchmark_name: string;
+  baseline_name: string;
+  entries: FirmwareBenchmarkEntry[];
+  pairwise_deltas: FirmwarePairwiseDelta[];
+  markdown?: string;
+}
+
+export type VirtualPrintDefectChannel =
+  | "contour_error_um"
+  | "bead_width_err_pct"
+  | "ringing_um"
+  | "vfa_um"
+  | "thermal_droop_um";
+
+export interface VirtualPrintRequest {
+  spec_yaml?: string;
+  spec_path?: string;
+  layers?: number;
+  layer_height_mm?: number;
+  line_width_mm?: number;
+  feed_mm_s?: number;
+  od_square_mm?: number;
+  id_hole_diameter_mm?: number;
+  pa_mode?: "recipr" | "linear" | "none";
+  use_cpap_lookahead?: boolean;
+  mesh_encoding?: "list" | "base64";
+  include_mesh?: boolean;
+}
+
+export interface VirtualPrintAttributeBuffer {
+  itemSize: number;
+  dtype: string;
+  encoding: "list" | "base64";
+  array?: number[];
+  data?: string;
+}
+
+export interface VirtualPrintThreeJsMesh {
+  format: string;
+  units: Record<string, string>;
+  metadata: {
+    vertex_count: number;
+    triangle_count: number;
+    layer_count: number;
+    bead_segment_count: number;
+    bounds_min_mm: [number, number, number];
+    bounds_max_mm: [number, number, number];
+    channel_ranges: Record<string, { min: number; max: number; abs_p95: number }>;
+  };
+  index: VirtualPrintAttributeBuffer;
+  attributes: {
+    position: VirtualPrintAttributeBuffer;
+    normal: VirtualPrintAttributeBuffer;
+    layer_index: VirtualPrintAttributeBuffer;
+    contour_error_um: VirtualPrintAttributeBuffer;
+    bead_width_err_pct: VirtualPrintAttributeBuffer;
+    ringing_um: VirtualPrintAttributeBuffer;
+    vfa_um: VirtualPrintAttributeBuffer;
+    thermal_droop_um: VirtualPrintAttributeBuffer;
+  };
+}
+
+export interface VirtualPrintScorecard {
+  passed: boolean;
+  od_error_um: number;
+  id_hole_error_um: number;
+  corner_overshoot_um: number;
+  corner_rounding_um: number;
+  ringing_decay_distance_mm: number;
+  ringing_peak_um: number;
+  vfa_peak_um: number;
+  vfa_dominant_pitch_mm: number;
+  z_seam_scar_height_um: number;
+  overhang_droop_max_um: number;
+  retraction_ooze_volume_mm3: number;
+  bead_width_err_p95_pct: number;
+  overall_score_pct?: number;
+  gates?: Array<{
+    name: string;
+    metric_key: string;
+    value: number;
+    limit: number;
+    unit: string;
+    passed: boolean;
+  }>;
+}
+
+export interface VirtualPrintResponse {
+  printer_name: string;
+  source: string;
+  scorecard: VirtualPrintScorecard;
+  layer_summaries: Array<{
+    layer_idx: number;
+    z_mm: number;
+    bead_length_mm: number;
+    mean_width_mm: number;
+    max_contour_error_um: number;
+    max_thermal_droop_um: number;
+  }>;
+  bed_size_mm?: [number, number];
+  mesh?: VirtualPrintThreeJsMesh;
+}
+
+export interface ReplayTimelineData {
+  sample_count: number;
+  duration_s: number;
+  dt_ms: number;
+  feature_vocab: string[];
+  t_s: number[];
+  gcode_line: number[];
+  feature_type_idx: number[];
+  move_idx: number[];
+  wire_cmd_idx: number[];
+  pos_cmd_mm: number[][];
+  pos_actual_mm: number[][];
+  err_um: number[];
+  iq_a: number[];
+  v_bus_v: number[];
+  belt_min_t_n: number[];
+  flow_mm3_s: number[];
+  bead_err_pct: number[];
+}
+
+export interface ReplayBundleData {
+  schema_version: string;
+  label: string;
+  digests: {
+    spec_digest: string | null;
+    printer_cfg_digest: string | null;
+    gcode_digest: string | null;
+    fault_schedule_digest: string;
+    timeline_digest: string;
+    bundle_digest: string;
+  };
+  gcode_text: string | null;
+  summary_metrics: Record<string, unknown>;
+  timeline?: ReplayTimelineData;
+}
+
+export interface ReplayDiffHotspot {
+  t_s: number;
+  t_ms: number;
+  feature_type: string;
+  gcode_line: number;
+  move_idx: number;
+  wire_cmd_idx: number;
+  pos_cmd_mm: [number, number, number];
+  err_a_um: number;
+  err_b_um: number;
+  delta_err_um: number;
+  bead_err_a_pct: number;
+  bead_err_b_pct: number;
+  delta_bead_err_pct: number;
+  iq_a_a: number;
+  iq_b_a: number;
+  belt_min_t_a_n: number;
+  belt_min_t_b_n: number;
+  regression: boolean;
+}
+
+export interface ReplayDiffRequest {
+  spec_yaml?: string;
+  spec_path?: string;
+  bundle_a?: Record<string, unknown>;
+  bundle_b?: Record<string, unknown>;
+  baseline_firmware?: string;
+  candidate_firmware?: string;
+  benchmark_name?: string;
+  gcode_text?: string;
+  sample_dt_ms?: number;
+  top_k_events?: number;
+  include_timelines?: boolean;
+}
+
+export interface ReplayDiffResponse {
+  bundle_a: ReplayBundleData;
+  bundle_b: ReplayBundleData;
+  verification_a: { passed: boolean; bundle_digest: string; checks?: Record<string, boolean> };
+  verification_b: { passed: boolean; bundle_digest: string; checks?: Record<string, boolean> };
+  diff: {
+    schema_version: string;
+    label_a: string;
+    label_b: string;
+    bundle_digest_a: string;
+    bundle_digest_b: string;
+    aligned_sample_count: number;
+    overall_deltas: Record<string, number>;
+    worst_error_timestamps: ReplayDiffHotspot[];
+    worst_regression_timestamps: ReplayDiffHotspot[];
+    worst_improvement_timestamps: ReplayDiffHotspot[];
+    improved_features: string[];
+    regressed_features: string[];
+  };
+}

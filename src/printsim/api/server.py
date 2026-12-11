@@ -416,6 +416,62 @@ class ServalSilRequest(BaseModel):
     fleet: bool = False
 
 
+class VirtualPrinterRequest(BaseModel):
+    spec_yaml: str | None = None
+    spec_path: str = "examples/voron_monolith_awd.yaml"
+    kalico_repo: str | None = None
+    printer_cfg_text: str | None = None
+    gcode_commands: str = "G28\nPROBE_ACCURACY SAMPLES=3"
+    probe_kind: str = "probe_tap"
+    time_scale: float = Field(2.0, ge=0.25, le=20.0)
+    ready_timeout_s: float = Field(20.0, ge=5.0, le=120.0)
+    query_objects: list[str] = Field(
+        default_factory=lambda: ["toolhead", "probe", "quad_gantry_level", "bed_mesh", "extruder", "heater_bed"]
+    )
+
+
+class CompareFirmwaresRequest(BaseModel):
+    spec_yaml: str | None = None
+    spec_path: str = "examples/voron_monolith_awd.yaml"
+    firmwares: list[str] = Field(default_factory=lambda: ["kalico", "klipper", "marlin", "rrf"])
+    benchmark_name: str = "benchy_bow"
+    gcode_text: str | None = None
+    baseline_name: str | None = None
+    shaper_type_override: str | None = None
+    kalico_repo: str | None = None
+    enable_kalico_postprocess: bool = False
+    include_bed_fea: bool = False
+
+
+class VirtualPrintRequest(BaseModel):
+    spec_yaml: str | None = None
+    spec_path: str = "examples/voron_monolith_awd.yaml"
+    layers: int = Field(3, ge=1, le=20)
+    layer_height_mm: float = Field(0.20, ge=0.05, le=0.80)
+    line_width_mm: float = Field(0.45, ge=0.20, le=1.20)
+    feed_mm_s: float = Field(200.0, ge=10.0, le=1200.0)
+    od_square_mm: float = Field(24.0, ge=8.0, le=120.0)
+    id_hole_diameter_mm: float = Field(10.0, ge=2.0, le=60.0)
+    pa_mode: str = "recipr"
+    use_cpap_lookahead: bool = True
+    mesh_encoding: str = "list"
+    include_mesh: bool = True
+
+
+class ReplayDiffRequest(BaseModel):
+    spec_yaml: str | None = None
+    spec_path: str = "examples/voron_monolith_awd.yaml"
+    bundle_a: dict[str, Any] | None = None
+    bundle_b: dict[str, Any] | None = None
+    baseline_firmware: str = "klipper"
+    candidate_firmware: str = "kalico"
+    benchmark_name: str = "benchy_bow"
+    gcode_text: str | None = None
+    sample_dt_ms: float = Field(2.0, ge=0.5, le=20.0)
+    top_k_events: int = Field(8, ge=1, le=50)
+    include_timelines: bool = True
+
+
 class CompareABRequest(BaseModel):
     baseline_spec: PrinterSpec | None = None
     baseline_yaml_text: str | None = None
@@ -482,6 +538,14 @@ class ManifestRequest(BaseModel):
     accel_override_mm_s2: float | None = Field(None, ge=500.0, le=100000.0)
     bundle_spec: bool = False
     bundle_gcode: bool = False
+
+
+class ExportKalicoRequest(BaseModel):
+    spec: PrinterSpec | None = None
+    yaml_text: str | None = None
+    shaper_profile: str = "auto"
+    include_z_sweep: bool = False
+    blend_time_s: float = Field(0.020, ge=0.005, le=0.200)
 
 
 def _resolve_spec(spec: PrinterSpec | None, yaml_text: str | None) -> PrinterSpec:
@@ -2040,6 +2104,468 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    def _resolve_sil_spec(spec_yaml: str | None, spec_path: str) -> PrinterSpec:
+        if spec_yaml is not None and spec_yaml.strip():
+            try:
+                parsed_spec = yaml.safe_load(spec_yaml)
+                return PrinterSpec.model_validate(parsed_spec)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"Invalid spec_yaml: {exc}"
+                ) from exc
+        candidate = Path(spec_path).expanduser()
+        if not candidate.is_absolute():
+            candidate = PROJECT_ROOT / candidate
+        try:
+            resolved = candidate.resolve()
+            project_root_resolved = PROJECT_ROOT.resolve()
+            try:
+                resolved.relative_to(project_root_resolved)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"spec_path must reside inside the PrintSim workspace: '{spec_path}'",
+                ) from exc
+            if not resolved.is_file():
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Printer spec file not found: '{spec_path}'",
+                )
+            return PrinterSpec.from_yaml(resolved)
+        except HTTPException:
+            raise
+        except OSError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Printer spec file is unreadable at '{spec_path}': {exc}",
+            ) from exc
+
+    def _build_default_virtual_printer_cfg(spec: PrinterSpec) -> str:
+        bx = max(120.0, float(spec.bed.size_mm[0]))
+        by = max(120.0, float(spec.bed.size_mm[1]))
+        bz = max(120.0, float(spec.frame.height_mm) - 100.0)
+        cx, cy = 0.5 * bx, 0.5 * by
+        m = min(30.0, 0.15 * min(bx, by))
+        kin = "corexy" if "corexy" in str(spec.architecture).lower() else "cartesian"
+        return (
+            "[mcu]\n"
+            "serial: {serial}\n\n"
+            "[printer]\n"
+            f"kinematics: {kin}\n"
+            "max_velocity: 400\n"
+            "max_accel: 20000\n"
+            "max_z_velocity: 30\n"
+            "max_z_accel: 500\n\n"
+            "[stepper_x]\n"
+            "step_pin: PA0\ndir_pin: PA1\nenable_pin: !PA2\n"
+            "rotation_distance: 40\nmicrosteps: 16\n"
+            f"endstop_pin: PA3\nposition_endstop: 0\nposition_max: {bx:.1f}\n"
+            "homing_speed: 80\nhoming_retract_dist: 3\n\n"
+            "[stepper_y]\n"
+            "step_pin: PA4\ndir_pin: PA5\nenable_pin: !PA6\n"
+            "rotation_distance: 40\nmicrosteps: 16\n"
+            f"endstop_pin: PA7\nposition_endstop: 0\nposition_max: {by:.1f}\n"
+            "homing_speed: 80\nhoming_retract_dist: 3\n\n"
+            "[stepper_z]\n"
+            "step_pin: PB0\ndir_pin: PB1\nenable_pin: !PB2\n"
+            "rotation_distance: 8\nmicrosteps: 16\n"
+            f"endstop_pin: probe:z_virtual_endstop\nposition_min: -5\nposition_max: {bz:.1f}\n"
+            "homing_speed: 15\nhoming_retract_dist: 2\n\n"
+            "[stepper_z1]\nstep_pin: PB3\ndir_pin: PB4\nenable_pin: !PB5\nrotation_distance: 8\nmicrosteps: 16\n\n"
+            "[stepper_z2]\nstep_pin: PB6\ndir_pin: PB7\nenable_pin: !PB8\nrotation_distance: 8\nmicrosteps: 16\n\n"
+            "[stepper_z3]\nstep_pin: PB9\ndir_pin: PB10\nenable_pin: !PB11\nrotation_distance: 8\nmicrosteps: 16\n\n"
+            "[probe]\n"
+            "pin: PC0\nz_offset: 0.0\nspeed: 15.0\nsamples: 1\nlift_speed: 25.0\n\n"
+            "[safe_z_home]\n"
+            f"home_xy_position: {cx:.1f}, {cy:.1f}\nspeed: 150\nz_hop: 5\nz_hop_speed: 25\n\n"
+            "[quad_gantry_level]\n"
+            f"gantry_corners:\n    0, 0\n    {bx:.1f}, {by:.1f}\n"
+            f"points:\n    {m:.1f}, {m:.1f}\n    {m:.1f}, {by - m:.1f}\n    {bx - m:.1f}, {by - m:.1f}\n    {bx - m:.1f}, {m:.1f}\n"
+            "speed: 200\nhorizontal_move_z: 8\nretries: 5\nretry_tolerance: 0.02\n\n"
+            "[bed_mesh]\n"
+            f"speed: 200\nhorizontal_move_z: 5\nmesh_min: {m:.1f}, {m:.1f}\nmesh_max: {bx - m:.1f}, {by - m:.1f}\nprobe_count: 3, 3\n\n"
+            "[extruder]\n"
+            "step_pin: PC1\ndir_pin: PC2\nenable_pin: !PC3\n"
+            "rotation_distance: 22.67895\nmicrosteps: 16\nnozzle_diameter: 0.4\nfilament_diameter: 1.75\n"
+            "heater_pin: PD0\nsensor_type: Generic 3950\nsensor_pin: PC4\n"
+            "control: pid\npid_Kp: 20.0\npid_Ki: 1.0\npid_Kd: 50.0\nmin_temp: 0\nmax_temp: 300\n\n"
+            "[heater_bed]\n"
+            "heater_pin: PD1\nsensor_type: Generic 3950\nsensor_pin: PC5\n"
+            "control: pid\npid_Kp: 50.0\npid_Ki: 1.0\npid_Kd: 100.0\nmin_temp: 0\nmax_temp: 130\n\n"
+            "[adxl345]\n"
+            "cs_pin: PD2\nspi_bus: spi1\nrate: 3200\n\n"
+            "[resonance_tester]\n"
+            f"accel_chip: adxl345\nprobe_points: {cx:.1f}, {cy:.1f}, 20\n"
+            "min_freq: 20\nmax_freq: 170\naccel_per_hz: 60\nhz_per_sec: 2.0\n\n"
+            "[input_shaper]\n\n"
+            "[belt_frequency_check]\n"
+        )
+
+    def _build_firmware_adapter_list(
+        names: list[str],
+        *,
+        kalico_repo: str | None = None,
+        shaper_override: str | None = None,
+    ) -> list[Any]:
+        from printsim.sil.firmware_adapter import (
+            KalicoAdapter,
+            MainlineKlipperAdapter,
+            MarlinAdapter,
+            RepRapFirmwareAdapter,
+            ServalAdapter,
+        )
+
+        adapters: list[Any] = []
+        for raw in names:
+            key = str(raw).strip().lower()
+            if key == "kalico":
+                adapters.append(
+                    KalicoAdapter(
+                        kalico_repo=kalico_repo,
+                        shaper_type=shaper_override or "smooth_flatness",
+                    )
+                )
+            elif key in ("klipper", "mainline_klipper"):
+                adapters.append(
+                    MainlineKlipperAdapter(shaper_type=shaper_override or "mzv")
+                )
+            elif key == "serval":
+                adapters.append(ServalAdapter(shaper_type=shaper_override or "zv"))
+            elif key == "marlin":
+                adapters.append(MarlinAdapter())
+            elif key in ("rrf", "reprapfirmware"):
+                adapters.append(RepRapFirmwareAdapter(shaper_type=shaper_override or "mzv"))
+            else:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Unsupported firmware adapter {raw!r}; expected one of "
+                        "'kalico', 'klipper', 'serval', 'marlin', 'rrf'."
+                    ),
+                )
+        if not adapters:
+            raise HTTPException(
+                status_code=422, detail="At least one firmware adapter must be specified."
+            )
+        return adapters
+
+    def _replay_bundle_from_fw_entry(
+        entry: Any,
+        plant_3d: Any,
+        *,
+        spec: PrinterSpec,
+        gcode_text: str,
+        sample_dt_ms: float = 2.0,
+    ) -> Any:
+        import numpy as np
+        from printsim.sil.replay_bundle import (
+            ReplayTimeline,
+            build_replay_bundle,
+        )
+
+        sim_res = entry.sim_result
+        traj = entry.plan_result.trajectory_3d
+        t_orig = np.asarray(sim_res.t_s, dtype=np.float64)
+        if len(t_orig) < 2:
+            t_grid = np.array([0.0], dtype=np.float64)
+        else:
+            dt_s = max(float(sample_dt_ms) * 1e-3, 5e-4)
+            n_grid = max(2, int(np.floor((t_orig[-1] - t_orig[0]) / dt_s)) + 1)
+            t_grid = np.linspace(float(t_orig[0]), float(t_orig[-1]), min(n_grid, 4000))
+
+        x_cmd = np.interp(t_grid, traj.t_s, traj.x_mm)
+        y_cmd = np.interp(t_grid, traj.t_s, traj.y_mm)
+        z_cmd = np.interp(t_grid, traj.t_s, traj.z_mm)
+        x_act = np.interp(t_grid, t_orig, sim_res.x_load_mm)
+        y_act = np.interp(t_grid, t_orig, sim_res.y_load_mm)
+        z_act = np.interp(t_grid, t_orig, sim_res.z_load_mm)
+        err_um = np.hypot(
+            np.interp(t_grid, t_orig, sim_res.x_err_um),
+            np.interp(t_grid, t_orig, sim_res.y_err_um),
+        )
+
+        dt_g = np.maximum(np.gradient(t_grid), 1e-4) if len(t_grid) > 1 else np.ones(1)
+        vx = np.gradient(x_cmd) / dt_g if len(t_grid) > 1 else np.zeros(1)
+        vy = np.gradient(y_cmd) / dt_g if len(t_grid) > 1 else np.zeros(1)
+        ax = np.gradient(vx) / dt_g if len(t_grid) > 1 else np.zeros(1)
+        ay = np.gradient(vy) / dt_g if len(t_grid) > 1 else np.zeros(1)
+        v_xy = np.hypot(vx, vy)
+        a_xy_m_s2 = np.hypot(ax, ay) * 1e-3
+
+        base_p = plant_3d.base_plant
+        f_drive_n = float(base_p.m_y_kg) * a_xy_m_s2
+        kt = max(float(base_p.kt_peak_nm_per_a), 1e-3)
+        r_p = max(float(base_p.pulley_radius_m), 1e-4)
+        iq_a = np.clip((f_drive_n * r_p) / kt, 0.0, float(base_p.i_peak_max_a))
+        v_bus_v = np.maximum(0.0, float(base_p.v_bus_usable_v) - 0.12 * iq_a)
+        belt_min_t_n = np.maximum(0.0, 45.0 - 0.5 * f_drive_n)
+        flow_mm3_s = np.where(v_xy > 1.0, v_xy * 0.45 * 0.20, 0.0)
+        bead_err_pct = np.clip((err_um / 450.0) * 100.0, -50.0, 50.0)
+
+        n = len(t_grid)
+        gcode_lines = [ln for ln in gcode_text.splitlines() if ln.strip()]
+        n_lines = max(1, len(gcode_lines))
+        gcode_line_arr = np.clip(
+            np.floor(np.linspace(1, n_lines, n)).astype(np.int32), 1, n_lines
+        )
+        move_idx_arr = np.arange(n, dtype=np.int32)
+        wire_cmd_idx_arr = np.arange(n, dtype=np.int32)
+
+        tl = ReplayTimeline.from_feature_strings(
+            t_s=t_grid,
+            gcode_line=gcode_line_arr,
+            feature_type=["outer_wall"] * n,
+            move_idx=move_idx_arr,
+            wire_cmd_idx=wire_cmd_idx_arr,
+            pos_cmd_mm=np.column_stack([x_cmd, y_cmd, z_cmd]),
+            pos_actual_mm=np.column_stack([x_act, y_act, z_act]),
+            err_um=err_um,
+            iq_a=iq_a,
+            v_bus_v=v_bus_v,
+            belt_min_t_n=belt_min_t_n,
+            flow_mm3_s=flow_mm3_s,
+            bead_err_pct=bead_err_pct,
+        )
+        return build_replay_bundle(
+            tl,
+            label=entry.adapter_name,
+            spec=spec,
+            gcode_text=gcode_text,
+            extra_metadata={
+                "firmware_family": entry.firmware_family,
+                "shaper_applied": entry.shaper_applied,
+                "execution_mode": entry.execution_mode,
+                "rms_xy_err_um": round(float(entry.rms_xy_err_um), 3),
+            },
+        )
+
+    @api.post("/api/sil/virtual-printer")
+    def post_sil_virtual_printer(req: VirtualPrinterRequest) -> dict[str, Any]:
+        """Boot a live VirtualMCU + unmodified klippy.py session and run G-code calibration."""
+        from printsim.sil.kalico_bridge import resolve_kalico_repo
+        from printsim.sil.klippy_batch import is_klippy_batch_available
+        from printsim.sil.virtual_mcu import LiveKlippySession
+        from printsim.sil.virtual_peripherals import VirtualPrinterPlant
+
+        spec = _resolve_sil_spec(req.spec_yaml, req.spec_path)
+        kalico_resolved = resolve_kalico_repo(req.kalico_repo)
+        if not is_klippy_batch_available(kalico_resolved):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Kalico checkout not found or incomplete at '{kalico_resolved}'. "
+                    "Set KALICO_REPO or pass kalico_repo."
+                ),
+            )
+
+        cfg_text = (
+            req.printer_cfg_text
+            if req.printer_cfg_text is not None and req.printer_cfg_text.strip()
+            else _build_default_virtual_printer_cfg(spec)
+        )
+        if "{serial}" not in cfg_text:
+            cfg_text = cfg_text.replace("serial:", "serial: {serial} # replaced ")
+
+        try:
+            plant = VirtualPrinterPlant.from_printer_spec(spec)
+            with LiveKlippySession(
+                kalico_resolved,
+                cfg_text,
+                plant=plant,
+                time_scale=float(req.time_scale),
+                probe_kind=str(req.probe_kind),
+                ready_timeout_s=float(req.ready_timeout_s),
+            ) as sess:
+                assert sess.api is not None
+                gcode_output = sess.api.run_gcode(
+                    req.gcode_commands, timeout_s=max(30.0, float(req.ready_timeout_s))
+                )
+                query_map = {str(obj): None for obj in req.query_objects if str(obj).strip()}
+                status = sess.api.query_objects(query_map) if query_map else {}
+                mcu_stats = {
+                    "clock_freq_hz": int(sess.mcu.clock_freq_hz) if sess.mcu else 0,
+                    "naks_sent": int(sess.mcu.naks_sent) if sess.mcu else 0,
+                    "uds_path": str(sess.uds_path) if sess.uds_path else None,
+                }
+            return {
+                "passed": True,
+                "printer_name": spec.name,
+                "kalico_repo": str(kalico_resolved),
+                "probe_kind": req.probe_kind,
+                "time_scale": float(req.time_scale),
+                "gcode_commands": req.gcode_commands,
+                "gcode_output": list(gcode_output),
+                "status": status,
+                "mcu": mcu_stats,
+            }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @api.post("/api/sil/compare-firmwares")
+    def post_sil_compare_firmwares(req: CompareFirmwaresRequest) -> dict[str, Any]:
+        """Run unified multi-firmware A/B SIL comparison across Kalico, Klipper, Serval, Marlin, and RRF."""
+        from printsim.sil.firmware_adapter import (
+            SlicerConfig,
+            run_firmware_ab_benchmark,
+        )
+
+        spec = _resolve_sil_spec(req.spec_yaml, req.spec_path)
+        adapters = _build_firmware_adapter_list(
+            req.firmwares,
+            kalico_repo=req.kalico_repo,
+            shaper_override=req.shaper_type_override,
+        )
+        try:
+            bx = float(spec.bed.size_mm[0])
+            by = float(spec.bed.size_mm[1])
+            slicer_cfg = SlicerConfig(
+                benchmark_name=req.benchmark_name,  # type: ignore[arg-type]
+                center_xy_mm=(0.5 * bx, 0.5 * by),
+                enable_kalico_postprocess=bool(req.enable_kalico_postprocess),
+                kalico_repo=req.kalico_repo,
+            )
+            report = run_firmware_ab_benchmark(
+                spec,
+                adapters,
+                slicer_config=slicer_cfg,
+                gcode_text=req.gcode_text if req.gcode_text and req.gcode_text.strip() else None,
+                baseline_name=req.baseline_name or None,
+                include_bed_fea=bool(req.include_bed_fea),
+            )
+            payload = report.to_dict()
+            payload["markdown"] = report.to_markdown()
+            return payload
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @api.post("/api/sil/virtual-print")
+    def post_sil_virtual_print(req: VirtualPrintRequest) -> dict[str, Any]:
+        """Run 3D deposited-bead geometry & automated virtual metrology scorecard."""
+        from printsim.sil.plant import PlantParams
+        from printsim.sil.virtual_print_3d import (
+            VirtualPrint3DConfig,
+            build_virtual_print_3d_from_trajectory,
+            generate_calibration_coupon_trajectory,
+        )
+
+        if req.mesh_encoding not in ("list", "base64"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unsupported mesh_encoding {req.mesh_encoding!r}; expected 'list' or 'base64'.",
+            )
+        if req.pa_mode not in ("recipr", "linear", "none"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unsupported pa_mode {req.pa_mode!r}; expected 'recipr', 'linear', or 'none'.",
+            )
+
+        spec = _resolve_sil_spec(req.spec_yaml, req.spec_path)
+        try:
+            params = PlantParams.from_printer_spec(spec)
+            cx = 0.5 * float(spec.bed.size_mm[0])
+            cy = 0.5 * float(spec.bed.size_mm[1])
+            traj = generate_calibration_coupon_trajectory(
+                layers=int(req.layers),
+                layer_height_mm=float(req.layer_height_mm),
+                od_square_mm=float(req.od_square_mm),
+                id_hole_diameter_mm=float(req.id_hole_diameter_mm),
+                feed_mm_s=float(req.feed_mm_s),
+                ringing_freq_hz=float(params.f_x_hz),
+                center_xy_mm=(cx, cy),
+                line_width_mm=float(req.line_width_mm),
+            )
+            cfg = VirtualPrint3DConfig(
+                line_width_mm=float(req.line_width_mm),
+                layer_height_mm=float(req.layer_height_mm),
+                pa_mode=str(req.pa_mode),
+                cpap_lookahead_ms=200.0 if req.use_cpap_lookahead else 0.0,
+            )
+            result = build_virtual_print_3d_from_trajectory(traj, params, config=cfg)
+            payload: dict[str, Any] = {
+                "printer_name": result.printer_name,
+                "source": result.source,
+                "scorecard": result.scorecard.to_dict(),
+                "layer_summaries": list(result.layer_summaries),
+                "bed_size_mm": [float(spec.bed.size_mm[0]), float(spec.bed.size_mm[1])],
+            }
+            if req.include_mesh:
+                payload["mesh"] = result.mesh.to_threejs_dict(encoding=req.mesh_encoding)
+            return payload
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @api.post("/api/sil/replay-diff")
+    def post_sil_replay_diff(req: ReplayDiffRequest) -> dict[str, Any]:
+        """Verify and diff two SILReplayBundles (or generate an on-demand A/B firmware replay diff)."""
+        from printsim.sil.firmware_adapter import SlicerConfig, run_firmware_ab_benchmark
+        from printsim.sil.plant_3d import Plant3DParams
+        from printsim.sil.replay_bundle import (
+            SILReplayBundle,
+            diff_replay_bundles,
+            verify_replay_bundle,
+        )
+
+        try:
+            if req.bundle_a is not None and req.bundle_b is not None:
+                bundle_a = SILReplayBundle.from_dict(req.bundle_a)
+                bundle_b = SILReplayBundle.from_dict(req.bundle_b)
+            else:
+                spec = _resolve_sil_spec(req.spec_yaml, req.spec_path)
+                plant_3d = Plant3DParams.from_printer_spec(spec)
+                adapters = _build_firmware_adapter_list(
+                    [req.baseline_firmware, req.candidate_firmware]
+                )
+                bx = float(spec.bed.size_mm[0])
+                by = float(spec.bed.size_mm[1])
+                slicer_cfg = SlicerConfig(
+                    benchmark_name=req.benchmark_name,  # type: ignore[arg-type]
+                    center_xy_mm=(0.5 * bx, 0.5 * by),
+                    enable_kalico_postprocess=False,
+                )
+                report = run_firmware_ab_benchmark(
+                    plant_3d,
+                    adapters,
+                    slicer_config=slicer_cfg,
+                    gcode_text=req.gcode_text if req.gcode_text and req.gcode_text.strip() else None,
+                )
+                bundle_a = _replay_bundle_from_fw_entry(
+                    report.entries[0],
+                    plant_3d,
+                    spec=spec,
+                    gcode_text=report.slicer_result.raw_gcode,
+                    sample_dt_ms=float(req.sample_dt_ms),
+                )
+                bundle_b = _replay_bundle_from_fw_entry(
+                    report.entries[1],
+                    plant_3d,
+                    spec=spec,
+                    gcode_text=report.slicer_result.raw_gcode,
+                    sample_dt_ms=float(req.sample_dt_ms),
+                )
+
+            ver_a = verify_replay_bundle(bundle_a)
+            ver_b = verify_replay_bundle(bundle_b)
+            diff = diff_replay_bundles(
+                bundle_a, bundle_b, top_k_events=int(req.top_k_events)
+            )
+            return {
+                "bundle_a": bundle_a.to_dict(include_timeline=bool(req.include_timelines)),
+                "bundle_b": bundle_b.to_dict(include_timeline=bool(req.include_timelines)),
+                "verification_a": ver_a.to_dict(),
+                "verification_b": ver_b.to_dict(),
+                "diff": diff.to_dict(),
+            }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @api.post("/api/compare-ab")
     def post_compare_ab(req: CompareABRequest, request: Request) -> dict[str, Any]:
         from printsim.engine.signoff import compare_designs_with_uncertainty
@@ -2166,6 +2692,24 @@ def create_app() -> FastAPI:
                 bundle_gcode=req.bundle_gcode,
             )
             return manifest.to_dict()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/export-kalico")
+    def post_export_kalico(req: ExportKalicoRequest) -> dict[str, Any]:
+        from printsim.engine.kalico_calibrator import export_kalico_state_shape_config
+
+        spec = _resolve_spec(req.spec, req.yaml_text)
+        try:
+            exp = export_kalico_state_shape_config(
+                spec,
+                shaper_profile=req.shaper_profile,
+                include_z_sweep=req.include_z_sweep,
+                blend_time_s=req.blend_time_s,
+            )
+            return exp.to_dict()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

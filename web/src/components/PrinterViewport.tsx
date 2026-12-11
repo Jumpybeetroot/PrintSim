@@ -101,6 +101,11 @@ import {
 } from "../viewport/beltPaths";
 import { BeltFrameSample, BeltPlaybackStore, sampleBeltFrame } from "../viewport/beltPlayback";
 import { BeltPlaybackHud } from "./BeltSimPanel";
+import { virtualPrintViewportStore } from "../utils/silBenchApi";
+import {
+  buildVirtualPrintBeadGroup,
+  VirtualPrintViewportHud,
+} from "./VirtualPrintViewportLayer";
 import {
   ModalBedMountItem,
   ModalGe5cJointItem,
@@ -1247,6 +1252,7 @@ const PrinterViewportInner: React.FC<Props> = ({
     controls?: OrbitControls;
     dynamicGroup?: THREE.Group;
     isolatedPartGroup?: THREE.Group;
+    virtualPrintGroup?: THREE.Group;
     animFrame?: number;
     lastFramedKey?: string;
     inspectableMeshes: THREE.Mesh[];
@@ -1659,12 +1665,18 @@ const PrinterViewportInner: React.FC<Props> = ({
     isolatedPartGroup.visible = false;
     scene.add(isolatedPartGroup);
 
+    const virtualPrintGroup = new THREE.Group();
+    virtualPrintGroup.name = "virtual_print_3d_overlay";
+    virtualPrintGroup.visible = false;
+    scene.add(virtualPrintGroup);
+
     stateRef.current.renderer = renderer;
     stateRef.current.scene = scene;
     stateRef.current.camera = camera;
     stateRef.current.controls = controls;
     stateRef.current.dynamicGroup = dynamicGroup;
     stateRef.current.isolatedPartGroup = isolatedPartGroup;
+    stateRef.current.virtualPrintGroup = virtualPrintGroup;
 
     let disposed = false;
     let rafId: number | null = null;
@@ -3493,6 +3505,7 @@ const PrinterViewportInner: React.FC<Props> = ({
       renderer.domElement.removeEventListener("pointerleave", onPointerLeave);
       disposeGroupChildren(dynamicGroup);
       disposeGroupChildren(isolatedPartGroup);
+      disposeGroupChildren(virtualPrintGroup);
       grid.geometry.dispose();
       if (Array.isArray(grid.material)) grid.material.forEach((m) => m.dispose());
       else grid.material.dispose();
@@ -12405,6 +12418,48 @@ const PrinterViewportInner: React.FC<Props> = ({
     viewMode === "modal" ||
     viewMode === "sensitivity";
   const isPrinterAssemblyView = isInteractivePrinterView || viewMode === "toolpath";
+
+  const virtualPrintState = useSyncExternalStore(
+    virtualPrintViewportStore.subscribe,
+    virtualPrintViewportStore.getSnapshot,
+    virtualPrintViewportStore.getSnapshot
+  );
+
+  useEffect(() => {
+    const vpGroup = stateRef.current.virtualPrintGroup;
+    if (!vpGroup) return;
+    disposeGroupChildren(vpGroup);
+
+    const vpMesh = virtualPrintState.result?.mesh;
+    if (!sim || !vpMesh || !virtualPrintState.visible || !isPrinterAssemblyView) {
+      vpGroup.visible = false;
+      requestRenderRef.current?.();
+      return;
+    }
+
+    const geom = sim.geometry;
+    const cx = geom.frame_dims_mm[0] * 0.5;
+    const cy = geom.frame_dims_mm[1] * 0.5;
+    const orig = geom.build_origin_mm;
+    const beadGroup = buildVirtualPrintBeadGroup(
+      vpMesh,
+      virtualPrintState.channel,
+      [orig[0], orig[1], orig[2]],
+      cx,
+      cy,
+      virtualPrintState.cursorPosMm
+    );
+    vpGroup.add(beadGroup);
+    vpGroup.visible = true;
+    requestRenderRef.current?.();
+  }, [
+    sim,
+    isPrinterAssemblyView,
+    virtualPrintState.result,
+    virtualPrintState.channel,
+    virtualPrintState.visible,
+    virtualPrintState.cursorPosMm,
+  ]);
   const rankedFlexParts = useMemo(
     () => buildRankedFlexParts(sim, viewMode, activeMode),
     [sim, viewMode, activeMode]
@@ -15969,6 +16024,19 @@ const PrinterViewportInner: React.FC<Props> = ({
               />
             </label>
           </div>
+        )}
+
+        {isPrinterAssemblyView && virtualPrintState.result?.mesh && (
+          <VirtualPrintViewportHud
+            virtualPrint={virtualPrintState.result}
+            channel={virtualPrintState.channel}
+            visible={virtualPrintState.visible}
+            onChannelChange={(ch) => virtualPrintViewportStore.setChannel(ch)}
+            onToggleVisible={() =>
+              virtualPrintViewportStore.setVisible(!virtualPrintState.visible)
+            }
+            onClear={() => virtualPrintViewportStore.setVirtualPrint(null, false)}
+          />
         )}
 
         {viewMode === "solid_part" && showTetPart && tetFea && (

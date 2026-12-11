@@ -26,6 +26,7 @@ import { heatupText, ThermalOperatingMetrics } from "./ThermalOperatingMetrics";
 import { ShaperIsolationCard, activeRigidItems } from "./ShaperIsolationCard";
 import { ShakeTuneDiagnosticsCard } from "./ShakeTuneDiagnosticsCard";
 import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
+import { KalicoExportModal } from "./KalicoExportModal";
 import { ErrorSourcesTrailCard } from "./ErrorSourcesTrailCard";
 import { GuidedDiagnosticsCard, GuidedGoalHero } from "./GuidedDiagnosticsCard";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
@@ -2649,6 +2650,7 @@ const MetricsPanelInner: React.FC<Props> = ({
 }) => {
   const [rightTab, setRightTab] = useState<"overview" | "shaper" | "belts" | "sil" | "deep" | "bom">("overview");
   const [adxlAccordionOpened, setAdxlAccordionOpened] = useState<boolean>(false);
+  const [kalicoExportOpen, setKalicoExportOpen] = useState<boolean>(false);
   const [weightCutG, setWeightCutG] = useState<number>(10);
   const [bomCategoryFilter, setBomCategoryFilter] = useState<string>("all");
   const showBeltsTab = Boolean(
@@ -4307,6 +4309,29 @@ const MetricsPanelInner: React.FC<Props> = ({
                 changed={modalChanged}
               />
             )}
+
+            <div className="section-card kalico-export-strip">
+              <div className="kalico-export-strip-copy">
+                <div className="kalico-export-strip-title">Kalico State- &amp; Shape-Aware Config</div>
+                <div className="kalico-export-strip-sub">
+                  Export FEA-anchored 5×5 XY grid, cross-coupling &amp; corner flare to{" "}
+                  <code>printer.cfg</code>.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn primary kalico-export-trigger"
+                onClick={() => setKalicoExportOpen(true)}
+              >
+                Export Kalico Config
+              </button>
+            </div>
+
+            <KalicoExportModal
+              open={kalicoExportOpen}
+              spec={sim.spec}
+              onClose={() => setKalicoExportOpen(false)}
+            />
 
             <details
               className="sub-accordion"
