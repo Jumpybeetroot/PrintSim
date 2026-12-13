@@ -526,10 +526,17 @@ export function buildKlipperImportPreview(
   const shaperTypeShared = isSec["shaper_type"]?.toLowerCase() ?? null;
   const shaperTypeX = isSec["shaper_type_x"]?.toLowerCase() ?? shaperTypeShared;
   const shaperTypeY = isSec["shaper_type_y"]?.toLowerCase() ?? shaperTypeShared;
-  const shaperFreqX = parseFloatStrict(isSec["shaper_freq_x"]);
-  const shaperFreqY = parseFloatStrict(isSec["shaper_freq_y"]);
-  const dampX = parseFloatStrict(isSec["damping_ratio_x"]);
-  const dampY = parseFloatStrict(isSec["damping_ratio_y"]);
+  const configuredFrequency = (axis: "x" | "y", type: string | null) => {
+    const smoother = type === null || type.startsWith("smooth_");
+    const shaper = isSec["shaper_freq_" + axis];
+    return parseFloatStrict(smoother
+      ? isSec["smoother_freq_" + axis] ?? shaper ?? isSec.smoother_freq ?? isSec.shaper_freq
+      : shaper ?? isSec.shaper_freq);
+  };
+  const shaperFreqX = configuredFrequency("x", shaperTypeX);
+  const shaperFreqY = configuredFrequency("y", shaperTypeY);
+  const dampX = parseFloatStrict(isSec["damping_ratio_x"] ?? isSec.damping_ratio);
+  const dampY = parseFloatStrict(isSec["damping_ratio_y"] ?? isSec.damping_ratio);
 
   const configuredX: ConfiguredAxisShaperPreview | null =
     shaperTypeX || shaperFreqX !== null

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LatestRequest } from "../utils/latestRequest";
 import {
   CompareFirmwaresResponse,
   ReplayDiffResponse,
@@ -211,7 +212,9 @@ export const SilBenchPanel: React.FC<Props> = ({
   );
   const [activeTab, setActiveTab] = useState<SilToolTab>("bench");
   const [frameProfile, setFrameProfile] = useState<string>("");
-  const [kalicoRepo, setKalicoRepo] = useState<string>("");
+  const [strict, setStrict] = useState(false);
+  const [fociBackend, setFociBackend] = useState("auto");
+  const [fwLive, setFwLive] = useState(false);
   const [advanced, setAdvanced] = useState<boolean>(false);
   const [monteCarloTrials, setMonteCarloTrials] = useState<number>(25);
   const [printerCfgText, setPrinterCfgText] = useState<string>("");
@@ -253,7 +256,7 @@ export const SilBenchPanel: React.FC<Props> = ({
   const [result, setResult] = useState<SilBenchResponse | null>(null);
   const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
 
-  const abortRef = useRef<AbortController | null>(null);
+  const requests = useRef(new LatestRequest()).current;
   const cfgFileInputRef = useRef<HTMLInputElement | null>(null);
   const gcodeFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -264,11 +267,29 @@ export const SilBenchPanel: React.FC<Props> = ({
     });
   }, []);
 
-  useEffect(() => {
+  const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
+  const requestKey = JSON.stringify([
+    activeSpecYaml, isLocalEngine, printerCfgText, gcodeText, frameProfile,
+    advanced, strict, fociBackend, monteCarloTrials, vmcuGcode, vmcuProbeKind, vmcuTimeScale,
+    selectedFirmwares, fwBenchmark, fwLive, vpLayers, vpPaMode, vpCpapLookahead,
+    vpLiveKlippy, vpShaperType, vpShapeAwareC2, ttBaselineFw, ttCandidateFw,
+  ]);
+
+  // Invalidate before the new machine or settings are painted. The viewport
+  // store outlives this tab, so release its overlay on unmount as well.
+  useLayoutEffect(() => {
+    setResult(null);
+    setVmcuResult(null);
+    setFwResult(null);
+    setVpResult(null);
+    setTtResult(null);
+    setLoading(false);
+    setError(null);
     return () => {
-      abortRef.current?.abort();
+      requests.clear();
+      virtualPrintViewportStore.setVirtualPrint(null, false);
     };
-  }, []);
+  }, [requestKey, requests]);
 
   const isStaticWasm = IS_STATIC_PAGES && !isLocalEngine;
   const hasCustomOverrides =
@@ -277,7 +298,7 @@ export const SilBenchPanel: React.FC<Props> = ({
   const scenarioStats = useMemo(() => {
     if (!result) return null;
     const total = result.scenarios.length;
-    const passed = result.scenarios.filter((s) => s.passed).length;
+    const passed = result.scenarios.filter((s) => s.status === "pass").length;
     return { passed, total };
   }, [result]);
 
@@ -316,24 +337,21 @@ export const SilBenchPanel: React.FC<Props> = ({
   const handleRun = async () => {
     if (isStaticWasm || loading) return;
 
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const controller = requests.start();
+    setResult(null);
 
     setLoading(true);
     setError(null);
 
-    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
     const payload: SilBenchRequest = {
       spec_yaml: activeSpecYaml,
       advanced,
+      strict,
+      foci_backend: fociBackend,
     };
 
     if (frameProfile) {
       payload.frame_profile = frameProfile;
-    }
-    if (kalicoRepo.trim()) {
-      payload.kalico_repo = kalicoRepo.trim();
     }
     if (printerCfgText.trim()) {
       payload.printer_cfg_text = printerCfgText;
@@ -347,20 +365,24 @@ export const SilBenchPanel: React.FC<Props> = ({
 
     try {
       const data = await runSilBench(payload, controller.signal);
+      if (!requests.current(controller)) return;
       setResult(data);
     } catch (err) {
+      if (!requests.current(controller)) return;
       if (err instanceof DOMException && err.name === "AbortError") {
         setError("SIL Virtual Bench run cancelled.");
       } else {
         setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      setLoading(false);
+      if (requests.current(controller)) setLoading(false);
     }
   };
 
   const handleCancel = () => {
-    abortRef.current?.abort();
+    requests.clear();
+    setLoading(false);
+    setError("Run cancelled.");
   };
 
   const handleUploadTextFile = async (
@@ -391,17 +413,14 @@ export const SilBenchPanel: React.FC<Props> = ({
 
   const handleRunVirtualMcu = async () => {
     if (isStaticWasm || loading) return;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const controller = requests.start();
+    setVmcuResult(null);
     setLoading(true);
     setError(null);
-    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
     try {
       const data = await runVirtualPrinterSession(
         {
           spec_yaml: activeSpecYaml,
-          kalico_repo: kalicoRepo.trim() || undefined,
           printer_cfg_text: printerCfgText.trim() || undefined,
           gcode_commands: vmcuGcode,
           probe_kind: vmcuProbeKind,
@@ -409,53 +428,54 @@ export const SilBenchPanel: React.FC<Props> = ({
         },
         controller.signal
       );
+      if (!requests.current(controller)) return;
       setVmcuResult(data);
     } catch (err) {
+      if (!requests.current(controller)) return;
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      setLoading(false);
+      if (requests.current(controller)) setLoading(false);
     }
   };
 
   const handleCompareFirmwares = async () => {
     if (isStaticWasm || loading) return;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const controller = requests.start();
+    setFwResult(null);
     setLoading(true);
     setError(null);
-    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
     try {
       const data = await compareFirmwaresSil(
         {
           spec_yaml: activeSpecYaml,
           firmwares: selectedFirmwares,
+          use_live_binary: fwLive && selectedFirmwares.includes("kalico"),
           benchmark_name: fwBenchmark,
           gcode_text: gcodeText.trim() || undefined,
-          kalico_repo: kalicoRepo.trim() || undefined,
         },
         controller.signal
       );
+      if (!requests.current(controller)) return;
       setFwResult(data);
     } catch (err) {
+      if (!requests.current(controller)) return;
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      setLoading(false);
+      if (requests.current(controller)) setLoading(false);
     }
   };
 
   const handleRunVirtualPrint = async () => {
     if (isStaticWasm || loading) return;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const controller = requests.start();
+    setVpResult(null);
+    virtualPrintViewportStore.setVirtualPrint(null, false);
     setLoading(true);
     setError(null);
-    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
     try {
       const data = await runVirtualPrint3d(
         {
@@ -472,26 +492,26 @@ export const SilBenchPanel: React.FC<Props> = ({
         },
         controller.signal
       );
+      if (!requests.current(controller)) return;
       setVpResult(data);
       virtualPrintViewportStore.setChannel(vpChannel);
       virtualPrintViewportStore.setVirtualPrint(data, true);
     } catch (err) {
+      if (!requests.current(controller)) return;
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      setLoading(false);
+      if (requests.current(controller)) setLoading(false);
     }
   };
 
   const handleRunTimeTravel = async () => {
     if (isStaticWasm || loading) return;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const controller = requests.start();
+    setTtResult(null);
     setLoading(true);
     setError(null);
-    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
     try {
       const data = await runSilReplayDiff(
         {
@@ -506,13 +526,15 @@ export const SilBenchPanel: React.FC<Props> = ({
         },
         controller.signal
       );
+      if (!requests.current(controller)) return;
       setTtResult(data);
     } catch (err) {
+      if (!requests.current(controller)) return;
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      setLoading(false);
+      if (requests.current(controller)) setLoading(false);
     }
   };
 
@@ -528,12 +550,12 @@ export const SilBenchPanel: React.FC<Props> = ({
         <div className="section-title">
           <span>SIL Virtual Bench</span>
           {result ? (
-            <span className={`badge-pill ${result.passed ? "ok" : "bad"}`}>
-              {result.passed ? "PASS" : "FAIL"}
+            <span className={`badge-pill ${result.status === "pass" ? "ok" : "bad"}`}>
+              {result.status.toUpperCase()}
             </span>
           ) : (
             <span className="badge-pill">
-              {advanced ? "11 + 5 suites" : "11 scenarios"}
+              {gcodeText.trim() ? 14 : 13} scenarios{advanced ? " + 5 suites" : ""}
             </span>
           )}
         </div>
@@ -617,22 +639,10 @@ export const SilBenchPanel: React.FC<Props> = ({
           </select>
         </div>
 
-        <div className="field-row">
-          <label
-            htmlFor="sil-kalico-repo"
-            title="Optional absolute path to a local Kalico git checkout; leave blank to auto-detect"
-          >
-            Kalico Checkout Path
-          </label>
-          <input
-            id="sil-kalico-repo"
-            type="text"
-            value={kalicoRepo}
-            onChange={(e) => setKalicoRepo(e.target.value)}
-            placeholder="Auto-detect (../kalico or KALICO_REPO)"
-            disabled={loading}
-          />
-        </div>
+        <p className="sil-subtitle">
+          Studio uses the server’s Kalico checkout. Set <code>KALICO_REPO</code> before starting
+          <code> printsim serve</code> to choose another checkout.
+        </p>
 
         <label
           className="checkbox-row"
@@ -647,6 +657,32 @@ export const SilBenchPanel: React.FC<Props> = ({
           />
           <span>Run 5 advanced multiphysics suites</span>
         </label>
+
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={strict}
+            disabled={loading}
+            onChange={(e) => setStrict(e.target.checked)}
+          />
+          Require all requested backends
+        </label>
+
+        {activeTab === "bench" && (
+          <div className="field-row">
+            <label htmlFor="sil-foci-backend">FOCI parity backend</label>
+            <select
+              id="sil-foci-backend"
+              value={fociBackend}
+              onChange={(e) => setFociBackend(e.target.value)}
+              disabled={loading}
+            >
+              <option value="auto">Auto (report fallback)</option>
+              <option value="python">Python reference</option>
+              <option value="rust">Require Rust FFI</option>
+            </select>
+          </div>
+        )}
 
         {advanced && (
           <div className="field-row">
@@ -810,6 +846,11 @@ export const SilBenchPanel: React.FC<Props> = ({
         {activeTab === "virtual_mcu" && (
           <div className="sub-block">
             <div className="sub-block-title">Live Virtual MCU Calibration</div>
+            <p className="sil-subtitle">
+              Leave the configuration blank for a virtual printer. For a custom configuration,
+              inline includes, remove SAVE_CONFIG and use <code>{"{serial}"}</code> for the main MCU
+              and <code>{"{serial_tool}"}</code> for an MCU named tool.
+            </p>
             <div className="field-row">
               <label htmlFor="sil-vmcu-probe">Probe Type</label>
               <select
@@ -819,9 +860,7 @@ export const SilBenchPanel: React.FC<Props> = ({
                 disabled={loading}
               >
                 <option value="probe_tap">Voron Tap (Nozzle)</option>
-                <option value="inductive">Inductive</option>
-                <option value="bltouch">BLTouch</option>
-                <option value="load_cell">Load Cell</option>
+                <option value="probe_beacon">Beacon</option>
               </select>
             </div>
             <div className="field-row">
@@ -882,6 +921,17 @@ export const SilBenchPanel: React.FC<Props> = ({
                 </button>
               ))}
             </div>
+            {selectedFirmwares.includes("kalico") && (
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={fwLive}
+                  disabled={loading}
+                  onChange={(e) => setFwLive(e.target.checked)}
+                />
+                Require live Kalico batch
+              </label>
+            )}
             <div className="field-row">
               <label htmlFor="sil-fw-benchmark">Canonical Benchmark</label>
               <select
@@ -1133,7 +1183,11 @@ export const SilBenchPanel: React.FC<Props> = ({
             {fwResult.entries.map((entry) => (
               <div key={entry.adapter_name} className="sil-metric-row">
                 <span className="sil-metric-label">
-                  {entry.adapter_name} ({entry.shaper_applied})
+                  {entry.adapter_name} ({entry.shaper_applied}) · {humanizeId(entry.execution_mode)}
+                  {entry.planner?.kalico_repo && <div>{entry.planner.kalico_repo}</div>}
+                  {entry.planner?.max_jerk_mm_s3 != null && (
+                    <div>Jerk {entry.planner.max_jerk_mm_s3} mm/s³ · Spline {entry.planner.corner_spline_tolerance_mm} mm</div>
+                  )}
                 </span>
                 <span className="sil-metric-val">
                   {entry.rms_xy_err_um.toFixed(1)} µm · {entry.duration_s.toFixed(2)} s
@@ -1261,7 +1315,7 @@ export const SilBenchPanel: React.FC<Props> = ({
           <div className="section-card">
             <div className="section-title">
               <span>Bench Summary</span>
-              <span className={`badge-pill ${result.passed ? "ok" : "bad"}`}>
+              <span className={`badge-pill ${result.status === "pass" ? "ok" : "bad"}`}>
                 {scenarioStats
                   ? `${scenarioStats.passed}/${scenarioStats.total} Passed`
                   : result.passed
@@ -1270,6 +1324,9 @@ export const SilBenchPanel: React.FC<Props> = ({
               </span>
             </div>
 
+            {Object.entries(result.coverage).map(([key, item]) => item.reason && (
+              <div key={key} className="diag-item bad">{humanizeId(key)} · {item.reason}</div>
+            ))}
             <div className="sil-meta-rows">
               <div className="sil-meta-row">
                 <span className="sil-meta-label">Printer</span>
@@ -1326,7 +1383,7 @@ export const SilBenchPanel: React.FC<Props> = ({
                   <details
                     key={`${scenario.name}-${idx}`}
                     className="sil-scenario-item"
-                    open={!scenario.passed}
+                    open={scenario.status !== "pass"}
                   >
                     <summary className="sil-scenario-summary">
                       <div className="sil-scenario-head">
@@ -1334,14 +1391,14 @@ export const SilBenchPanel: React.FC<Props> = ({
                           {humanizeId(scenario.name)}
                         </span>
                         <span
-                          className={`badge-pill ${scenario.passed ? "ok" : "bad"}`}
+                          className={`badge-pill ${scenario.status === "pass" ? "ok" : "bad"}`}
                         >
-                          {scenario.passed ? "Pass" : "Fail"}
+                          {humanizeId(scenario.status)}
                         </span>
                       </div>
                       {scenario.summary && (
                         <div className="sil-scenario-desc">
-                          {prettifySolverText(scenario.summary)}
+                          {scenario.backend} · {prettifySolverText(scenario.summary)}
                         </div>
                       )}
                     </summary>

@@ -4719,11 +4719,17 @@ export interface PrintUpgradePayoff {
 
 export type ApplyPrinterSpec = (spec: PrinterSpecData, changeLabel?: string, printPayoff?: PrintUpgradePayoff) => void;
 
-export interface HistorySnapshot {
+export interface SimulationInputs {
+  filamentId: string;
+  toolheadRelPos: [number, number, number];
+  panelMeshN: number;
+  gcodeText: string;
+}
+
+export interface HistorySnapshot extends SimulationInputs {
   sim: SimulationResponse;
   bom: PrinterBOMResponse | null;
   spec: PrinterSpecData;
-  filamentId: string;
   label: string | null;
   /** Estimate for the upgrade that advanced the build from this snapshot. */
   printPayoff?: PrintUpgradePayoff;
@@ -4880,6 +4886,8 @@ export interface AdxlFitResponse {
 }
 
 export interface SilBenchRequest {
+  foci_backend?: string;
+  strict?: boolean;
   spec_yaml?: string;
   spec_path?: string;
   kalico_repo?: string;
@@ -4891,6 +4899,9 @@ export interface SilBenchRequest {
 }
 
 export interface SilScenarioResult {
+  status: "pass" | "fail" | "skipped" | "degraded";
+  backend: string;
+  reason?: string | null;
   name: string;
   passed: boolean;
   summary: string;
@@ -4898,6 +4909,8 @@ export interface SilScenarioResult {
 }
 
 export interface SilBenchResponse {
+  status: "pass" | "fail" | "degraded";
+  coverage: Record<string, { status: string; reason?: string }>;
   printer_name: string;
   kalico_repo: string;
   passed: boolean;
@@ -4958,6 +4971,7 @@ export interface VirtualPrinterResponse {
 }
 
 export interface CompareFirmwaresRequest {
+  use_live_binary?: boolean;
   spec_yaml?: string;
   spec_path?: string;
   firmwares?: string[];
@@ -4971,6 +4985,11 @@ export interface CompareFirmwaresRequest {
 }
 
 export interface FirmwareBenchmarkEntry {
+  planner?: {
+    kalico_repo?: string | null;
+    max_jerk_mm_s3?: number;
+    corner_spline_tolerance_mm?: number;
+  };
   adapter_name: string;
   firmware_family: string;
   execution_mode: string;
@@ -5032,7 +5051,8 @@ export interface VirtualPrintRequest {
   damping_ratio?: number;
   corner_spline_tolerance_mm?: number;
   enable_shape_aware?: boolean;
-  plant_mode?: "foc" | "open_loop_stepper";
+  plant_mode?: "auto" | "foc" | "open_loop_stepper";
+  enable_foc_host_table_ff?: boolean;
   mesh_encoding?: "list" | "base64";
   include_mesh?: boolean;
 }
@@ -5119,6 +5139,7 @@ export interface VirtualPrintResponse {
 }
 
 export interface ReplayTimelineData {
+  unavailable_channels?: string[];
   sample_count: number;
   duration_s: number;
   dt_ms: number;
@@ -5156,7 +5177,6 @@ export interface ReplayBundleData {
 
 export interface ReplayDiffHotspot {
   t_s: number;
-  t_ms: number;
   feature_type: string;
   gcode_line: number;
   move_idx: number;

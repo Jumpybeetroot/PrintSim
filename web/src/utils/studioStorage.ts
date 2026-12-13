@@ -59,6 +59,9 @@ export interface StudioPersistedSettings {
 }
 
 export interface PersistedBaseline {
+  toolheadRelPos?: [number, number, number];
+  panelMeshN?: number;
+  gcodeText?: string;
   spec: PrinterSpecData;
   /** Exact label shown in the UI, e.g. "Stock LDO Voron Trident Rev D (300)" or "Pinned: …". */
   label: string;
@@ -237,6 +240,11 @@ function sanitizeBaseline(raw: unknown): PersistedBaseline | undefined {
   return {
     spec: JSON.parse(JSON.stringify(raw.spec)) as PrinterSpecData,
     label: label.length > 0 ? label.slice(0, 200) : "Stock",
+    toolheadRelPos: raw.toolheadRelPos ? sanitizeToolheadPos(raw.toolheadRelPos) : undefined,
+    panelMeshN: typeof raw.panelMeshN === "number" && Number.isFinite(raw.panelMeshN)
+      ? Math.round(clamp(raw.panelMeshN, 2, 8)) : undefined,
+    gcodeText: typeof raw.gcodeText === "string" && raw.gcodeText.length <= MAX_GCODE_CHARS
+      ? raw.gcodeText : undefined,
     filamentId:
       typeof raw.filamentId === "string" && raw.filamentId.trim().length > 0
         ? raw.filamentId
@@ -253,7 +261,17 @@ function prepareForStorage(settings: StudioPersistedSettings): StudioPersistedSe
   if (copy.gcodeText && copy.gcodeText.length > MAX_GCODE_CHARS) {
     delete copy.gcodeText;
   }
+  if (copy.baseline?.gcodeText && copy.baseline.gcodeText.length > MAX_GCODE_CHARS) {
+    copy.baseline = { ...copy.baseline, gcodeText: "" };
+  }
   return copy;
+}
+
+function withoutGcode(settings: StudioPersistedSettings): StudioPersistedSettings {
+  return {
+    ...settings, gcodeText: "",
+    baseline: settings.baseline && { ...settings.baseline, gcodeText: "" },
+  };
 }
 
 export function loadAutoSavedSession(): StudioPersistedSettings | null {
@@ -275,7 +293,7 @@ export function saveAutoSavedSession(settings: StudioPersistedSettings): Storage
   } catch {
     // Retry without G-code if quota was hit
     try {
-      const compact = { ...prepared, gcodeText: "" };
+      const compact = withoutGcode(prepared);
       window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(compact));
       return { ok: true, data: compact.savedAt };
     } catch (e) {
@@ -332,7 +350,7 @@ function writeSavedBuilds(entries: SavedBuildEntry[]): StorageResult<SavedBuildE
     try {
       const compact = trimmed.map((entry) => ({
         ...entry,
-        settings: { ...entry.settings, gcodeText: "" },
+        settings: withoutGcode(entry.settings),
       }));
       window.localStorage.setItem(SAVED_BUILDS_KEY, JSON.stringify(compact));
       return { ok: true, data: compact };

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { LatestRequest, matchingResult } from "../utils/latestRequest";
 import { KalicoStateShapeExportResult, PrinterSpecData } from "../types";
 import {
   focusDialogOnOpen,
@@ -33,13 +34,15 @@ export const KalicoExportModal: React.FC<KalicoExportModalProps> = ({
   const [blendTimeS, setBlendTimeS] = useState<string>("0.020");
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<KalicoStateShapeExportResult | null>(null);
+  const [completed, setCompleted] = useState<{ key: string; data: KalicoStateShapeExportResult } | null>(null);
+  const requestKey = JSON.stringify([spec, shaperProfile, includeZSweep, blendTimeS]);
+  const result = matchingResult(completed, requestKey);
   const [copied, setCopied] = useState<boolean>(false);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const requests = useRef(new LatestRequest()).current;
 
   useEffect(() => {
     if (!open) return;
@@ -65,15 +68,15 @@ export const KalicoExportModal: React.FC<KalicoExportModalProps> = ({
   }, [open, onClose]);
 
   const runExport = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const controller = requests.start();
+    setCompleted(null);
 
     const parsedBlend = Number(blendTimeS);
-    const safeBlend =
-      Number.isFinite(parsedBlend) && parsedBlend >= 0.005 && parsedBlend <= 0.2
-        ? parsedBlend
-        : 0.02;
+    if (!Number.isFinite(parsedBlend) || parsedBlend < 0.005 || parsedBlend > 0.2) {
+      setLoading(false);
+      setError("Enter a blend time from 0.005 to 0.2 seconds.");
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -87,7 +90,7 @@ export const KalicoExportModal: React.FC<KalicoExportModalProps> = ({
           spec,
           shaper_profile: shaperProfile,
           include_z_sweep: includeZSweep,
-          blend_time_s: safeBlend,
+          blend_time_s: parsedBlend,
         }),
         signal: controller.signal,
       });
@@ -102,29 +105,30 @@ export const KalicoExportModal: React.FC<KalicoExportModalProps> = ({
         throw new Error(detail);
       }
       const data = (await resp.json()) as KalicoStateShapeExportResult;
-      if (!controller.signal.aborted) {
-        setResult(data);
+      if (requests.current(controller)) {
+        setCompleted({ key: requestKey, data });
       }
     } catch (err) {
-      if ((err as Error)?.name === "AbortError") return;
+      if (!requests.current(controller) || (err as Error)?.name === "AbortError") return;
       setError((err as Error)?.message || "Failed to export Kalico config.");
     } finally {
-      if (!controller.signal.aborted) {
+      if (requests.current(controller)) {
         setLoading(false);
       }
     }
-  }, [spec, shaperProfile, includeZSweep, blendTimeS]);
+  }, [spec, shaperProfile, includeZSweep, blendTimeS, requestKey, requests]);
 
   useEffect(() => {
     if (!open) {
-      abortRef.current?.abort();
+      requests.clear();
+      setCompleted(null);
       return;
     }
     void runExport();
     return () => {
-      abortRef.current?.abort();
+      requests.clear();
     };
-  }, [open, runExport]);
+  }, [open, requests, runExport]);
 
   const handleCopy = async () => {
     if (!result?.config_text) return;
@@ -334,7 +338,7 @@ export const KalicoExportModal: React.FC<KalicoExportModalProps> = ({
 
         <div className="modal-footer kalico-export-footer">
           <div className="kalico-export-footer-note">
-            {loading ? "Updating…" : "Paste into printer.cfg, then run BELT_STATE_CALIBRATE APPLY=1 SAVE=1."}
+            {loading ? "Updating…" : result ? "Paste into printer.cfg, then run BELT_STATE_CALIBRATE APPLY=1 SAVE=1." : "No current configuration."}
           </div>
           <div className="kalico-export-footer-actions">
             <button

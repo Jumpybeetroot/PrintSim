@@ -11,6 +11,14 @@ function fmt(val: number | undefined, digits = 2): string {
   return val.toFixed(digits);
 }
 
+function errorAt(times: number[], errors: number[], t: number): number | undefined {
+  if (!times.length || t < times[0] || t > times[times.length - 1]) return undefined;
+  const i = times.findIndex((time) => time >= t);
+  if (i <= 0 || times[i] === t) return errors[i];
+  const fraction = (t - times[i - 1]) / (times[i] - times[i - 1]);
+  return errors[i - 1] + fraction * (errors[i] - errors[i - 1]);
+}
+
 export const SilTimeTravelDebugger: React.FC<Props> = ({ data }) => {
   const tlB = data.bundle_b.timeline;
   const tlA = data.bundle_a.timeline;
@@ -80,16 +88,16 @@ export const SilTimeTravelDebugger: React.FC<Props> = ({ data }) => {
   const posCmd = activeTl.pos_cmd_mm[clampedIdx] ?? [0, 0, 0];
   const posAct = activeTl.pos_actual_mm[clampedIdx] ?? [0, 0, 0];
   const errUm = activeTl.err_um[clampedIdx] ?? 0;
+  const unavailable = new Set(activeTl.unavailable_channels ?? []);
   const iqA = activeTl.iq_a[clampedIdx] ?? 0;
   const vBusV = activeTl.v_bus_v[clampedIdx] ?? 0;
   const beltMinN = activeTl.belt_min_t_n[clampedIdx] ?? 0;
   const flowMm3s = activeTl.flow_mm3_s[clampedIdx] ?? 0;
   const beadErrPct = activeTl.bead_err_pct[clampedIdx] ?? 0;
 
-  const baseIdx = tlA && tlA.sample_count > 0
-    ? Math.min(clampedIdx, tlA.sample_count - 1)
-    : -1;
-  const baseErrUm = baseIdx >= 0 && tlA ? tlA.err_um[baseIdx] : undefined;
+  const baseErrUm = tlA && tlB
+    ? errorAt(tlA.t_s, tlA.err_um, tlB.t_s[clampedIdx])
+    : undefined;
 
   const gcodeSnippet =
     gcodeLineNum > 0 && gcodeLineNum <= gcodeLines.length
@@ -220,25 +228,25 @@ export const SilTimeTravelDebugger: React.FC<Props> = ({ data }) => {
             <span className="kpi-label">
               Bead Width Err <span className="heading-unit">(%)</span>
             </span>
-            <span className="kpi-value">{fmt(beadErrPct, 1)}</span>
+            <span className="kpi-value">{unavailable.has("bead_err_pct") ? "—" : fmt(beadErrPct, 1)}</span>
           </div>
           <div className="kpi-box">
             <span className="kpi-label">
               Motor I_q <span className="heading-unit">(A)</span>
             </span>
-            <span className="kpi-value">{fmt(iqA, 2)}</span>
+            <span className="kpi-value">{unavailable.has("iq_a") ? "—" : fmt(iqA, 2)}</span>
           </div>
           <div className="kpi-box">
             <span className="kpi-label">
               Bus Voltage <span className="heading-unit">(V)</span>
             </span>
-            <span className="kpi-value">{fmt(vBusV, 1)}</span>
+            <span className="kpi-value">{unavailable.has("v_bus_v") ? "—" : fmt(vBusV, 1)}</span>
           </div>
           <div className="kpi-box">
             <span className="kpi-label">
               Min Belt Tension <span className="heading-unit">(N)</span>
             </span>
-            <span className="kpi-value">{fmt(beltMinN, 1)}</span>
+            <span className="kpi-value">{unavailable.has("belt_min_t_n") ? "—" : fmt(beltMinN, 1)}</span>
           </div>
           <div className="kpi-box">
             <span className="kpi-label">
@@ -289,14 +297,14 @@ export const SilTimeTravelDebugger: React.FC<Props> = ({ data }) => {
           </div>
           <div className="sil-metrics-list">
             {hotspots.map((ev, idx) => (
-              <div key={`${ev.t_ms}-${idx}`} className="sil-metric-row">
+              <div key={`${ev.t_s}-${idx}`} className="sil-metric-row">
                 <button
                   type="button"
                   className="chip-btn"
                   onClick={() => jumpToHotspot(ev)}
-                  title={`Jump scrubber to ${ev.t_ms.toFixed(1)} ms (Line ${ev.gcode_line})`}
+                  title={`Jump scrubber to ${(ev.t_s * 1000).toFixed(1)} ms`}
                 >
-                  {ev.t_ms.toFixed(1)} ms · L{ev.gcode_line}
+                  {(ev.t_s * 1000).toFixed(1)} ms{ev.gcode_line > 0 && ` · L${ev.gcode_line}`}
                 </button>
                 <span className={`badge-pill ${ev.regression ? "bad" : "ok"}`}>
                   {ev.delta_err_um >= 0 ? "+" : ""}

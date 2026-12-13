@@ -538,6 +538,16 @@ function abortError(): DOMException {
   return new DOMException("The operation was aborted.", "AbortError");
 }
 
+/** The payload in scripts/build_gh_pages_data.py is the only pre-solved pose. */
+export function isDefaultSimulatePayload(parsed: Record<string, unknown>): boolean {
+  if ((parsed.filament_id ?? "pla") !== "pla" || parsed.gcode_text) return false;
+  if (parsed.position_ref !== "nozzle" || (parsed.include_toolpath_segments ?? true) !== true) return false;
+  if (parsed.accel_override_mm_s2 != null) return false;
+  if ((parsed.panel_mesh_n ?? 3) !== 3 || (parsed.bed_mesh_n ?? 8) !== 8) return false;
+  const pos = parsed.toolhead_rel_pos ?? [0.5, 0.5, 0.5];
+  return Array.isArray(pos) && pos.length === 3 && pos.every((v) => v === 0.5);
+}
+
 let installed = false;
 
 export function installPagesApiBridge(): void {
@@ -936,26 +946,6 @@ export function installPagesApiBridge(): void {
     } catch {
       return null;
     }
-  };
-
-  const isDefaultSimulatePayload = (parsed: Record<string, any>): boolean => {
-    const fil = parsed.filament_id ?? "pla";
-    if (fil !== "pla") return false;
-    if (parsed.gcode_text) return false;
-    if (parsed.accel_override_mm_s2 != null) return false;
-    if (parsed.panel_mesh_n != null && parsed.panel_mesh_n !== 3) return false;
-    if (parsed.bed_mesh_n != null && parsed.bed_mesh_n !== 8) return false;
-    const pos = parsed.toolhead_rel_pos;
-    if (Array.isArray(pos) && pos.length === 3) {
-      if (
-        Math.abs(Number(pos[0]) - 0.5) > 1e-6 ||
-        Math.abs(Number(pos[1]) - 0.5) > 1e-6 ||
-        Math.abs(Number(pos[2]) - 0.5) > 1e-6
-      ) {
-        return false;
-      }
-    }
-    return true;
   };
 
   const matchPrebakedPresetId = (parsed: Record<string, any>): string | null => {

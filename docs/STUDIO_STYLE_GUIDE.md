@@ -12,6 +12,28 @@ script cannot check, so it relies on you.
 
 ---
 
+The [paired firmware lab](KLIPPER_KALICO_SIL_AGENT_GUIDE.md#paired-kalico-firmware-lab) has a standalone offline report. Keep its units, scenario labels and simulated evidence visible when interpreting plots alongside Studio.
+
+The offline [research dashboard](firmware_research.md) has a schematic machine, relative motion traces and absolute bead coordinates. Keep the camera independent of the data, text equivalents for numerical values, keyboard-accessible controls and a common playback clock. Label training, unseen jobs and deliberate faults separately. Keep a full replay ID visible so the user can inspect the original samples.
+
+The [offline evidence tables](firmware_research.md#reading-the-evidence) show numerical values alongside signed bars, independent and continued material costs, and raw and shifted errors. Keep the tables usable without JavaScript.
+
+For [paired extrusion scores](firmware_research.md#friction-and-extrusion), display both schedules on print rows. Label which schedule enters the decision and keep the table hidden on motion-only rows.
+
+For the [drag observer](firmware_research.md#adaptive-drag-campaign), distinguish the last accepted force from the live estimate. Scrubbing an expired sample must show that no fresh estimate is available. Hide the observer on reference rows.
+
+For acceleration runs display accepted dynamic windows and vetoed ticks with distinct units. Show the time of the last live reading separately from the scrubbed value.
+
+In the [motion study](firmware_research.md#motion-preview-and-pressure-timing), display all three extrusion costs with the scored policy marked explicitly. Distinguish runs over budget from the number of missed measurements.
+
+The [contour study](firmware_research.md#contour-constrained-preview) uses the same spatial scale for each local peak. Show query and nearest times separately because the worst locations can differ.
+
+Label a [rapid withdrawal](firmware_control.md#withdrawal-rule) with the detection time, including the sensor delay. Keep the first scheduled velocity change separate.
+
+In precision reports, keep the shared pre-interrupt cursor distinct from the 8 kHz detail slider. The close-up uses identical X/Y scales, separate same-time dots for planned and modeled XY, and a labeled red segment for the nearest pair. Keep contour direction and time visible in text. Plot supply voltage on a local scale and drive power with a signed zero. When a validation job is selected, overlay its candidate and its own reference.
+
+The local lab report keeps the same time cursor when switching motor, thermal, packet and motion plots. Show rejected gain trials, units, budget violations and held-out validation separately from training scores.
+
 ## 1. Principles
 
 1. **One system, no one-offs.** Every size, colour, radius and weight comes from a token. If the
@@ -185,6 +207,8 @@ backdrop. Never on a button, card, pill or banner.
 ---
 
 ## 5. Controls
+
+Undo and baseline reset restore the inputs that produced the displayed result. Keep the committed filament, nozzle position, mesh resolution and G-code together with each snapshot. Update the controls and the values used for the next solve at the same time.
 
 ### Buttons
 

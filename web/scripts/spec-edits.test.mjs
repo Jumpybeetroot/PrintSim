@@ -1906,3 +1906,85 @@ test("Guided branching question walkthrough skips irrelevant branches and narrow
   assert.match(simHtml, /Acceleration target/);
   assert.match(simHtml, /Compare Panels &amp; Enclosure/);
 });
+
+
+test("Pages only reuses a centered nozzle simulation with segments", async () => {
+  const { isDefaultSimulatePayload } = await vite.ssrLoadModule("/src/utils/pagesApiBridge.ts");
+  const request = { position_ref: "nozzle", toolhead_rel_pos: [0.5, 0.5, 0.5] };
+  assert.equal(isDefaultSimulatePayload(request), true);
+  for (const change of [
+    { position_ref: "gantry" }, { position_ref: undefined }, { include_toolpath_segments: false },
+    { toolhead_rel_pos: [0, 0, 0.5] }, { panel_mesh_n: 4 }, { gcode_text: "G1 X5" },
+  ]) assert.equal(isDefaultSimulatePayload({ ...request, ...change }), false);
+});
+
+test("a saved comparison preserves its own print, pose and mesh", async () => {
+  const { sanitizePersistedSettings } = await vite.ssrLoadModule("/src/utils/studioStorage.ts");
+  const { spec } = makeTridentFixture();
+  spec.toolhead.extruder = {};
+  const baseline = {
+    spec, label: "Stock", filamentId: "petg", toolheadRelPos: [0, 0.2, 0.4],
+    panelMeshN: 4, gcodeText: "G1 X55",
+  };
+  const saved = sanitizePersistedSettings({
+    spec, baseline, filamentId: "pla", toolheadRelPos: [0.5, 0.5, 0.5], panelMeshN: 2, gcodeText: "G1 Y20",
+  });
+  assert.deepEqual(saved.baseline, baseline);
+});
+
+test("Kalico export and SIL ignore stale responses across changes, failures and retries", async () => {
+  const { LatestRequest, matchingResult } = await vite.ssrLoadModule("/src/utils/latestRequest.ts");
+  const pending = new LatestRequest();
+  let completed = null;
+  const finish = (controller, key, data) => {
+    if (pending.current(controller)) completed = data ? { key, data } : null;
+  };
+  const a = pending.start();
+  finish(a, "A", "config A");
+  assert.equal(matchingResult(completed, "A"), "config A");
+  const b = pending.start();
+  assert.equal(matchingResult(completed, "B"), null);
+  finish(b, "B", null);
+  finish(a, "A", "late A");
+  assert.equal(completed, null);
+  const c = pending.start();
+  finish(c, "C", "config C");
+  finish(b, "B", null);
+  assert.equal(matchingResult(completed, "C"), "config C");
+  const retry = pending.start();
+  finish(retry, "A", "new A");
+  finish(a, "A", "stale A");
+  assert.equal(matchingResult(completed, "A"), "new A");
+  pending.clear();
+  assert.equal(pending.current(retry), false);
+});
+
+test("Kalico smoothers round trip their configured frequencies without changing pulse shapers", async () => {
+  const { buildKlipperImportPreview } = await vite.ssrLoadModule("/src/utils/klipperImport.ts");
+  const { spec } = makeTridentFixture();
+  const { configuredShaper } = buildKlipperImportPreview([
+    "[input_shaper]", "shaper_type_x: smooth_mzv", "smoother_freq_x: 53.2", "shaper_freq_x: 40",
+    "shaper_type_y: mzv", "smoother_freq_y: 85", "shaper_freq_y: 49.3",
+  ].join("\n"), spec);
+  assert.equal(configuredShaper.x.shaperFreqHz, 53.2);
+  assert.equal(configuredShaper.y.shaperFreqHz, 49.3);
+});
+
+test("replay hotspots use seconds from the API and compare errors at matching times", async () => {
+  const { SilTimeTravelDebugger } = await vite.ssrLoadModule("/src/components/SilTimeTravelDebugger.tsx");
+  const timeline = {
+    sample_count: 1, t_s: [0.015], err_um: [8], pos_actual_mm: [], pos_cmd_mm: [],
+    gcode_line: [], move_idx: [], wire_cmd_idx: [], feature_type_idx: [], feature_vocab: [],
+    iq_a: [], v_bus_v: [], belt_min_t_n: [], flow_mm3_s: [], bead_err_pct: [],
+  };
+  const data = {
+    bundle_a: { timeline: { sample_count: 2, t_s: [0.01, 0.02], err_um: [3, 7] } },
+    bundle_b: { timeline }, verification_a: { passed: true }, verification_b: { passed: true },
+    diff: { worst_error_timestamps: [{ t_s: 0.015, err_a_um: 5, err_b_um: 8, delta_err_um: 3 }] },
+  };
+  const render = () => renderToStaticMarkup(createElement(SilTimeTravelDebugger, { data }));
+  assert.match(render(), /Jump scrubber to 15\.0 ms/);
+  assert.match(render(), /5\.0 µm → 8\.0 µm/);
+  timeline.t_s = [0.03];
+  assert.doesNotMatch(render(), /µm →/);
+});

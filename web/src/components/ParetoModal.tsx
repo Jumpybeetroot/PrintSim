@@ -254,7 +254,7 @@ export const ParetoModal: React.FC<Props> = ({
               {loading && <span className="badge-pill">Solving NSGA-II...</span>}
             </div>
             <div className="pareto-subtitle">
-              Simultaneously balancing Build Cost ($), Safe Max Accel (mm/s²), and Inertial Flex @ 10k (µm)
+              Compare cost, acceleration and flex at 10k. Acceleration estimates use a 2×2 panel mesh and exclude firmware compensation.
             </div>
           </div>
 

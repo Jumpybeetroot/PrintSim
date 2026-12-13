@@ -119,6 +119,7 @@ import {
   DeepVerifyResponse,
   FeaLoadCase,
   HistorySnapshot,
+  SimulationInputs,
   ModalColorMode,
   ModalScaleMode,
   ParetoOptResponse,
@@ -1061,7 +1062,11 @@ export default function App() {
   const [baselineSim, setBaselineSim] = useState<SimulationResponse | null>(null);
   const [baselineBom, setBaselineBom] = useState<PrinterBOMResponse | null>(null);
   const [baselineSpec, setBaselineSpec] = useState<PrinterSpecData | null>(null);
-  const [baselineFilamentId, setBaselineFilamentId] = useState<string>("pla");
+  const [baselineInputs, setBaselineInputs] = useState<SimulationInputs>({
+    filamentId: "pla", toolheadRelPos: [0.5, 0.5, 0.5], panelMeshN: 3, gcodeText: "",
+  });
+  // Controls may already contain the next edit while a solve is pending.
+  const committedInputs = useRef<SimulationInputs>(baselineInputs);
   const [baselineLabel, setBaselineLabel] = useState<string>("Stock Voron Trident 300");
   const [history, setHistory] = useState<HistorySnapshot[]>([]);
   const [lastChangeSummary, setLastChangeSummary] = useState<string | null>(null);
@@ -1355,7 +1360,7 @@ export default function App() {
         optObjective,
         gcodeText,
         baseline: baselineSpec
-          ? { spec: baselineSpec, label: baselineLabel, filamentId: baselineFilamentId }
+          ? { spec: baselineSpec, label: baselineLabel, ...baselineInputs }
           : undefined,
       }
     : null;
@@ -1405,11 +1410,12 @@ export default function App() {
       candidate: PrinterSpecData,
       filament: string,
       signal?: AbortSignal,
-      scope?: "hardware"
+      scope?: "hardware",
+      inputs?: SimulationInputs
     ): Promise<FixPreviewResult | null> => {
       try {
         // The upgrade table needs hardware limits. Its print comparison times the selected file separately.
-        const gcode = scope === "hardware" ? "" : gcodeTextRef.current;
+        const gcode = scope === "hardware" ? "" : inputs?.gcodeText ?? gcodeTextRef.current;
         const res = await fetch("/api/simulate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1419,9 +1425,9 @@ export default function App() {
             include_toolpath_segments: scope !== "hardware",
             filament_id: filament,
             gcode_text: gcode && gcode.trim().length > 0 ? gcode : null,
-            toolhead_rel_pos: toolheadRelPosRef.current,
+            toolhead_rel_pos: inputs?.toolheadRelPos ?? toolheadRelPosRef.current,
             position_ref: "nozzle",
-            panel_mesh_n: panelMeshNRef.current,
+            panel_mesh_n: inputs?.panelMeshN ?? panelMeshNRef.current,
           }),
           signal,
         });
@@ -1521,6 +1527,10 @@ export default function App() {
         // Superseded while solving: skip state commit and follow-up BOM request entirely
         if (reqId !== simReqIdRef.current) return false;
 
+        const solvedInputs: SimulationInputs = {
+          filamentId: activeFil, toolheadRelPos: activeRelPos,
+          panelMeshN: activePanelMeshN, gcodeText: customGcode ?? "",
+        };
         const isFirstSim = !baseSimForHistory && !options?.preserveBaseline;
         if (options?.preserveBaseline) {
           setHistory([]);
@@ -1531,7 +1541,7 @@ export default function App() {
             options.baselineLabel || `Stock ${options.baselineName || data.printer_name}`;
           setBaselineSim(data);
           setBaselineSpec(data.spec);
-          setBaselineFilamentId(activeFil);
+          setBaselineInputs(solvedInputs);
           setBaselineLabel(label);
           setHistory([]);
           setLastChangeSummary(null);
@@ -1541,7 +1551,7 @@ export default function App() {
             sim: baseSimForHistory,
             bom: bomRef.current,
             spec: baseSimForHistory.spec,
-            filamentId: filamentRef.current,
+            ...committedInputs.current,
             label: lastChangeRef.current,
             printPayoff: options?.printPayoff,
           };
@@ -1555,11 +1565,12 @@ export default function App() {
           // First simulation ever loaded
           setBaselineSim(data);
           setBaselineSpec(data.spec);
-          setBaselineFilamentId(activeFil);
+          setBaselineInputs(solvedInputs);
           setBaselineLabel(`Stock ${data.printer_name}`);
         }
 
         // Commit simulation immediately so 3D viewport & KPIs update without waiting on /api/bom
+        committedInputs.current = solvedInputs;
         setSim(data);
         setBom(null);
         if (options?.isBaselineReset || isFirstSim) setBaselineBom(null);
@@ -1670,7 +1681,7 @@ export default function App() {
         };
 
         // Ignore if superseded by a newer simulation or if the full sim already landed
-        if (reqIdAtStart !== simReqIdRef.current) return false;
+        if (abortCtl.signal.aborted || reqIdAtStart !== simReqIdRef.current) return false;
         if (options.mode === "preview" && !simInFlightRef.current) return false;
 
         const baseForPatch = simRef.current ?? currentSim;
@@ -1697,7 +1708,7 @@ export default function App() {
             sim: baseForPatch,
             bom: bomRef.current,
             spec: baseForPatch.spec,
-            filamentId: filamentRef.current,
+            ...committedInputs.current,
             label: lastChangeRef.current,
           };
           setHistory((prev) => [...prev.slice(-19), snap]);
@@ -2098,19 +2109,28 @@ export default function App() {
       specRef.current = settings.spec;
 
       const savedBaseline = options?.restoreBaseline ? settings.baseline : undefined;
+      const restoredInputs = savedBaseline && {
+        filamentId: savedBaseline.filamentId,
+        toolheadRelPos: savedBaseline.toolheadRelPos ?? settings.toolheadRelPos,
+        panelMeshN: savedBaseline.panelMeshN ?? settings.panelMeshN,
+        gcodeText: savedBaseline.gcodeText ?? settings.gcodeText ?? "",
+      };
       if (
-        savedBaseline &&
-        (savedBaseline.filamentId !== settings.filamentId ||
+        savedBaseline && restoredInputs &&
+        (restoredInputs.filamentId !== settings.filamentId ||
+          restoredInputs.panelMeshN !== settings.panelMeshN ||
+          restoredInputs.gcodeText !== (settings.gcodeText ?? "") ||
+          restoredInputs.toolheadRelPos.some((v, i) => v !== settings.toolheadRelPos[i]) ||
           JSON.stringify(savedBaseline.spec) !== JSON.stringify(settings.spec))
       ) {
         // Rebuild the baseline first (with its BOM, for cost deltas), then load the edited spec
         // on top of it, so "N modified vs stock" and Change Impact survive the refresh.
-        const base = await fetchSimAndBom(savedBaseline.spec, savedBaseline.filamentId);
+        const base = await fetchSimAndBom(savedBaseline.spec, savedBaseline.filamentId, undefined, undefined, restoredInputs);
         if (base) {
           setBaselineSim(base.sim);
           setBaselineSpec(base.sim.spec);
           setBaselineBom(base.bom);
-          setBaselineFilamentId(savedBaseline.filamentId);
+          setBaselineInputs(restoredInputs);
           setBaselineLabel(savedBaseline.label);
           return runSimulate({ spec: settings.spec }, settings.gcodeText ?? "", settings.filamentId, {
             preserveBaseline: true,
@@ -2329,7 +2349,7 @@ export default function App() {
     gcodeText,
     baselineSpec,
     baselineLabel,
-    baselineFilamentId,
+    baselineInputs,
   ]);
 
   // Flush pending auto-save synchronously if user refreshes immediately after an edit
@@ -2850,13 +2870,13 @@ export default function App() {
 
       const diffKind = currentSim ? classifyConduitDiff(currentSim.spec, next) : "full";
       if (diffKind === "conduit_only" && currentSim && !simInFlightRef.current) {
-        void runConduitsFast(next, currentSim, { changeLabel: label, mode: "commit" }).then(
-          (ok) => {
-            if (!ok) {
-              void runSimulate({ spec: next }, gcodeText, undefined, { changeLabel: label });
-            }
+        const pending = runConduitsFast(next, currentSim, { changeLabel: label, mode: "commit" });
+        const requestId = simReqIdRef.current;
+        void pending.then((ok) => {
+          if (!ok && requestId === simReqIdRef.current && !conduitAbortRef.current?.signal.aborted) {
+            void runSimulate({ spec: next }, gcodeText, undefined, { changeLabel: label });
           }
-        );
+        });
         return;
       }
 
@@ -2935,6 +2955,19 @@ export default function App() {
     }
   };
 
+  const restoreInputs = useCallback((inputs: SimulationInputs) => {
+    const { filamentId, toolheadRelPos, panelMeshN, gcodeText } = inputs;
+    committedInputs.current = { filamentId, toolheadRelPos, panelMeshN, gcodeText };
+    filamentRef.current = filamentId;
+    toolheadRelPosRef.current = toolheadRelPos;
+    panelMeshNRef.current = panelMeshN;
+    gcodeTextRef.current = gcodeText;
+    setFilamentId(filamentId);
+    setToolheadRelPos(toolheadRelPos);
+    setPanelMeshN(panelMeshN);
+    setGcodeText(gcodeText);
+  }, []);
+
   const handleUndo = useCallback((expected?: HistorySnapshot) => {
     if (history.length === 0) return;
     const last = history[history.length - 1];
@@ -2950,14 +2983,14 @@ export default function App() {
     setBom(last.bom);
     setSpec(last.spec);
     setYamlText(last.sim.yaml_text);
-    setFilamentId(last.filamentId);
+    restoreInputs(last);
     setLastChangeSummary(last.label);
     setLayerLimit(Math.max(0, last.sim.virtual_print.layer_count - 1));
     setOptMessage(null);
     setError(null);
     setLoading(false);
     setBomLoading(false);
-  }, [clearDeepVerify, history]);
+  }, [clearDeepVerify, history, restoreInputs]);
 
   handleUndoRef.current = handleUndo;
   canUndoRef.current = history.length > 0;
@@ -2965,13 +2998,16 @@ export default function App() {
   const handleResetToBaseline = useCallback(() => {
     if (!baselineSim || !baselineSpec) return;
     simReqIdRef.current += 1;
+    simAbortRef.current?.abort();
+    conduitAbortRef.current?.abort();
+    simInFlightRef.current = false;
     clearDeepVerify();
     setHistory([]);
     setSim(baselineSim);
     setBom(baselineBom);
     setSpec(baselineSpec);
     setYamlText(baselineSim.yaml_text);
-    setFilamentId(baselineFilamentId);
+    restoreInputs(baselineInputs);
     setLastChangeSummary(null);
     setCompareMode("last");
     setLayerLimit(Math.max(0, baselineSim.virtual_print.layer_count - 1));
@@ -2979,7 +3015,7 @@ export default function App() {
     setError(null);
     setLoading(false);
     setBomLoading(false);
-  }, [baselineBom, baselineFilamentId, baselineSim, baselineSpec, clearDeepVerify]);
+  }, [baselineBom, baselineInputs, baselineSim, baselineSpec, clearDeepVerify, restoreInputs]);
 
   const handleSetBaseline = useCallback((customLabel?: string) => {
     if (!sim || !spec) return;
@@ -2990,20 +3026,20 @@ export default function App() {
     setBaselineSim(sim);
     setBaselineBom(bom);
     setBaselineSpec(spec);
-    setBaselineFilamentId(filamentId);
+    setBaselineInputs(committedInputs.current);
     setBaselineLabel(label);
     setHistory([]);
     setLastChangeSummary(null);
     setCompareMode("last");
     setOptMessage(null);
-  }, [bom, filamentId, sim, spec]);
+  }, [bom, sim, spec]);
 
   const handlePinBaseline = useCallback(() => {
     if (!sim || !spec) return;
     setBaselineSim(sim);
     setBaselineBom(bom);
     setBaselineSpec(spec);
-    setBaselineFilamentId(filamentId);
+    setBaselineInputs(committedInputs.current);
     setBaselineLabel(`Pinned: ${spec.name}`);
     setBaselinePinned(true);
     if (pinTimerRef.current !== null) {
@@ -3013,7 +3049,7 @@ export default function App() {
       setBaselinePinned(false);
       pinTimerRef.current = null;
     }, 2000);
-  }, [bom, filamentId, sim, spec]);
+  }, [bom, sim, spec]);
 
   const handleInjectCustomBracket = useCallback(
     (override: CustomBracketOverrideData) => {
