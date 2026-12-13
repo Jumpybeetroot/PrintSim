@@ -1,6 +1,6 @@
 """End-to-end Kalico Software/Firmware-in-the-Loop (SIL/FIL) Virtual Bench Runner.
 
-Executes 6 pre-hardware verification scenarios coupling PrintSim's 25 kHz physical
+Executes pre-hardware verification scenarios coupling PrintSim's 25 kHz physical
 plant (derived from any PrinterSpec YAML) to Kalico's real production Python extras
 and real compiled `src/tmc4671_sync.c` C-ISR.
 """
@@ -8,9 +8,12 @@ and real compiled `src/tmc4671_sync.c` C-ISR.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import math
 import pathlib
+import shutil
+import subprocess
 from typing import Any
 
 import numpy as np
@@ -28,6 +31,18 @@ class ScenarioResult:
     passed: bool
     summary: str
     metrics: dict[str, Any] = dataclasses.field(default_factory=dict)
+    status: str = ""
+    backend: str = "kalico_python"
+    reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.metrics.get("skipped"):
+            self.passed = False
+            self.status = "skipped"
+        if not self.status:
+            self.status = "pass" if self.passed else "fail"
+        if self.status != "pass" and not self.reason:
+            self.reason = self.summary
 
 
 @dataclasses.dataclass
@@ -39,6 +54,17 @@ class BenchReport:
     passed: bool
     scenarios: list[ScenarioResult]
     plant: dict[str, Any]
+    inputs: dict[str, Any] = dataclasses.field(default_factory=dict)
+    strict: bool = False
+    sim_2d: Sim2DResult | None = dataclasses.field(default=None, repr=False, compare=False)
+
+    @property
+    def status(self) -> str:
+        if any(s.status == "fail" for s in self.scenarios):
+            return "fail"
+        if any(s.status != "pass" for s in self.scenarios):
+            return "degraded"
+        return "pass" if self.passed else "fail"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +72,9 @@ class BenchReport:
             "kalico_repo": self.kalico_repo,
             "passed": self.passed,
             "plant": self.plant,
+            "inputs": self.inputs,
+            "status": self.status,
+            "strict": self.strict,
             "scenarios": [dataclasses.asdict(s) for s in self.scenarios],
         }
 
@@ -354,6 +383,9 @@ def _scenario_awd_edge_span_weighting(bundle: KalicoBundle, params: PlantParams)
 
 def _scenario_c_isr_usb_underrun(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
     """Scenario 3: Phase 3B real compiled `src/tmc4671_sync.c` mid-move USB underrun."""
+    if shutil.which("gcc") is None:
+        return ScenarioResult("3. C-ISR USB Underrun Ramp-Down", False,
+                              "Missing gcc", {"skipped": True}, backend="compiled_c_isr")
     isr = CompiledSyncISR(bundle.tmc4671_sync_c)
     sync_hz = 2000
     dt = 1.0 / sync_hz
@@ -406,6 +438,7 @@ def _scenario_c_isr_usb_underrun(bundle: KalicoBundle, params: PlantParams) -> S
         and last_state.get("shutdowns", 0) == 0
     )
     return ScenarioResult(
+        backend="compiled_c_isr",
         name="3. Real C-ISR Mid-Move USB Underrun Ramp-Down",
         passed=passed,
         summary=(
@@ -425,8 +458,51 @@ def _scenario_c_isr_usb_underrun(bundle: KalicoBundle, params: PlantParams) -> S
     )
 
 
-def _check_iq_logger_capture(iq_mod: Any, plant: SimResult, return_command_s: float) -> dict:
-    """Poll Kalico's collector with two queued endpoints and the plant's signed current registers."""
+def _check_iq_logger_capture(bundle: KalicoBundle, plant: SimResult, planned_y: np.ndarray,
+                             return_command_s: float) -> dict:
+    """Sample the two 120 mm trapezoids through the sibling's compiled trapq."""
+    import ctypes as ct
+    from .kalico_extruder_mpc import CompiledKalicoExtruder
+
+    lib = CompiledKalicoExtruder(bundle.repo_root).lib
+    vec = ct.c_double * 3
+
+    class State(ct.Structure):
+        _fields_ = [("pos", vec), ("velocity", vec), ("accel", vec)]
+
+    lib.trapq_alloc.argtypes = []
+    lib.trapq_alloc.restype = ct.c_void_p
+    lib.trapq_free.argtypes = [ct.c_void_p]
+    lib.trapq_free.restype = None
+    lib.trapq_set_position.argtypes = [ct.c_void_p] + [ct.c_double] * 4
+    lib.trapq_set_position.restype = None
+    lib.trapq_append.argtypes = [ct.c_void_p] + [ct.c_double] * 13
+    lib.trapq_append.restype = None
+    lib.trapq_sample_at.argtypes = [ct.c_void_p, ct.c_double, ct.POINTER(State)]
+    lib.trapq_sample_at.restype = ct.c_int
+
+    queue = lib.trapq_alloc()
+    if not queue:
+        raise MemoryError("Kalico trapq allocation failed")
+
+    def sample(t):
+        state = State()
+        if not lib.trapq_sample_at(queue, t, ct.byref(state)):
+            return None
+        return tuple(state.pos), tuple(state.velocity), tuple(state.accel)
+
+    try:
+        lib.trapq_set_position(queue, 0., 150., 40., 0.)
+        for offset, y, direction in ((0., 40., 1.), (return_command_s, 160., -1.)):
+            lib.trapq_append(queue, offset + .02, .01, .59, .01,
+                             150., y, 0., 0., direction, 0., 0., 200., 20_000.)
+        return _poll_iq_logger(bundle.tmc4671_iq_logger, plant, planned_y, return_command_s, sample)
+    finally:
+        lib.trapq_free(queue)
+
+
+def _poll_iq_logger(iq_mod, plant, planned_y, return_command_s, sample):
+    """Keep queued endpoints visible to catch an unintended endpoint fallback."""
     from types import SimpleNamespace
     from .tmc_wire_replay import _FakeConfig, _FakeGCode, _FakePrinter
 
@@ -442,7 +518,7 @@ def _check_iq_logger_capture(iq_mod: Any, plant: SimResult, return_command_s: fl
     queued_position = [150.0, 40.0, 0.0, 0.0]
     printer = _FakePrinter({
         "gcode": _FakeGCode(),
-        "toolhead": SimpleNamespace(get_position=queued_position.copy),
+        "toolhead": SimpleNamespace(get_position=queued_position.copy, get_nominal_motion=sample),
         "tmc4671_sync belt_a": SimpleNamespace(
             sync_oid=1, equalizer_current_scale_ma_lsb=current_scale,
             cmd_sync_status=SimpleNamespace(send=read_registers),
@@ -457,13 +533,16 @@ def _check_iq_logger_capture(iq_mod: Any, plant: SimResult, return_command_s: fl
     period_s = 1.0 / logger.sample_rate_hz
     eventtime = period_s
     polls = matched_polls = cruise_samples = 0
-    previous_y = queued_position[1]
+    forward = reverse = 0
     while eventtime <= plant.t_s[-1]:
         i = int(round(eventtime / (plant.t_s[1] - plant.t_s[0])))
         queued_y = 160.0 if 0.02 < eventtime < return_command_s else 40.0
         queued_position[1] = queued_y
-        expected_vy = (queued_y - previous_y) / period_s
-        previous_y = queued_y
+        expected_y = float(np.interp(eventtime, plant.t_s, planned_y))
+        returning = eventtime >= return_command_s
+        local = eventtime - (return_command_s if returning else 0.0)
+        speed = max(0.0, min(200.0, 20_000.0 * min(local - 0.02, 0.63 - local)))
+        expected_vy = -speed if returning else speed
         leader_ma = float(plant.iq_meas_r_a[i]) * 1000.0
         follower_ma = float(plant.iq_meas_f_a[i]) * 1000.0
         ff_ma = float(plant.iq_ff_r_a[i]) * 1000.0
@@ -476,9 +555,12 @@ def _check_iq_logger_capture(iq_mod: Any, plant: SimResult, return_command_s: fl
         polls += 1
         if len(logger._buffer) == 2 * polls:
             leader, follower = logger._buffer[-2], logger._buffer[-1]
-            cruise_samples += int(math.isclose(abs(leader.vy), 200.0))
+            forward += int(math.isclose(leader.vy, 200.0))
+            reverse += int(math.isclose(leader.vy, -200.0))
+            cruise_samples = forward + reverse
             correct = all(
-                s.motor_id == motor and s.t == eventtime and s.x == 150.0 and s.y == queued_y
+                s.motor_id == motor and s.t == eventtime and s.x == 150.0
+                and math.isclose(s.y, expected_y, abs_tol=1e-4)
                 and s.vx == 0.0 and math.isclose(s.vy, expected_vy, abs_tol=1e-8)
                 and abs(s.iq_meas_ma - measured_ma) <= 0.5 * current_scale + 1e-9
                 and abs(s.iq_ff_ma - ff_ma) <= 0.5 * current_scale + 1e-9
@@ -494,7 +576,10 @@ def _check_iq_logger_capture(iq_mod: Any, plant: SimResult, return_command_s: fl
     logger.stop()
     status = logger.get_status()
     return {
-        "passed": matched_polls == polls and eventtime > plant.t_s[-1] and status["samples_dropped"] == 0,
+        "passed": (matched_polls == polls and eventtime > plant.t_s[-1]
+                   and status["samples_dropped"] == 0 and forward > 0 and reverse > 0),
+        "motion_source": "compiled_trapq",
+        "positive_cruise_samples": forward, "negative_cruise_samples": reverse,
         "sample_rate_hz": logger.sample_rate_hz, "polls": polls, "matched_polls": matched_polls,
         "motor_samples": status["sample_count"], "cruise_samples": cruise_samples,
     }
@@ -531,7 +616,7 @@ def _scenario_iq_logger_and_analyzer(bundle: KalicoBundle, params: PlantParams) 
 
     # At 25 kHz this samples at ~862 Hz, resolving the planted 250 Hz cogging ripple.
     # This estimator fixture supplies the synchronous motion channels directly. Kalico's
-    # live logger obtains positions and estimates velocities separately at collection time.
+    # live collector samples the compiled motion queue at the lower polling rate.
     stride = 29
     samples = []
     for i in range(0, len(t_all), stride):
@@ -571,10 +656,11 @@ def _scenario_iq_logger_and_analyzer(bundle: KalicoBundle, params: PlantParams) 
     alert_ma = float(rep["awd_imbalance"]["thresholds_ma"]["alert"])
     awd_ok = first_pair.get("status") == "IMBALANCE" and awd_mean_ma >= alert_ma
     analyzer_passed = fric_ok and cog_ok and awd_ok
-    capture = _check_iq_logger_capture(iq_mod, r, float(t_pos[-1]))
+    capture = _check_iq_logger_capture(bundle, r, 40.0 + x_all, float(t_all[len(t_pos)]))
     friction = f"{est_fric_y:.2f} N" if est_fric_y is not None else "unavailable"
     return ScenarioResult(
         name="4. Kalico IQ Logger Capture and Offline IQ Analyzer",
+        backend="kalico_python/compiled_trapq",
         passed=capture["passed"] and analyzer_passed,
         summary=(
             f"Logger: {capture['matched_polls']}/{capture['polls']} polls matched, "
@@ -962,55 +1048,41 @@ def _scenario_2d_combined_fault_frame_mode(
     )
 
 
+def _input_hashes(cfg_text: str, gcode_text: str) -> dict[str, str]:
+    return {
+        "cfg_sha256": hashlib.sha256(cfg_text.encode()).hexdigest(),
+        "gcode_sha256": hashlib.sha256(gcode_text.encode()).hexdigest(),
+    }
+
+
 def _scenario_klippy_batch_replay(
-    bundle: KalicoBundle,
-    params: PlantParams,
-    printer_cfg_path: pathlib.Path | None = None,
+    bundle: KalicoBundle, cfg_text: str, gcode_text: str, *, supplied: bool = False,
 ) -> ScenarioResult:
-    """Scenario 10: Boot real Kalico `klippy.py` in batch mode and decode MCU wire packets."""
-    from .klippy_batch import (
-        DEFAULT_BATCH_GCODE,
-        generate_dual_ouroboros_batch_cfg,
-        is_klippy_batch_available,
-        run_klippy_batch,
-    )
+    """Keep the reference control and any submitted job independently verifiable."""
+    from .klippy_batch import is_klippy_batch_available, run_klippy_batch
 
+    name = "10b. Supplied G-code" if supplied else "10. Reference G-code"
+    name += " · Full Klippy Batch-Mode Host Replay"
+    metrics: dict[str, Any] = _input_hashes(cfg_text, gcode_text)
     if not is_klippy_batch_available(bundle.repo_root):
-        return ScenarioResult(
-            name="10. Full Klippy Batch-Mode Host Replay",
-            passed=True,
-            summary="Skipped (klippy.py not available in Kalico checkout)",
-            metrics={"skipped": True},
-        )
-
-    if printer_cfg_path is not None:
-        cfg_text = printer_cfg_path.read_text(encoding="utf-8", errors="ignore")
-    else:
-        cfg_text = generate_dual_ouroboros_batch_cfg(
-            f_x_hz=params.f_x_hz,
-            f_y_hz=params.f_y_hz,
-        )
-
-    res = run_klippy_batch(bundle.repo_root, cfg_text, DEFAULT_BATCH_GCODE)
+        return ScenarioResult(name, False, "klippy.py or msgproto.py unavailable",
+                              {**metrics, "skipped": True}, backend="klippy_batch")
+    try:
+        res = run_klippy_batch(bundle.repo_root, cfg_text, gcode_text)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        return ScenarioResult(name, False, str(exc), metrics, backend="klippy_batch")
     summary = (
         f"rc={res.return_code}, pkts={res.total_packets}, "
         f"queue_step={res.queue_step_packets}, steps={res.total_steps}, "
         f"fan_pwm={res.fan_pwm_events}, errors={len(res.error_lines)}"
     )
-    return ScenarioResult(
-        name="10. Full Klippy Batch-Mode Host Replay",
-        passed=res.passed,
-        summary=summary,
-        metrics={
-            "return_code": res.return_code,
-            "total_packets": res.total_packets,
-            "queue_step_packets": res.queue_step_packets,
-            "total_steps": res.total_steps,
-            "fan_pwm_events": res.fan_pwm_events,
-            "shutdown_detected": res.shutdown_detected,
-            "error_count": len(res.error_lines),
-        },
-    )
+    if not res.passed:
+        errors = res.error_lines or res.log_tail.strip().splitlines()[-3:]
+        summary += " · " + " / ".join(errors[:3])
+    metrics.update(res.to_dict())
+    metrics.pop("log_tail", None)
+    metrics["error_count"] = len(res.error_lines)
+    return ScenarioResult(name, res.passed, summary, metrics, backend="klippy_batch")
 
 
 def _scenario_real_extruder_and_mpc(
@@ -1024,8 +1096,9 @@ def _scenario_real_extruder_and_mpc(
 
     if not is_kalico_extruder_available(bundle.repo_root):
         return ScenarioResult(
+            backend="compiled_kin_extruder_and_mpc",
             name="11. Real Kalico kin_extruder.c + ControlMPC",
-            passed=True,
+            passed=False,
             summary="Skipped (requires Kalico kin_extruder.c, control_mpc.py, and gcc)",
             metrics={"skipped": True},
         )
@@ -1039,6 +1112,7 @@ def _scenario_real_extruder_and_mpc(
         f"({m.droop_reduction_ratio:.1f}x better)"
     )
     return ScenarioResult(
+        backend="compiled_kin_extruder_and_mpc",
         name="11. Real Kalico kin_extruder.c + ControlMPC",
         passed=res.passed,
         summary=summary,
@@ -1054,8 +1128,9 @@ def _scenario_tmc_wire_protocol_replay(
 
     if not is_tmc_wire_replay_available(bundle.repo_root):
         return ScenarioResult(
+            backend="compiled_tmc_wire",
             name="12. Real tmc4671_sync Host-to-MCU Wire Replay",
-            passed=True,
+            passed=False,
             summary="Skipped (requires Kalico msgproto, tmc4671_sync.c, and gcc)",
             metrics={"skipped": True},
         )
@@ -1070,6 +1145,7 @@ def _scenario_tmc_wire_protocol_replay(
         f"rej={rej.passed}, underrun_ramp={ud.ramp_ticks} ticks"
     )
     return ScenarioResult(
+        backend="compiled_tmc_wire",
         name="12. Real tmc4671_sync Host-to-MCU Wire Replay",
         passed=rep.passed,
         summary=summary,
@@ -1088,16 +1164,27 @@ def _scenario_tmc_wire_protocol_replay(
 def _scenario_foci_fil_parity(
     bundle: KalicoBundle,
     params: PlantParams,
+    backend: str = "auto",
 ) -> ScenarioResult:
     """Scenario 13: Rust FOCI.rs (`ouroboros-fw`) vs C Klipper (`tmc4671_sync.c`) FIL parity."""
     from .foci_fil import compare_c_vs_foci_parity
 
-    res = compare_c_vs_foci_parity(params, kalico_repo=bundle.repo_root)
+    res = compare_c_vs_foci_parity(
+        params, kalico_repo=bundle.repo_root, use_native_foci_ffi=backend != "python",
+    )
+    native = res.foci_backend_mode == "rust_ffi"
+    compiled = res.c_backend_mode == "compiled_c_isr"
+    degraded = not compiled or (not native and backend != "python")
+    passed = res.passed and (backend != "rust" or native)
     return ScenarioResult(
-        name="13. Rust FOCI.rs vs C-ISR FIL Parity",
-        passed=res.passed,
+        name=f"13. FOCI vs C-ISR FIL Parity ({res.foci_backend_mode} / {res.c_backend_mode})",
+        backend=f"{res.foci_backend_mode}/{res.c_backend_mode}",
+        status="degraded" if passed and degraded else "",
+        reason="Requested compiled backend unavailable" if degraded else None,
+        passed=passed,
         summary=res.summary,
         metrics={
+            "requested_foci_backend": backend,
             "c_backend_mode": res.c_backend_mode,
             "foci_backend_mode": res.foci_backend_mode,
             "ring_diff_um": round(res.nominal.ring_diff_um, 3),
@@ -1115,12 +1202,20 @@ def run_virtual_bench(
     frame_profile_override: str | None = None,
     report_html_path: str | pathlib.Path | None = None,
     printer_cfg_path: str | pathlib.Path | None = None,
+    strict: bool = False,
+    foci_backend: str = "auto",
 ) -> BenchReport:
-    """Run the full 13-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
+    """Run the reference suite and a required extra host replay for a supplied job."""
     from printsim.schema.printer import PrinterSpec
     from printsim.sil.kalico_bridge import resolve_kalico_repo
 
+    from .klippy_batch import DEFAULT_BATCH_GCODE, batch_cfg_for_spec
+
+    if foci_backend not in ("auto", "python", "rust"):
+        raise ValueError("foci_backend must be auto, python, or rust")
     spec = PrinterSpec.from_yaml(pathlib.Path(spec_path))
+    if spec.architecture != "corexy":
+        raise ValueError(f"Kalico SIL bench requires CoreXY, got {spec.architecture!r}")
     if frame_profile_override:
         spec.frame.profile = frame_profile_override
     params = PlantParams.from_printer_spec(spec)
@@ -1129,26 +1224,55 @@ def run_virtual_bench(
     gc_path = pathlib.Path(gcode_path) if gcode_path else None
     cfg_path = pathlib.Path(printer_cfg_path) if printer_cfg_path else None
 
-    s6_result, sim_2d = _scenario_gcode_feature_and_cpap(bundle, params, gc_path)
+    # Read bytes to preserve CRLF and avoid silently discarding undecodable commands.
+    cfg_text = cfg_path.read_bytes().decode() if cfg_path else batch_cfg_for_spec(spec, params)
+    supplied = gc_path.read_bytes().decode() if gc_path else None
+    batch = [_scenario_klippy_batch_replay(bundle, cfg_text, DEFAULT_BATCH_GCODE)]
+    if supplied is not None:
+        batch.append(_scenario_klippy_batch_replay(bundle, cfg_text, supplied, supplied=True))
+
+    # Each scenario owns its verdict. A failed native build must not suppress
+    # the exact-input host result or the other independent checks.
+    def check(number: int, fn: Any, *args: Any) -> ScenarioResult:
+        try:
+            return fn(*args)
+        except Exception as exc:
+            return ScenarioResult(f"{number}. {fn.__name__.removeprefix('_scenario_')}",
+                                  False, f"{type(exc).__name__}: {exc}", backend=fn.__name__)
+
+    sim_2d = None
+    try:
+        s6_result, sim_2d = _scenario_gcode_feature_and_cpap(bundle, params, gc_path)
+    except Exception as exc:
+        s6_result = ScenarioResult("6. 2D G-code replay", False, str(exc))
     scenarios = [
-        _scenario_smoother_kv_sweep(bundle, params),
-        _scenario_awd_edge_span_weighting(bundle, params),
-        _scenario_c_isr_usb_underrun(bundle, params),
-        _scenario_iq_logger_and_analyzer(bundle, params),
-        _scenario_crash_guard_strike(bundle, params),
+        check(1, _scenario_smoother_kv_sweep, bundle, params),
+        check(2, _scenario_awd_edge_span_weighting, bundle, params),
+        check(3, _scenario_c_isr_usb_underrun, bundle, params),
+        check(4, _scenario_iq_logger_and_analyzer, bundle, params),
+        check(5, _scenario_crash_guard_strike, bundle, params),
         s6_result,
-        _scenario_cogging_lut_cancellation(bundle, params),
-        _scenario_rls_belt_creep_recovery(bundle, params),
-        _scenario_2d_combined_fault_frame_mode(bundle, params, gc_path),
-        _scenario_klippy_batch_replay(bundle, params, cfg_path),
-        _scenario_real_extruder_and_mpc(bundle),
-        _scenario_tmc_wire_protocol_replay(bundle),
-        _scenario_foci_fil_parity(bundle, params),
+        check(7, _scenario_cogging_lut_cancellation, bundle, params),
+        check(8, _scenario_rls_belt_creep_recovery, bundle, params),
+        check(9, _scenario_2d_combined_fault_frame_mode, bundle, params, gc_path),
+        *batch,
+        check(11, _scenario_real_extruder_and_mpc, bundle),
+        check(12, _scenario_tmc_wire_protocol_replay, bundle),
+        check(13, _scenario_foci_fil_parity, bundle, params, foci_backend),
     ]
     report = BenchReport(
         printer_name=params.name,
         kalico_repo=str(bundle.repo_root),
-        passed=all(s.passed for s in scenarios),
+        passed=all(s.passed and (not strict or s.status == "pass") for s in scenarios),
+        strict=strict,
+        inputs={
+            "spec_sha256": hashlib.sha256(pathlib.Path(spec_path).read_bytes()).hexdigest(),
+            "spec_origin": str(pathlib.Path(spec_path).resolve()),
+            "frame_profile_override": frame_profile_override,
+            "cfg_origin": "submitted" if cfg_path else "generated_corexy_fixture",
+            "gcode_origin": "submitted" if gc_path else "reference",
+            **_input_hashes(cfg_text, supplied if supplied is not None else DEFAULT_BATCH_GCODE),
+        },
         scenarios=scenarios,
         plant={
             "f_x_hz": round(params.f_x_hz, 2),
@@ -1166,6 +1290,144 @@ def run_virtual_bench(
             "v_bus_usable_v": round(params.v_bus_usable_v, 1),
         },
     )
-    if report_html_path is not None:
+    report.sim_2d = sim_2d
+    if report_html_path is not None and sim_2d is not None:
         write_sil_html_report(report, sim_2d, report_html_path)
     return report
+
+
+@dataclasses.dataclass
+class BenchRun:
+    """One authoritative verdict and serialized result for all client surfaces."""
+
+    report: BenchReport
+    payload: dict[str, Any]
+    results: dict[str, Any] = dataclasses.field(default_factory=dict)
+
+
+def run_bench_request(
+    spec_path: pathlib.Path, kalico_repo: pathlib.Path, *,
+    gcode_path: pathlib.Path | None = None, printer_cfg_path: pathlib.Path | None = None,
+    foci_backend: str = "auto",
+    frame_profile_override: str | None = None, inline_spec: bool = False,
+    report_html_path: pathlib.Path | None = None, strict: bool = False,
+    advanced: bool = False, monte_carlo_trials: int = 30, whatif: bool = False,
+    digital_twin_html: pathlib.Path | None = None, wire_plant: bool = False,
+    plant_mode: str = "foc", nonlinear_belt: bool = False, planner_ab: bool = False,
+    planner_fleet: bool = False, planner_ab_html: pathlib.Path | None = None,
+) -> BenchRun:
+    """Run requested extensions before rendering, including failures and partial coverage."""
+    import printsim.sil as sil
+    from printsim.schema.printer import PrinterSpec
+    from .klippy_batch import DEFAULT_BATCH_GCODE, batch_cfg_for_spec
+
+    report = sil.run_virtual_bench(
+        spec_path=spec_path, kalico_repo=kalico_repo,
+        gcode_path=gcode_path, printer_cfg_path=printer_cfg_path,
+        frame_profile_override=frame_profile_override, report_html_path=None,
+        strict=strict, foci_backend=foci_backend,
+    )
+    payload = report.to_dict()
+    run = BenchRun(report, payload)
+    if inline_spec:
+        payload["inputs"]["spec_origin"] = "inline"
+    coverage = {
+        name: {"status": "unrequested"} for name in (
+            "advanced", "digital_twin", "whatif", "wire_plant", "nonlinear_belt", "planner_ab",
+        )
+    }
+    payload["coverage"] = coverage
+    payload["strict"] = strict
+
+    def finish() -> BenchRun:
+        if report_html_path is not None and report.sim_2d is not None:
+            stages = [
+                ScenarioResult(name, info["status"] == "pass",
+                               info.get("reason") or f"{info['backend']} {info['status']}",
+                               backend=info["backend"])
+                for name, info in coverage.items() if info["status"] != "unrequested"
+            ]
+            rendered = dataclasses.replace(report, passed=payload["passed"], scenarios=report.scenarios + stages)
+            write_sil_html_report(rendered, report.sim_2d, report_html_path)
+            run.results["report_html_path"] = report_html_path
+        return run
+
+    if not any((advanced, digital_twin_html, whatif, wire_plant, nonlinear_belt,
+                planner_ab, planner_fleet, planner_ab_html)):
+        return finish()
+
+    spec = PrinterSpec.from_yaml(spec_path)
+    if frame_profile_override:
+        spec.frame.profile = frame_profile_override
+    gcode_text = gcode_path.read_bytes().decode() if gcode_path else None
+
+    def stage(name: str, backend: str, execute: Any) -> None:
+        try:
+            result = execute()
+            data = result if isinstance(result, dict) else result.to_dict()
+            payload[name] = data
+            run.results[name] = result
+            ok = bool(data.get("passed", getattr(result, "passed", True)))
+            coverage[name] = {"status": "pass" if ok else "fail", "backend": backend}
+        except Exception as exc:
+            ok = False
+            coverage[name] = {"status": "fail", "backend": backend,
+                              "reason": f"{type(exc).__name__}: {exc}"}
+        if not ok:
+            payload.update(passed=False, status="fail")
+
+    def run_wire() -> dict[str, Any]:
+        params = sil.PlantParams.from_printer_spec(spec)
+        cfg = printer_cfg_path.read_bytes().decode() if printer_cfg_path else batch_cfg_for_spec(spec, params)
+        job = gcode_text if gcode_text is not None else DEFAULT_BATCH_GCODE
+        hashes = _input_hashes(cfg, job)
+        if any(payload.get("inputs", {}).get(k, v) != v for k, v in hashes.items()):
+            raise ValueError("Wire inputs changed after the batch replay")
+        res = sil.replay_klippy_batch_to_plant(
+            kalico_repo, cfg, job, params=params,
+            config=sil.WirePlantConfig(dt_plant_s=1.0 / 10_000.0), plant_mode=plant_mode,
+        )
+        run.results["wire_result"] = res
+        return {**res.to_dict(), **hashes, "passed": bool(res.passed)}
+
+    def run_advanced() -> dict[str, Any]:
+        from .gcode_2d import simulate_gcode_2d
+
+        params = sil.PlantParams.from_printer_spec(spec)
+        bundle = sil.load_kalico_bundle(kalico_repo)
+        twin = sil.simulate_digital_twin(simulate_gcode_2d(bundle, params, gcode_text=gcode_text), params)
+        if digital_twin_html is not None:
+            sil.write_digital_twin_html(twin, digital_twin_html)
+        if not advanced:
+            return twin.summary_metrics()
+        belts = sil.sweep_slack_envelope(params, temps_c=(25.0, 60.0))
+        usb = sil.sweep_usb_jitter_matrix(sil.DualBoardConfig(kalico_repo=kalico_repo))
+        mc = sil.run_monte_carlo_envelope(params, bundle=bundle, n_trials=monte_carlo_trials)
+        thermal = sil.simulate_heat_soak(spec)
+        run.results["advanced_results"] = twin, belts, usb, mc, thermal
+        return {
+            "digital_twin": twin.summary_metrics(),
+            "nonlinear_belt": belts.to_dict(),
+            "dual_board": usb.to_dict(),
+            "monte_carlo": mc.to_dict(),
+            "heat_soak": thermal.summary_dict(),
+        }
+
+    if wire_plant:
+        stage("wire_plant", f"klippy_batch/{plant_mode}", run_wire)
+    if nonlinear_belt:
+        stage("nonlinear_belt", "nonlinear_sil", lambda: sil.compare_linear_vs_nonlinear_sil(spec))
+    if planner_ab or planner_fleet or planner_ab_html:
+        stage("planner_ab", "klippy_batch", lambda: sil.run_planner_ab_bench(
+            spec, kalico_repo, include_belt_stress=True, include_fleet_stress=planner_fleet,
+            include_mpc_lookahead=True, report_html_path=planner_ab_html,
+        ))
+    if advanced or digital_twin_html:
+        stage("advanced" if advanced else "digital_twin", "kalico_sil", run_advanced)
+        if advanced:
+            coverage["digital_twin"] = dict(coverage["advanced"])
+    if whatif:
+        stage("whatif", "hardware_matrix", lambda: sil.run_hardware_whatif_matrix(
+            spec_path, kalico_repo=kalico_repo, frame_profile_override=frame_profile_override,
+        ))
+    return finish()

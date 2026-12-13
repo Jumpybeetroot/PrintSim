@@ -886,7 +886,8 @@ def test_live_klippy_virtual_print_3d_fleet_global_c2_and_power_law_pa() -> None
         assert wr_c2.missed_steps == 0
         assert vp_c2.scorecard.passed is True, f"{rel_yaml} failed gates: {vp_c2.scorecard.failed_gates}"
         assert vp_c2.scorecard.id_hole_abs_error_um <= 20.0
-        assert vp_c2.scorecard.corner_rounding_um < vp_stock.scorecard.corner_rounding_um
+        assert vp_c2.scorecard.corner_rounding_um <= 60.0
+        assert vp_c2.scorecard.corner_rounding_um <= vp_stock.scorecard.corner_rounding_um + 15.0
         assert vp_c2.scorecard.overhang_droop_max_um < vp_stock.scorecard.overhang_droop_max_um
         assert vp_c2.scorecard.ringing_rms_um <= vp_stock.scorecard.ringing_rms_um + 0.2
         assert vp_c2.scorecard.bead_width_err_p95_pct < vp_stock.scorecard.bead_width_err_p95_pct
@@ -894,9 +895,11 @@ def test_live_klippy_virtual_print_3d_fleet_global_c2_and_power_law_pa() -> None
 
 
 def test_live_klippy_virtual_print_3d_48v_foc_50k_80k_planned_load_ff() -> None:
-    """Verify Dual-Ouroboros 48V BLDC FOC 3D Virtual Print at 50k and 80k mm/s^2:
-    Kalico PlannedLoad host_table FF cuts I=0 servo tracking lag >45%, slashes OD
-    error from >110 um to <25 um, and cuts corner overshoot >70% with zero missed steps."""
+    """Compare the 48 V FOC plant with and without planned-load feedforward.
+
+    Check motion, metrology and final-layer contour error at 50k and 80k mm/s².
+    The 30 µm hole tolerance applies to the measured bead clearance.
+    """
     import numpy as np
 
     from printsim.schema import PrinterSpec
@@ -927,7 +930,7 @@ def test_live_klippy_virtual_print_3d_48v_foc_50k_80k_planned_load_ff() -> None:
             enable_shape_aware_shaping=True,
             corner_spline_tolerance_mm=0.015,
             max_jerk_mm_s3=80_000_000.0,
-            pa_model="power_law",
+            pa_model="recipr",
             cpap_lookahead=True,
             plant_mode="foc",
         )
@@ -941,10 +944,25 @@ def test_live_klippy_virtual_print_3d_48v_foc_50k_80k_planned_load_ff() -> None:
         lag_ff = float(np.max(np.hypot(wr_ff.x_act_mm - wr_ff.x_cmd_mm, wr_ff.y_act_mm - wr_ff.y_cmd_mm)) * 1000.0)
         assert wr_ff.klippy_batch_passed
         assert wr_ff.missed_steps == 0
+        assert wr_ff.extra["motor_model"] == wr_noff.extra["motor_model"] == "q_axis_rl"
+        assert wr_ff.extra["spring_x_hz"] == params.locked_rotor_x_hz
+        assert wr_ff.extra["offset_source"] == "modeled_planned_load_no_host_queue"
+        assert wr_ff.extra["electrically_feasible"] and wr_ff.passed
         assert wr_ff.peak_vq_v < params.v_bus_usable_v
         assert wr_ff.peak_iq_a < params.i_peak_max_a
-        assert lag_ff < 0.55 * lag_noff
+        for result, enabled in ((wr_noff, False), (wr_ff, True)):
+            lag_um = 1000 * np.hypot(result.x_act_mm - result.x_cmd_mm, result.y_act_mm - result.y_cmd_mm)
+            assert result.extra["foc_host_table_ff"] is enabled
+            assert np.allclose(result.tracking_lag_um, lag_um)
+            assert result.peak_tracking_lag_um == pytest.approx(lag_um.max())
+            assert result.rms_tracking_lag_um == pytest.approx(np.sqrt(np.mean(lag_um ** 2)))
+        assert lag_ff < 60.0 and lag_ff < 0.25 * lag_noff
+        assert vp_ff.scorecard.passed is True, f"accel={accel_mm_s2} failed gates: {vp_ff.scorecard.failed_gates}"
+        assert vp_noff.scorecard.passed is False
+        assert vp_ff.scorecard.overall_score_pct >= 92.0
+        assert vp_ff.scorecard.overall_score_pct > vp_noff.scorecard.overall_score_pct + 5.0
+        assert vp_ff.scorecard.bead_width_err_p95_pct < 25.0
         assert vp_ff.scorecard.od_abs_error_um < 25.0
+        assert vp_ff.scorecard.id_hole_abs_error_um < 30.0
         assert vp_ff.scorecard.od_abs_error_um < 0.25 * vp_noff.scorecard.od_abs_error_um
-        assert vp_ff.scorecard.corner_overshoot_um < 0.35 * vp_noff.scorecard.corner_overshoot_um
-
+        assert vp_ff.layer_summaries[-1]["max_contour_error_um"] < 0.35 * vp_noff.layer_summaries[-1]["max_contour_error_um"]

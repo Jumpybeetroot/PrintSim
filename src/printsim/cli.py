@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 import uvicorn
@@ -29,6 +29,13 @@ from printsim.geometry import (
     export_part_step,
     generate_bom,
 )
+from printsim.research_cli import (
+    attribution_command,
+    diagnose_command,
+    export_command,
+    research_command,
+)
+from printsim.resources import RESOURCE_ROOT
 from printsim.schema import PrinterSpec
 
 app = typer.Typer(
@@ -37,6 +44,10 @@ app = typer.Typer(
     add_completion=False,
 )
 console = Console()
+app.command("firmware-research")(research_command)
+app.command("firmware-replay")(export_command)
+app.command("firmware-attribution")(attribution_command)
+app.command("firmware-diagnose")(diagnose_command)
 
 
 @app.command()
@@ -818,6 +829,7 @@ def pareto_cmd(
     console.print(
         Panel.fit(
             f"[bold cyan]{spec.name}[/bold cyan] — {res.backend} ({res.evaluations} unique evals)\n"
+            "Acceleration estimates use a 2×2 panel mesh and exclude firmware compensation.\n"
             f"Baseline: {cost} | {res.baseline.safe_max_accel_mm_s2:.0f} mm/s² | "
             f"{res.baseline.nozzle_deflection_um:.1f} um flex | Score {res.baseline.composite_score:.1f}",
             title="PrintSim Multi-Goal Pareto Frontier",
@@ -1244,6 +1256,8 @@ def serve(
     reload: bool = typer.Option(False, "--reload", help="Enable auto-reload"),
 ) -> None:
     """Launch the PrintSim FastAPI server (backend + built Web 3D Studio)."""
+    if not (RESOURCE_ROOT / "web/dist/index.html").is_file():
+        console.print("[yellow]API only. Studio assets are absent. Build with npm run build --prefix web before packaging.[/yellow]")
     reload_dirs = [str(Path(__file__).resolve().parent)] if reload else None
     uvicorn.run(
         "printsim.api.server:app",
@@ -3225,8 +3239,316 @@ def recommend_motors_cmd(
     console.print(table)
 
 
+@app.command("firmware-lab")
+def firmware_lab_cmd(
+    spec_file: Optional[Path] = typer.Argument(
+        None, help="AWD CoreXY FOC spec. Defaults to Dual Ouroboros."
+    ),
+    kalico: Optional[Path] = typer.Option(None, "--kalico", help="Paired Kalico checkout"),
+    gcode: Optional[Path] = typer.Option(None, "--gcode", help="Standalone short XY motion fixture"),
+    cases: str = typer.Option(
+        "all",
+        "--cases",
+        help="Comma-separated nominal,feedback_only,load_bias,table_gap,encoder_a,encoder_b",
+    ),
+    shaper: str = typer.Option(
+        "smooth_mzv",
+        "--shaper",
+        help="smooth_mzv, mzv, smooth_flatness, smooth_flatness_zvd, smooth_flatness_ei, none or sweep (compare all six)",
+    ),
+    sync_hz: int = typer.Option(
+        1000, "--sync-hz", help="500, 1000 or 2000 Hz, subject to the H723 timing budget"
+    ),
+    soak_minutes: int = typer.Option(
+        0,
+        "--soak-minutes",
+        min=0,
+        max=240,
+        help="Repeat a closed path with thermal feedback and a fresh controller replay each minute",
+    ),
+    advanced: bool = typer.Option(
+        False,
+        "--advanced",
+        help="Coupled d/q motors, flexible frame, winding heat and scheduled host packets",
+    ),
+    precision: bool = typer.Option(
+        False,
+        "--precision",
+        help="Enable 8 kHz metrology, dynamic bus and Kalico host table policy (auto polarity unless overridden)",
+    ),
+    metrology: bool = typer.Option(
+        False, "--metrology", help="Measure bidirectional contour deviation on the 8 kHz planner timeline"
+    ),
+    dynamic_bus: bool = typer.Option(
+        False, "--dynamic-bus", help="Model the shared DC supply, reservoir and regenerated power"
+    ),
+    ff_polarity: Optional[str] = typer.Option(
+        None,
+        "--ff-polarity",
+        help="Use Kalico table guards with auto or same polarity. Otherwise use the fixed-sign test bench",
+    ),
+    bus_capacitance_uf: Optional[float] = typer.Option(
+        None, "--bus-capacitance-uf", help="Shared DC link capacitance in µF"
+    ),
+    source_limit_a: Optional[float] = typer.Option(
+        None, "--source-limit-a", help="DC supply current limit in A"
+    ),
+    source_resistance_ohm: Optional[float] = typer.Option(
+        None, "--source-resistance-ohm", help="DC source impedance in Ω"
+    ),
+    brake_ohm: Optional[float] = typer.Option(
+        None, "--brake-ohm", help="Enable an ideal resistor shunt in Ω"
+    ),
+    brake_threshold_v: Optional[float] = typer.Option(
+        None, "--brake-threshold-v", help="Shunt turn-on voltage (> nominal)"
+    ),
+    bus_limit_v: Optional[float] = typer.Option(
+        None, "--bus-limit-v", help="Fail at or above this modeled DC bus voltage"
+    ),
+    rigid_frame: bool = typer.Option(
+        False, "--rigid-frame", help="Disable the frame modes in the advanced model"
+    ),
+    ideal_transport: bool = typer.Option(
+        False, "--ideal-transport", help="Use immediate command delivery in the advanced model"
+    ),
+    latency_us: Optional[float] = typer.Option(
+        None, "--latency-us", help="Host link latency before scheduling, default 250 µs"
+    ),
+    jitter_us: Optional[float] = typer.Option(
+        None, "--jitter-us", help="Bounded per-board latency variation, default ±125 µs"
+    ),
+    stall_us: Optional[float] = typer.Option(
+        None, "--stall-us", help="Periodic shared host stall duration in µs"
+    ),
+    ambient_c: Optional[float] = typer.Option(
+        None, "--ambient-c", help="Motor cooling environment, default 25 °C"
+    ),
+    initial_c: Optional[float] = typer.Option(
+        None, "--initial-c", help="Initial winding and case temperature, defaults to ambient"
+    ),
+    winding_limit_c: Optional[float] = typer.Option(
+        None, "--winding-limit-c", help="Lower the model's winding temperature test limit"
+    ),
+    field: Optional[str] = typer.Option(
+        None,
+        "--field-weakening",
+        help="Simulate Kalico negative d-axis current with KNEE_MM_S,FULL_MM_S,MAX_MA",
+    ),
+    velocity_gain: float = typer.Option(
+        1.0, "--velocity-gain", min=0.0, max=1.5, help="Kalico ff_velocity_gain"
+    ),
+    recoil_gain: float = typer.Option(
+        1.0, "--recoil-gain", min=0.0, max=1.5, help="Kalico ff_table_recoil_gain"
+    ),
+    optimize: bool = typer.Option(
+        False, "--optimize", help="Tune three gains with the advanced model and test against a second job"
+    ),
+    validate_suite: bool = typer.Option(
+        False, "--validate-suite", help="Require the tuned controller to improve on three independent jobs"
+    ),
+    validation_gcode: Optional[Path] = typer.Option(
+        None, "--validation-gcode", help="Held-out XY trajectory for --optimize"
+    ),
+    bandwidth_hz: float = typer.Option(
+        2.0, "--bandwidth-hz", help="Equalizer bandwidth, zero disables trim"
+    ),
+    settle_ms: int = typer.Option(100, "--settle-ms"),
+    stress: int = typer.Option(
+        0, "--stress", min=0, max=64, help="Additional stratified parameter perturbations"
+    ),
+    seed: int = typer.Option(4671, "--seed"),
+    repeat: bool = typer.Option(
+        False, "--verify-repeat", help="Repeat Klippy capture and each replay with fresh MCU processes"
+    ),
+    baseline: Optional[Path] = typer.Option(
+        None, "--baseline", help="Earlier passing lab JSON from the same workload"
+    ),
+    error_budget_um: float = typer.Option(
+        0.0, "--error-budget-um", help="Permitted rise over baseline, µm"
+    ),
+    current_budget_a: float = typer.Option(
+        0.0, "--current-budget-a", help="Permitted rise in peak current, A"
+    ),
+    save_json: Optional[Path] = typer.Option(
+        None, "--save-json", help="Machine-readable results and traces"
+    ),
+    html: Optional[Path] = typer.Option(None, "--html", help="Self-contained interactive trace report"),
+) -> None:
+    """Replay real Klippy motion on two compiled virtual boards and a shared four-motor plant."""
+    from .resources import RESOURCE_ROOT, SIL_REFERENCE_SPEC
+    from .sil.firmware_lab import DEFAULT_COREXY_GCODE, PROFILES, run_firmware_lab, run_shaper_study
+    from .sil.firmware_lab_report import render_lab_html
+
+    try:
+        files = [p.resolve() for p in (spec_file, gcode, validation_gcode, baseline, save_json, html) if p]
+        if len(set(files)) != len(files):
+            raise ValueError("Use distinct paths for inputs and reports")
+        if not (baseline or optimize) and (error_budget_um or current_budget_a):
+            raise ValueError("Comparison budgets require --baseline or --optimize")
+        if validate_suite and not optimize:
+            raise ValueError("--validate-suite requires --optimize")
+        if validation_gcode and not optimize:
+            raise ValueError("--validation-gcode requires --optimize")
+        if optimize and (shaper == "sweep" or cases != "all" or baseline):
+            raise ValueError(
+                "Optimization compares one shaper against its own reference and selects its cases"
+            )
+        transport_options = any(x is not None for x in (latency_us, jitter_us, stall_us))
+        if ideal_transport and transport_options:
+            raise ValueError("Link settings cannot be used with --ideal-transport")
+        spec = PrinterSpec.from_yaml(spec_file or RESOURCE_ROOT / SIL_REFERENCE_SPEC)
+        physics = None
+        if soak_minutes and (optimize or stress or shaper == "sweep" or cases not in ("all", "nominal")):
+            raise ValueError("Repeated duty requires one shaper and nominal motion only")
+        supply = None
+        bus_options = dict(
+            capacitance_uf=bus_capacitance_uf,
+            source_limit_a=source_limit_a,
+            source_resistance_ohm=source_resistance_ohm,
+            brake_resistance_ohm=brake_ohm,
+            brake_threshold_v=brake_threshold_v,
+        )
+        if dynamic_bus or precision:
+            from .sil.firmware_supply import SupplyConfig
+
+            supply = SupplyConfig(**{key: v for key, v in bus_options.items() if v is not None})
+        elif bus_limit_v is not None or any(v is not None for v in bus_options.values()):
+            raise ValueError("Supply settings require --dynamic-bus or --precision")
+        if precision and ff_polarity is None:
+            ff_polarity = "auto"
+        if advanced or optimize or soak_minutes or metrology or supply or ff_polarity is not None:
+            from .sil.firmware_advanced import AdvancedConfig
+
+            physics = AdvancedConfig.from_spec(
+                spec,
+                seed=seed,
+                metrology=metrology or precision,
+                ff_polarity=ff_polarity,
+                supply=supply,
+                bus_limit_v=bus_limit_v,
+                frame=not rigid_frame,
+                ideal_transport=ideal_transport,
+                ambient_c=25.0 if ambient_c is None else ambient_c,
+                initial_c=initial_c,
+                winding_limit_c=winding_limit_c,
+                latency_us=250.0 if latency_us is None else latency_us,
+                jitter_us=125.0 if jitter_us is None else jitter_us,
+                stall_us=0.0 if stall_us is None else stall_us,
+                field_weakening=tuple(map(float, field.split(","))) if field is not None else None,
+            )
+        elif (
+            rigid_frame
+            or ideal_transport
+            or transport_options
+            or any(x is not None for x in (ambient_c, initial_c, winding_limit_c, field))
+        ):
+            raise ValueError("Motor, frame and communication options require --advanced")
+        options = dict(
+            gcode=gcode.read_text(encoding="utf-8") if gcode else DEFAULT_COREXY_GCODE,
+            sync_hz=sync_hz,
+            bandwidth_hz=bandwidth_hz,
+            settle_ms=settle_ms,
+            advanced=physics,
+            velocity_gain=velocity_gain,
+            recoil_gain=recoil_gain,
+            stress=stress,
+            seed=seed,
+            verify_repeat=repeat,
+            error_budget_um=error_budget_um,
+            current_budget_a=current_budget_a,
+        )
+        if optimize:
+            from .sil.firmware_tuning import run_gain_search
+
+            if validate_suite:
+                options["validate_suite"] = True
+            if validation_gcode:
+                options["validation_gcode"] = validation_gcode.read_text(encoding="utf-8")
+            payload = run_gain_search(spec, kalico, shaper=shaper, **options)
+        else:
+            study = shaper == "sweep"
+            runner = run_shaper_study if study else run_firmware_lab
+            names = (
+                (("nominal",) if study else PROFILES)
+                if cases == "all"
+                else [s.strip() for s in cases.split(",")]
+            )
+            if soak_minutes:
+                names = ("nominal",)
+                options["soak_minutes"] = soak_minutes
+            if not study:
+                options["shaper"] = shaper
+            payload = runner(
+                spec,
+                kalico,
+                cases=names,
+                baseline=json.loads(baseline.read_text(encoding="utf-8")) if baseline else None,
+                **options,
+            )
+        for path, render in (
+            (save_json, lambda: json.dumps(payload, allow_nan=False, indent=2) + "\n"),
+            (html, lambda: render_lab_html(payload)),
+        ):
+            if path:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(render(), encoding="utf-8")
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, ArithmeticError, AttributeError) as exc:
+        typer.echo(f"Firmware lab could not complete. {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"{payload['printer']} · two compiled MCUs · {sync_hz} Hz · {shaper} · simulated feedback")
+    for r in payload["runs"]:
+        m = r["metrics"]
+        verdict = "PASS" if r["passed"] else "FAIL"
+        typer.echo(
+            f"{verdict:4}  {r['name']:14}  peak {m['peak_error_um']:7.2f} µm  "
+            f"RMS {m['rms_error_um']:7.2f} µm  {m['peak_current_a']:.3f} A  {r['reason']}"
+        )
+    if "advanced" in payload:
+        rows = [r["metrics"] for r in payload["runs"]]
+        typer.echo(
+            f"Peak frame motion {max(m['peak_frame_um'] for m in rows):.3f} µm · "
+            f"winding {max(m['peak_winding_c'] for m in rows):.5f} °C · "
+            f"|Id| {max(m['peak_id_a'] for m in rows):.4f} A · "
+            f"link {max(m.get('max_latency_us', 0.0) for m in rows):.2f} µs"
+        )
+        if "peak_contour_um" in rows[0]:
+            typer.echo(f"Worst contour {max(m['peak_contour_um'] for m in rows):.3f} µm · sampled at 8 kHz")
+        if "peak_bus_v" in rows[0]:
+            typer.echo(
+                f"Shared DC bus {min(m['min_bus_v'] for m in rows):.4f}–{max(m['peak_bus_v'] for m in rows):.4f} V"
+            )
+        if "ff_table_policy" in payload["advanced"]:
+            typer.echo(payload["source"]["table"])
+    if "duty" in payload:
+        duty = payload["duty"]
+        typer.echo(
+            f"Thermal duty {duty['elapsed_s'] / 60:g} min · peak winding {duty['peak_winding_c']:.4f} °C · "
+            f"copper {duty['copper_j']:.2f} J · {len(duty['history'])} firmware replays"
+        )
+    if "optimization" in payload:
+        search = payload["optimization"]
+        typer.echo(
+            f"{len(search['trials'])} trials · validation cost {search['validation_cost']:.5f}× · {search['reason']}"
+        )
+        typer.echo("Simulation recommendation " + json.dumps(search["recommended"], sort_keys=True))
+    for item in payload.get("shaper_summary", []):
+        worst = item["worst"]
+        typer.echo(
+            f"{item['shaper']:22} worst STEP {worst['peak_error_um']:.2f} µm  "
+            f"nominal {worst['peak_nominal_error_um']:.2f} µm  {worst['peak_current_a']:.3f} A"
+        )
+    if "comparison" in payload:
+        for row in payload["comparison"]["runs"]:
+            for reason in row["regressions"]:
+                typer.echo(f"Regression in {row['name']}: {reason}")
+    if not payload["passed"]:
+        raise typer.Exit(code=1)
+
+
 @app.command("sil")
 def sil_cmd(
+    foci_backend: str = typer.Option("auto", "--foci-backend", help="FOCI parity oracle: auto, python or rust"),
+    strict: bool = typer.Option(False, "--strict", help="Require complete, non-degraded backend coverage"),
     spec_file: Path = typer.Argument(
         ..., help="Path to PrintSim printer YAML spec (e.g. docs/dual_ouroboros_reference_spec.yaml)"
     ),
@@ -3303,95 +3625,23 @@ def sil_cmd(
     ),
 ) -> None:
     """Run the Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench."""
-    from printsim.sil import resolve_kalico_repo, run_virtual_bench
+    from printsim.sil import resolve_kalico_repo
+    from printsim.sil.runner import run_bench_request
 
-    kalico = resolve_kalico_repo(kalico)
-
-    report = run_virtual_bench(
-        spec_path=spec_file,
-        kalico_repo=kalico,
-        gcode_path=gcode,
-        frame_profile_override=frame_profile,
-        report_html_path=report_html,
-        printer_cfg_path=printer_cfg,
+    run = run_bench_request(
+        spec_path=spec_file, kalico_repo=resolve_kalico_repo(kalico),
+        gcode_path=gcode, printer_cfg_path=printer_cfg, strict=strict, foci_backend=foci_backend,
+        frame_profile_override=frame_profile, report_html_path=report_html,
+        advanced=advanced, digital_twin_html=digital_twin_html, monte_carlo_trials=monte_carlo_trials,
+        whatif=whatif, wire_plant=wire_plant, plant_mode=plant_mode, nonlinear_belt=nonlinear_belt,
+        planner_ab=planner_ab, planner_fleet=planner_fleet, planner_ab_html=planner_ab_html,
     )
-
-    overall_passed = bool(report.passed)
-    wp_res = None
-    nb_cmp = None
-    pab_res = None
-
-    if wire_plant:
-        from printsim.schema.printer import PrinterSpec
-        from printsim.sil import (
-            PlantParams,
-            WirePlantConfig,
-            generate_dual_ouroboros_batch_cfg,
-            replay_klippy_batch_to_plant,
-        )
-
-        spec = PrinterSpec.from_yaml(spec_file)
-        if frame_profile:
-            spec.frame.profile = frame_profile
-        params = PlantParams.from_printer_spec(spec)
-        cfg_txt = (
-            printer_cfg.read_text(encoding="utf-8", errors="ignore")
-            if printer_cfg is not None
-            else generate_dual_ouroboros_batch_cfg(f_x_hz=params.f_x_hz, f_y_hz=params.f_y_hz)
-        )
-        gcode_txt = (
-            gcode.read_text(encoding="utf-8", errors="ignore")
-            if gcode is not None
-            else None
-        )
-        wp_kwargs: dict[str, Any] = {
-            "params": params,
-            "config": WirePlantConfig(dt_plant_s=1.0 / 10_000.0),
-            "plant_mode": plant_mode,
-        }
-        if gcode_txt is not None:
-            wp_res = replay_klippy_batch_to_plant(kalico, cfg_txt, gcode_txt, **wp_kwargs)
-        else:
-            wp_res = replay_klippy_batch_to_plant(kalico, cfg_txt, **wp_kwargs)
-        if not wp_res.passed:
-            overall_passed = False
-
-    if nonlinear_belt:
-        from printsim.schema.printer import PrinterSpec
-        from printsim.sil import compare_linear_vs_nonlinear_sil
-
-        spec = PrinterSpec.from_yaml(spec_file)
-        if frame_profile:
-            spec.frame.profile = frame_profile
-        nb_cmp = compare_linear_vs_nonlinear_sil(spec)
-
-    if planner_ab or planner_fleet or planner_ab_html is not None:
-        from printsim.schema.printer import PrinterSpec
-        from printsim.sil import run_planner_ab_bench
-
-        spec = PrinterSpec.from_yaml(spec_file)
-        if frame_profile:
-            spec.frame.profile = frame_profile
-        pab_res = run_planner_ab_bench(
-            spec,
-            kalico,
-            include_belt_stress=True,
-            include_fleet_stress=bool(planner_fleet),
-            include_mpc_lookahead=True,
-            report_html_path=planner_ab_html,
-        )
-        if not pab_res.passed:
-            overall_passed = False
-
+    report, payload = run.report, run.payload
+    wp_res = run.results.get("wire_result")
+    nb_cmp = run.results.get("nonlinear_belt")
+    pab_res = run.results.get("planner_ab")
+    overall_passed = payload["passed"]
     if save_json is not None or json_out:
-        payload = report.to_dict()
-        if wp_res is not None:
-            payload["wire_plant"] = wp_res.to_dict()
-        if nb_cmp is not None:
-            payload["nonlinear_belt"] = nb_cmp.to_dict()
-        if pab_res is not None:
-            payload["planner_ab"] = pab_res.to_dict()
-        payload["passed"] = overall_passed
         payload_json = json.dumps(payload, indent=2)
         if save_json is not None:
             save_json.parent.mkdir(parents=True, exist_ok=True)
@@ -3400,7 +3650,7 @@ def sil_cmd(
             typer.echo(payload_json)
             raise typer.Exit(0 if overall_passed else 1)
 
-    if report_html is not None:
+    if "report_html_path" in run.results:
         console.print(f"[dim]Wrote SIL HTML/SVG visual report -> {report_html}[/dim]")
 
     p = report.plant
@@ -3415,97 +3665,61 @@ def sil_cmd(
     table.add_column("Status", justify="center")
     table.add_column("Measured Telemetry")
     for s in report.scenarios:
-        badge = "[bold green]PASS[/bold green]" if s.passed else "[bold red]FAIL[/bold red]"
-        table.add_row(s.name, badge, s.summary)
+        table.add_row(s.name, s.status.upper(), f"{s.backend} · {s.summary}")
+        if "gcode_sha256" in s.metrics:
+            table.add_row("", "", f"G-code {s.metrics['gcode_sha256']}\\nConfig {s.metrics['cfg_sha256']}")
     console.print(table)
 
-    if advanced or digital_twin_html is not None:
-        from printsim.schema.printer import PrinterSpec
-        from printsim.sil import (
-            DualBoardConfig,
-            PlantParams,
-            load_kalico_bundle,
-            run_monte_carlo_envelope,
-            simulate_digital_twin,
-            simulate_heat_soak,
-            sweep_slack_envelope,
-            sweep_usb_jitter_matrix,
-            write_digital_twin_html,
+    for name, item in payload["coverage"].items():
+        if item.get("reason"):
+            console.print(f"{name} · {item['reason']}", markup=False)
+    if digital_twin_html is not None and payload["coverage"]["digital_twin"]["status"] == "pass":
+        console.print(f"[dim]Wrote Digital Twin HTML/SVG wall report -> {digital_twin_html}[/dim]")
+    if "advanced_results" in run.results:
+        dt_res, belt_env, usb_mat, mc, soak = run.results["advanced_results"]
+        edge_25_sw = next(
+            pt for pt in belt_env.points
+            if abs(pt.chamber_temp_c - 25.0) < 1e-6 and pt.y_pos_mm < 50.0
+            and pt.awd_drive_mode == "span_weighted"
         )
-        from printsim.sil.gcode_2d import simulate_gcode_2d
-
-        spec = PrinterSpec.from_yaml(spec_file)
-        if frame_profile:
-            spec.frame.profile = frame_profile
-        params = PlantParams.from_printer_spec(spec)
-        bundle = load_kalico_bundle(kalico)
-
-        gcode_text = gcode.read_text(encoding="utf-8", errors="ignore") if gcode else None
-        sim_2d = simulate_gcode_2d(bundle, params, gcode_text=gcode_text)
-        dt_res = simulate_digital_twin(sim_2d, params)
-        if digital_twin_html is not None:
-            write_digital_twin_html(dt_res, digital_twin_html)
-            console.print(
-                f"[dim]Wrote Digital Twin HTML/SVG wall report -> {digital_twin_html}[/dim]"
-            )
-
-        if advanced:
-            belt_env = sweep_slack_envelope(params, temps_c=(25.0, 60.0))
-            edge_25_sw = next(
-                pt
-                for pt in belt_env.points
-                if abs(pt.chamber_temp_c - 25.0) < 1e-6
-                and pt.y_pos_mm < 50.0
-                and pt.awd_drive_mode == "span_weighted"
-            )
-            usb_mat = sweep_usb_jitter_matrix(DualBoardConfig(kalico_repo=kalico))
-            mc = run_monte_carlo_envelope(params, bundle=bundle, n_trials=monte_carlo_trials)
-            soak = simulate_heat_soak(spec)
-
-            adv_table = Table(title="Advanced Multiphysics Simulation Suite")
-            adv_table.add_column("Module", style="magenta")
-            adv_table.add_column("Key Engineering Result")
-            adv_table.add_row(
-                "1. Digital Twin Extrusion & VFA",
-                f"recipr PA bulge={dt_res.recipr_corner_bulge_mm3:.2f} mm³ (vs linear {dt_res.linear_corner_bulge_mm3:.2f}), "
-                f"MPC droop={dt_res.mpc_peak_droop_c:.3f}°C (vs PID {dt_res.pid_peak_droop_c:.3f}°C), "
-                f"CPAP uncooled={dt_res.lookahead_uncooled_bridge_mm:.1f}/{dt_res.bridge_total_mm:.1f} mm, VFA RMS={dt_res.vfa_rms_um:.2f} µm",
-            )
-            adv_table.add_row(
-                "2. Nonlinear Belt Slack (25→60°C)",
-                f"Edge Y=15mm span_weighted: Tmin@140k={edge_25_sw.min_tension_at_ref_n:.1f} N, "
-                f"tooth_jump={edge_25_sw.tooth_jump_accel_mm_s2/1000:.1f}k, slack={edge_25_sw.slack_onset_accel_mm_s2/1000:.1f}k mm/s²",
-            )
-            adv_table.add_row(
-                "3. Dual-Board USB Jitter (C-ISR)",
-                f"Recommended: {usb_mat.recommended_sync_rate_hz} Hz, FLOW_DEPTH={usb_mat.recommended_flow_depth} "
-                f"({usb_mat.recommended_ring_occupancy_pct:.1f}% ring, 0 underruns under 0.5–4.0 ms USB spikes + ±30 ppm drift)",
-            )
-            top_drv = (
-                f"{mc.sensitivity_drivers[0].parameter} (ρ={mc.sensitivity_drivers[0].spearman_rho:+.2f})"
-                if mc.sensitivity_drivers
-                else "n/a"
-            )
-            adv_table.add_row(
-                f"4. Monte Carlo ({mc.n_trials} builds @ 80k)",
-                f"P50={mc.p50_ring_um:.1f} µm, P95={mc.p95_ring_um:.1f} µm, P99={mc.p99_ring_um:.1f} µm, "
-                f"pass(<30µm)={mc.pass_rate_pct:.1f}%, #1 driver={top_drv}",
-            )
-            adv_table.add_row(
-                "5. Heat-Soak 25→60°C (60 min)",
-                f"CF/MGN12 bow={soak.final_bow_z_um:+.1f} µm, Z-drift={soak.final_z_drift_um:+.1f} µm, "
-                f"belt f_y={soak.final_f_y_drift_pct:+.2f}%, soak={soak.recommended_soak_min:.1f} min",
-            )
-            console.print(adv_table)
-
-    if whatif:
-        from printsim.sil import run_hardware_whatif_matrix
-
-        wi = run_hardware_whatif_matrix(
-            spec_file,
-            kalico_repo=kalico,
-            frame_profile_override=frame_profile,
+        adv_table = Table(title="Advanced Multiphysics Simulation Suite")
+        adv_table.add_column("Module", style="magenta")
+        adv_table.add_column("Key Engineering Result")
+        adv_table.add_row(
+            "1. Digital Twin Extrusion & VFA",
+            f"recipr PA bulge={dt_res.recipr_corner_bulge_mm3:.2f} mm³ (vs linear {dt_res.linear_corner_bulge_mm3:.2f}), "
+            f"MPC droop={dt_res.mpc_peak_droop_c:.3f}°C (vs PID {dt_res.pid_peak_droop_c:.3f}°C), "
+            f"CPAP uncooled={dt_res.lookahead_uncooled_bridge_mm:.1f}/{dt_res.bridge_total_mm:.1f} mm, VFA RMS={dt_res.vfa_rms_um:.2f} µm",
         )
+        adv_table.add_row(
+            "2. Nonlinear Belt Slack (25→60°C)",
+            f"Edge Y=15mm span_weighted: Tmin@140k={edge_25_sw.min_tension_at_ref_n:.1f} N, "
+            f"tooth_jump={edge_25_sw.tooth_jump_accel_mm_s2/1000:.1f}k, slack={edge_25_sw.slack_onset_accel_mm_s2/1000:.1f}k mm/s²",
+        )
+        adv_table.add_row(
+            "3. Dual-Board USB Jitter (C-ISR)",
+            f"Recommended: {usb_mat.recommended_sync_rate_hz} Hz, FLOW_DEPTH={usb_mat.recommended_flow_depth} "
+            f"({usb_mat.recommended_ring_occupancy_pct:.1f}% ring, 0 underruns under 0.5–4.0 ms USB spikes + ±30 ppm drift)",
+        )
+        top_drv = (
+            f"{mc.sensitivity_drivers[0].parameter} (ρ={mc.sensitivity_drivers[0].spearman_rho:+.2f})"
+            if mc.sensitivity_drivers
+            else "n/a"
+        )
+        adv_table.add_row(
+            f"4. Monte Carlo ({mc.n_trials} builds @ 80k)",
+            f"P50={mc.p50_ring_um:.1f} µm, P95={mc.p95_ring_um:.1f} µm, P99={mc.p99_ring_um:.1f} µm, "
+            f"pass(<30µm)={mc.pass_rate_pct:.1f}%, #1 driver={top_drv}",
+        )
+        adv_table.add_row(
+            "5. Heat-Soak 25→60°C (60 min)",
+            f"CF/MGN12 bow={soak.final_bow_z_um:+.1f} µm, Z-drift={soak.final_z_drift_um:+.1f} µm, "
+            f"belt f_y={soak.final_f_y_drift_pct:+.2f}%, soak={soak.recommended_soak_min:.1f} min",
+        )
+        console.print(adv_table)
+
+    if "whatif" in run.results:
+        wi = run.results["whatif"]
         wi_table = Table(title="Simulated Phase 0A/0B Hardware Reality Matrix (Best / Nominal / Worst)")
         wi_table.add_column("Hardware Reality", style="cyan")
         wi_table.add_column("ADXL Y / Frame")
@@ -3619,6 +3833,7 @@ def sil_cmd(
         if planner_ab_html is not None:
             console.print(f"[dim]Wrote Planner A/B HTML/SVG report -> {planner_ab_html}[/dim]")
 
+    console.print(f"Bench verdict · {payload.get('status', 'pass' if overall_passed else 'fail').upper()}")
     if not overall_passed:
         raise typer.Exit(1)
 
@@ -4247,7 +4462,7 @@ def _cli_default_virtual_printer_cfg(spec: PrinterSpec) -> str:
 @app.command("virtual-printer")
 def virtual_printer_cmd(
     spec_file: Path = typer.Argument(
-        Path("examples/voron_monolith_awd.yaml"),
+        RESOURCE_ROOT / "examples/voron_monolith_awd.yaml",
         help="Path to PrintSim printer YAML spec",
     ),
     kalico: Optional[Path] = typer.Option(
@@ -4265,7 +4480,7 @@ def virtual_printer_cmd(
         None, "--uds", help="Optional Moonraker-compatible UDS symlink path to expose while running"
     ),
     probe_kind: str = typer.Option(
-        "probe_tap", "--probe-kind", help="Virtual probe type: probe_tap, inductive, bltouch, load_cell"
+        "probe_tap", "--probe-kind", help="Virtual probe type: probe_tap, probe_beacon"
     ),
     time_scale: float = typer.Option(
         2.0, "--time-scale", help="Virtual MCU clock speedup factor"
@@ -4299,7 +4514,7 @@ def virtual_printer_cmd(
         else _cli_default_virtual_printer_cfg(spec)
     )
     plant = VirtualPrinterPlant.from_printer_spec(spec)
-    created_symlink = False
+    created_link = None
 
     with LiveKlippySession(
         kalico_repo,
@@ -4311,10 +4526,11 @@ def virtual_printer_cmd(
         assert sess.api is not None
         if uds_socket is not None and sess.uds_path is not None:
             uds_socket.parent.mkdir(parents=True, exist_ok=True)
-            if uds_socket.is_symlink() or uds_socket.exists():
-                uds_socket.unlink()
-            uds_socket.symlink_to(sess.uds_path)
-            created_symlink = True
+            try:
+                uds_socket.symlink_to(sess.uds_path)
+            except FileExistsError as exc:
+                raise typer.BadParameter("Socket path is already occupied", param_hint="--uds") from exc
+            created_link = uds_socket.lstat()
         try:
             gcode_output = sess.api.run_gcode(gcode, timeout_s=45.0) if gcode.strip() else []
             status = sess.api.query_objects(
@@ -4346,14 +4562,20 @@ def virtual_printer_cmd(
                 except KeyboardInterrupt:
                     pass
         finally:
-            if created_symlink and uds_socket is not None and uds_socket.is_symlink():
-                uds_socket.unlink()
+            if created_link is not None and uds_socket is not None:
+                try:
+                    current = uds_socket.lstat()
+                    if ((current.st_dev, current.st_ino) == (created_link.st_dev, created_link.st_ino)
+                            and uds_socket.is_symlink() and uds_socket.readlink() == sess.uds_path):
+                        uds_socket.unlink()
+                except FileNotFoundError:
+                    pass
 
 
 @app.command("sil-compare-fw")
 def sil_compare_fw_cmd(
     spec_file: Path = typer.Argument(
-        Path("examples/voron_monolith_awd.yaml"),
+        RESOURCE_ROOT / "examples/voron_monolith_awd.yaml",
         help="Path to PrintSim printer YAML spec",
     ),
     firmwares: str = typer.Option(
@@ -4381,6 +4603,7 @@ def sil_compare_fw_cmd(
     postprocess: bool = typer.Option(
         False, "--postprocess", help="Run Kalico G-code post-processor before Kalico adapter"
     ),
+    allow_live_fallback: bool = typer.Option(False, "--allow-live-fallback", help="Return unranked emulation with the original live backend error"),
     live_binary: bool = typer.Option(
         False, "--live-binary", help="Execute real klippy.py binary step stream for KalicoAdapter"
     ),
@@ -4417,7 +4640,7 @@ def sil_compare_fw_cmd(
         elif raw == "serval":
             adapters.append(ServalAdapter(shaper_type=shaper or "zv"))
         elif raw == "marlin":
-            adapters.append(MarlinAdapter())
+            adapters.append(MarlinAdapter(shaper_type=shaper or "zv"))
         elif raw in ("rrf", "reprapfirmware"):
             adapters.append(RepRapFirmwareAdapter(shaper_type=shaper or "mzv"))
         else:
@@ -4431,14 +4654,22 @@ def sil_compare_fw_cmd(
         enable_kalico_postprocess=bool(postprocess),
         kalico_repo=kalico,
     )
-    report = run_firmware_ab_benchmark(
-        spec,
-        adapters,
-        slicer_config=slicer_cfg,
-        gcode_text=gcode_text,
-        adapter_config=AdapterRunConfig(use_live_binary=bool(live_binary)),
-        baseline_name=baseline,
-    )
+    try:
+        report = run_firmware_ab_benchmark(
+            spec,
+            adapters,
+            slicer_config=slicer_cfg,
+            gcode_text=gcode_text,
+            adapter_config=AdapterRunConfig(use_live_binary=bool(live_binary), allow_live_fallback=allow_live_fallback),
+            baseline_name=baseline,
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        failure = json.dumps({"passed": False, "error": str(exc)}, indent=2)
+        if save_json is not None:
+            save_json.parent.mkdir(parents=True, exist_ok=True)
+            save_json.write_text(failure, encoding="utf-8")
+        typer.echo(failure if json_out else str(exc), err=not json_out)
+        raise typer.Exit(1) from exc
     payload = report.to_dict()
     if save_json is not None:
         save_json.parent.mkdir(parents=True, exist_ok=True)
@@ -4452,7 +4683,7 @@ def sil_compare_fw_cmd(
 @app.command("virtual-print")
 def virtual_print_cmd(
     spec_file: Path = typer.Argument(
-        Path("examples/voron_monolith_awd.yaml"),
+        RESOURCE_ROOT / "examples/voron_monolith_awd.yaml",
         help="Path to PrintSim printer YAML spec",
     ),
     layers: int = typer.Option(3, "--layers", help="Number of stacked layers"),
@@ -4461,7 +4692,7 @@ def virtual_print_cmd(
     feed_mm_s: float = typer.Option(200.0, "--feed", help="Nominal print speed (mm/s)"),
     od_square_mm: float = typer.Option(24.0, "--od-square", help="Calibration coupon OD (mm)"),
     id_hole_mm: float = typer.Option(10.0, "--id-hole", help="Calibration coupon ID hole (mm)"),
-    pa_mode: str = typer.Option("recipr", "--pa-mode", help="Pressure advance mode: recipr, linear, none"),
+    pa_mode: str = typer.Option("recipr", "--pa-mode", help="Pressure advance mode: recipr, power_law, linear, none"),
     cpap_lookahead: bool = typer.Option(True, "--cpap-lookahead/--no-cpap-lookahead", help="Enable CPAP pre-spool lookahead"),
     live_klippy: bool = typer.Option(False, "--live-klippy", help="Boot real Kalico klippy.py batch mode and replay binary step stream into 25 kHz plant"),
     kalico_repo: Optional[Path] = typer.Option(None, "--kalico", help="Path to local Kalico checkout (used with --live-klippy)"),
@@ -4470,7 +4701,8 @@ def virtual_print_cmd(
     damping_ratio: Optional[float] = typer.Option(None, "--damping-ratio", help="Override shaper damping ratio for --live-klippy (default: plant FEA zeta)"),
     corner_spline_tol_mm: float = typer.Option(0.0, "--corner-spline-tol", help="Kalico C^2 corner_spline_tolerance in mm (used with --live-klippy)"),
     shape_aware: bool = typer.Option(False, "--shape-aware/--no-shape-aware", help="Enable Kalico [shape_aware_shaping] + time_scale_shapers (used with --live-klippy)"),
-    plant_mode: str = typer.Option("foc", "--plant-mode", help="Plant drive mode for --live-klippy: foc or open_loop_stepper"),
+    plant_mode: str = typer.Option("auto", "--plant-mode", help="Plant drive mode for --live-klippy: auto, foc, or open_loop_stepper"),
+    foc_ff: bool = typer.Option(False, "--foc-ff", help="Model Kalico PlannedLoad 1 kHz FF outside the firmware queue (used with --live-klippy)"),
     export_stl: Optional[Path] = typer.Option(None, "--export-stl", help="Export 3D deposited bead mesh as STL"),
     export_ply: Optional[Path] = typer.Option(None, "--export-ply", help="Export defect-colored bead mesh as PLY"),
     ply_channel: str = typer.Option("contour_error_um", "--ply-channel", help="Defect channel for PLY vertex colors"),
@@ -4519,12 +4751,15 @@ def virtual_print_cmd(
             pa_model=str(pa_mode),
             cpap_lookahead=bool(cpap_lookahead),
             plant_mode=str(plant_mode),
+            enable_foc_host_table_ff=bool(foc_ff),
         )
         wire_summary = {
             "sim_duration_s": round(float(wire_res.sim_duration_s), 4),
             "missed_steps": int(wire_res.missed_steps),
             "peak_iq_a": round(float(wire_res.peak_iq_a), 3),
             "peak_vq_v": round(float(wire_res.peak_vq_v), 2),
+            "feedforward_source": wire_res.extra.get("feedforward_source", "not_requested"),
+            "wire_passed": wire_res.passed,
             "wire_commands": int(sum(wire_res.command_counts.values())),
         }
     else:
@@ -4576,6 +4811,8 @@ def virtual_print_cmd(
         return
 
     sc = res.scorecard
+    if wire_summary is not None:
+        console.print(f"Feedforward source · {wire_summary['feedforward_source']}")
     console.print(
         f"[bold]Virtual Print 3D[/bold] — {res.printer_name} "
         f"({res.mesh.vertex_count} verts, {res.mesh.triangle_count} tris, {res.mesh.layer_count} layers)"
@@ -4598,7 +4835,7 @@ def sil_replay_cmd(
         help="Replay operation: record, verify, or diff",
     ),
     spec_file: Path = typer.Option(
-        Path("examples/voron_monolith_awd.yaml"),
+        RESOURCE_ROOT / "examples/voron_monolith_awd.yaml",
         "--spec",
         help="Printer YAML spec (used for --mode record)",
     ),
@@ -4619,11 +4856,9 @@ def sil_replay_cmd(
     ),
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
 ) -> None:
-    """Record, deterministically verify, or A/B diff SILReplayBundle archives (.json / .npz)."""
-    import numpy as np
+    """Record, check archive integrity, or compare SILReplayBundle archives (.json / .npz)."""
 
     from printsim.sil.firmware_adapter import (
-        AdapterRunConfig,
         KalicoAdapter,
         MainlineKlipperAdapter,
         MarlinAdapter,
@@ -4634,8 +4869,7 @@ def sil_replay_cmd(
     )
     from printsim.sil.plant_3d import Plant3DParams
     from printsim.sil.replay_bundle import (
-        ReplayTimeline,
-        build_replay_bundle,
+        build_firmware_replay,
         diff_replay_bundles,
         load_replay_bundle,
         save_replay_bundle,
@@ -4667,52 +4901,8 @@ def sil_replay_cmd(
         )
         rep = run_firmware_ab_benchmark(plant_3d, [adapter_map[fw_key]()], slicer_config=slicer_cfg)
         entry = rep.entries[0]
-        sim_res = entry.sim_result
-        traj = entry.plan_result.trajectory_3d
-        t_orig = np.asarray(sim_res.t_s, dtype=np.float64)
-        n_grid = min(max(2, int(np.floor((t_orig[-1] - t_orig[0]) / 0.002)) + 1), 4000) if len(t_orig) > 1 else 1
-        t_grid = np.linspace(float(t_orig[0]), float(t_orig[-1]), n_grid) if len(t_orig) > 1 else np.array([0.0])
-        x_cmd = np.interp(t_grid, traj.t_s, traj.x_mm)
-        y_cmd = np.interp(t_grid, traj.t_s, traj.y_mm)
-        z_cmd = np.interp(t_grid, traj.t_s, traj.z_mm)
-        x_act = np.interp(t_grid, t_orig, sim_res.x_load_mm)
-        y_act = np.interp(t_grid, t_orig, sim_res.y_load_mm)
-        z_act = np.interp(t_grid, t_orig, sim_res.z_load_mm)
-        err_um = np.hypot(np.interp(t_grid, t_orig, sim_res.x_err_um), np.interp(t_grid, t_orig, sim_res.y_err_um))
-        dt_g = np.maximum(np.gradient(t_grid), 1e-4) if len(t_grid) > 1 else np.ones(1)
-        vx = np.gradient(x_cmd) / dt_g if len(t_grid) > 1 else np.zeros(1)
-        vy = np.gradient(y_cmd) / dt_g if len(t_grid) > 1 else np.zeros(1)
-        ax = np.gradient(vx) / dt_g if len(t_grid) > 1 else np.zeros(1)
-        ay = np.gradient(vy) / dt_g if len(t_grid) > 1 else np.zeros(1)
-        v_xy = np.hypot(vx, vy)
-        f_drive_n = float(plant_3d.base_plant.m_y_kg) * np.hypot(ax, ay) * 1e-3
-        iq_a = np.clip((f_drive_n * max(float(plant_3d.base_plant.pulley_radius_m), 1e-4)) / max(float(plant_3d.base_plant.kt_peak_nm_per_a), 1e-3), 0.0, float(plant_3d.base_plant.i_peak_max_a))
-        v_bus_v = np.maximum(0.0, float(plant_3d.base_plant.v_bus_usable_v) - 0.12 * iq_a)
-        belt_min_t_n = np.maximum(0.0, 45.0 - 0.5 * f_drive_n)
-        flow_mm3_s = np.where(v_xy > 1.0, v_xy * 0.45 * 0.20, 0.0)
-        bead_err_pct = np.clip((err_um / 450.0) * 100.0, -50.0, 50.0)
-        n = len(t_grid)
-        tl = ReplayTimeline.from_feature_strings(
-            t_s=t_grid,
-            gcode_line=np.arange(1, n + 1, dtype=np.int32),
-            feature_type=["outer_wall"] * n,
-            move_idx=np.arange(n, dtype=np.int32),
-            wire_cmd_idx=np.arange(n, dtype=np.int32),
-            pos_cmd_mm=np.column_stack([x_cmd, y_cmd, z_cmd]),
-            pos_actual_mm=np.column_stack([x_act, y_act, z_act]),
-            err_um=err_um,
-            iq_a=iq_a,
-            v_bus_v=v_bus_v,
-            belt_min_t_n=belt_min_t_n,
-            flow_mm3_s=flow_mm3_s,
-            bead_err_pct=bead_err_pct,
-        )
-        rec = build_replay_bundle(
-            tl,
-            label=entry.adapter_name,
-            spec=spec,
-            gcode_text=rep.slicer_result.raw_gcode,
-            extra_metadata={"firmware_family": entry.firmware_family, "benchmark": benchmark},
+        rec = build_firmware_replay(
+            entry, plant_3d, spec=spec, gcode_text=rep.slicer_result.raw_gcode, benchmark=benchmark,
         )
         out_path = out or Path(f"sil_replay_{fw_key}.json")
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -4741,7 +4931,7 @@ def sil_replay_cmd(
         if json_out:
             typer.echo(json.dumps(payload, indent=2))
         else:
-            console.print(f"Verify {bundle.name}: {'[green]PASS[/green]' if ver.passed else '[red]FAIL[/red]'} (digest={loaded.digests.bundle_digest[:12]})")
+            console.print(f"Archive integrity for {bundle.name}: {'[green]PASS[/green]' if ver.passed else '[red]FAIL[/red]'} (digest={loaded.digests.bundle_digest[:12]})")
         if not ver.passed:
             raise typer.Exit(code=1)
         return

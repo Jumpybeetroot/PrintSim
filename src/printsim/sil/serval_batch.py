@@ -48,9 +48,11 @@ __all__ = [
     "apply_mode_inverse_and_shaper",
 ]
 
-_VALID_SHAPERS: frozenset[str] = frozenset({"none", "zv", "mzv", "ei"})
+_VALID_SHAPERS: frozenset[str] = frozenset({
+    "none", "zv", "mzv", "zvd", "ei", "2hump_ei", "3hump_ei",
+    "smooth_zv", "smooth_ei", "smooth_flatness_zvd", "smooth_flatness_ei",
+})
 _VALID_MODE_INVERSE: frozenset[str] = frozenset({"none", "ground_damped", "kelvin_voigt"})
-_EI_VIB_TOL: float = 0.05
 
 
 def is_serval_checkout(repo_path: str | pathlib.Path) -> bool:
@@ -470,7 +472,7 @@ def _klipper_shaper_impulses(
     freq_hz: float,
     damping_ratio: float,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return normalized exact Klipper ``(weights, times_s)`` for ``none|zv|mzv|ei``."""
+    """Return normalized shaper weights and impulse times."""
     key = shaper_type.strip().lower()
     if key not in _VALID_SHAPERS:
         raise ValueError(
@@ -483,29 +485,9 @@ def _klipper_shaper_impulses(
     if not (0.0 <= damping_ratio < 1.0):
         raise ValueError(f"Shaper damping ratio must be in [0, 1), got {damping_ratio}")
 
-    df = math.sqrt(1.0 - damping_ratio * damping_ratio)
-    t_d = 1.0 / (freq_hz * df)
+    from printsim.fea.klipper_shaper import get_shaper_pulses
 
-    if key == "zv":
-        k = math.exp(-damping_ratio * math.pi / df)
-        amps = np.array([1.0, k], dtype=np.float64)
-        times = np.array([0.0, 0.5 * t_d], dtype=np.float64)
-    elif key == "mzv":
-        k = math.exp(-0.75 * damping_ratio * math.pi / df)
-        a1 = 1.0 - 1.0 / math.sqrt(2.0)
-        a2 = (math.sqrt(2.0) - 1.0) * k
-        a3 = a1 * k * k
-        amps = np.array([a1, a2, a3], dtype=np.float64)
-        times = np.array([0.0, 0.375 * t_d, 0.75 * t_d], dtype=np.float64)
-    else:  # "ei"
-        v_tol = _EI_VIB_TOL
-        k = math.exp(-damping_ratio * math.pi / df)
-        a1 = 0.25 * (1.0 + v_tol)
-        a2 = 0.5 * (1.0 - v_tol) * k
-        a3 = a1 * k * k
-        amps = np.array([a1, a2, a3], dtype=np.float64)
-        times = np.array([0.0, 0.5 * t_d, t_d], dtype=np.float64)
-
+    amps, times = get_shaper_pulses(key, freq_hz, damping_ratio)
     weights = amps / float(np.sum(amps))
     return weights, times
 

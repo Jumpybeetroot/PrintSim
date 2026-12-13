@@ -59,7 +59,7 @@ if TYPE_CHECKING:
     from .wire_to_plant import WireToPlantResult
 
 
-REPLAY_BUNDLE_SCHEMA_VERSION = "1.0"
+REPLAY_BUNDLE_SCHEMA_VERSION = "1.1"
 
 TIMELINE_CHANNELS: tuple[str, ...] = (
     "t_s",
@@ -286,8 +286,14 @@ def _compute_bundle_digest(
     plant_seed: int,
     fault_schedule_digest: str,
     timeline_digest: str,
+    label: str,
+    metadata: Mapping[str, Any],
+    summary_metrics: Mapping[str, Any],
 ) -> str:
     payload = {
+        "label": label,
+        "metadata": metadata,
+        "summary_metrics": summary_metrics,
         "schema_version": schema_version,
         "manifest_digest": manifest_digest_str,
         "spec_digest": spec_digest,
@@ -323,6 +329,7 @@ class ReplayTimeline:
     belt_min_t_n: np.ndarray  # float32, (N,)
     flow_mm3_s: np.ndarray  # float32, (N,)
     bead_err_pct: np.ndarray  # float32, (N,)
+    unavailable_channels: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         self.t_s = np.asarray(self.t_s, dtype=np.float64).reshape(-1)
@@ -544,6 +551,8 @@ class ReplayTimeline:
         """Return deterministic little-endian SHA-256 digest of the full timeline."""
         h = hashlib.sha256()
         h.update(canonical_json(self.feature_vocab).encode("utf-8"))
+        if self.unavailable_channels:
+            h.update(canonical_json(self.unavailable_channels).encode("utf-8"))
         for name, dtype in (
             ("t_s", "<f8"),
             ("gcode_line", "<i4"),
@@ -573,6 +582,7 @@ class ReplayTimeline:
             "duration_s": round(self.duration_s, 6),
             "dt_ms": round(self.dt_ms, 4),
             "feature_vocab": list(self.feature_vocab),
+            "unavailable_channels": list(self.unavailable_channels),
             "t_s": self.t_s.tolist(),
             "gcode_line": self.gcode_line.tolist(),
             "feature_type_idx": self.feature_type_idx.tolist(),
@@ -604,6 +614,7 @@ class ReplayTimeline:
             t_s=np.asarray(data["t_s"], dtype=np.float64),
             gcode_line=np.asarray(data["gcode_line"], dtype=np.int32),
             feature_vocab=vocab,
+            unavailable_channels=tuple(data.get("unavailable_channels", ())),
             feature_type_idx=f_idx,
             move_idx=np.asarray(data["move_idx"], dtype=np.int32),
             wire_cmd_idx=np.asarray(data["wire_cmd_idx"], dtype=np.int32),
@@ -652,6 +663,7 @@ class SILReplayBundle:
             "plant_seed": int(self.plant_seed),
             "fault_schedule": [ev.to_dict() for ev in self.fault_schedule],
             "feature_vocab": list(self.timeline.feature_vocab),
+            "unavailable_channels": list(self.timeline.unavailable_channels),
             "summary_metrics": dict(self.summary_metrics),
             "metadata": dict(self.metadata),
         }
@@ -743,6 +755,7 @@ class SILReplayBundle:
                 gcode_line=zf["gcode_line"],
                 feature_vocab=[str(f) for f in meta.get("feature_vocab", ["default"])],
                 feature_type_idx=zf["feature_type_idx"],
+                unavailable_channels=tuple(meta.get("unavailable_channels", ())),
                 move_idx=zf["move_idx"],
                 wire_cmd_idx=zf["wire_cmd_idx"],
                 pos_cmd_mm=zf["pos_cmd_mm"],
@@ -943,7 +956,7 @@ def _compute_summary_metrics(timeline: ReplayTimeline) -> dict[str, Any]:
             "flow_peak_mm3_s": 0.0,
             "bead_err_max_pct": 0.0,
         }
-    return {
+    metrics = {
         "sample_count": timeline.sample_count,
         "duration_s": round(timeline.duration_s, 6),
         "dt_ms": round(timeline.dt_ms, 4),
@@ -956,6 +969,17 @@ def _compute_summary_metrics(timeline: ReplayTimeline) -> dict[str, Any]:
         "flow_peak_mm3_s": round(float(np.max(timeline.flow_mm3_s)), 4),
         "bead_err_max_pct": round(float(np.max(np.abs(timeline.bead_err_pct))), 3),
     }
+
+    for channel, metric in _OPTIONAL_METRICS.items():
+        if channel in timeline.unavailable_channels:
+            metrics.pop(metric, None)
+    return metrics
+
+
+_OPTIONAL_METRICS = {
+    "iq_a": "iq_peak_a", "v_bus_v": "v_bus_min_v", "belt_min_t_n": "belt_min_t_n",
+    "bead_err_pct": "bead_err_max_pct",
+}
 
 
 def build_replay_bundle(
@@ -1006,7 +1030,12 @@ def build_replay_bundle(
     gcode_digest = compute_gcode_digest(gcode_text)
     fault_digest = compute_fault_schedule_digest(events)
     timeline_digest = timeline.compute_digest()
+    metrics = _compute_summary_metrics(timeline)
+    metadata = dict(extra_metadata or {})
     bundle_digest = _compute_bundle_digest(
+        label=str(label),
+        metadata=metadata,
+        summary_metrics=metrics,
         schema_version=REPLAY_BUNDLE_SCHEMA_VERSION,
         manifest_digest_str=manifest_digest_str,
         spec_digest=spec_digest,
@@ -1040,8 +1069,54 @@ def build_replay_bundle(
         plant_seed=int(plant_seed),
         fault_schedule=events,
         timeline=timeline,
-        summary_metrics=_compute_summary_metrics(timeline),
-        metadata=dict(extra_metadata or {}),
+        summary_metrics=metrics,
+        metadata=metadata,
+    )
+
+
+def build_firmware_replay(
+    entry: Any, plant_3d: Any, *, spec: PrinterSpec, gcode_text: str,
+    sample_dt_ms: float = 2.0, benchmark: str | None = None,
+) -> SILReplayBundle:
+    """Record a firmware plan using the plant mass trace and planner source map."""
+    sim = entry.sim_result
+    traj = entry.plan_result.trajectory_3d
+    times = np.asarray(sim.t_s)
+    dt = max(sample_dt_ms * 1e-3, 0.0005)
+    count = min(4000, max(2, int((times[-1] - times[0]) / dt) + 1)) if len(times) > 1 else 1
+    grid = np.linspace(times[0], times[-1], count)
+    cmd = np.column_stack([np.interp(grid, traj.t_s, a) for a in (traj.x_mm, traj.y_mm, traj.z_mm)])
+    actual = np.column_stack([np.interp(grid, times, a) for a in (sim.x_load_mm, sim.y_load_mm, sim.z_load_mm)])
+    # Interval volume comes from positive extrusion after retraction debt, as in simulate_3d_plant.
+    mass_g = np.interp(grid, times, sim.part_mass_trace_g)
+    flow = np.zeros(count)
+    flow[1:] = np.diff(mass_g) * 1000.0 / (plant_3d.filament_density_g_cm3 * np.diff(grid))
+    source = traj.metadata
+    starts = source.get("move_starts_s")
+    missing = ["iq_a", "v_bus_v", "belt_min_t_n", "bead_err_pct", "wire_cmd_idx"]
+    if starts:
+        moves = np.searchsorted(starts, grid, side="right") - 1
+        lines = np.asarray(source["source_lines"])[moves]
+        features = [source["move_features"][i] for i in moves]
+    else:
+        moves = lines = np.full(count, -1)
+        features = ["unknown"] * count
+        missing.extend(["gcode_line", "move_idx", "feature_type"])
+    # Fixed-shape arrays keep legacy NPZ readers compatible. The authenticated
+    # availability mask excludes unsupported telemetry from summaries and diffs.
+    timeline = ReplayTimeline.from_feature_strings(
+        t_s=grid, gcode_line=lines, feature_type=features, move_idx=moves,
+        wire_cmd_idx=np.full(count, -1), pos_cmd_mm=cmd, pos_actual_mm=actual,
+        err_um=np.linalg.norm((actual - cmd)[:, :2], axis=1) * 1000,
+        iq_a=np.zeros(count), v_bus_v=np.zeros(count), belt_min_t_n=np.zeros(count),
+        flow_mm3_s=flow, bead_err_pct=np.zeros(count),
+    )
+    timeline.unavailable_channels = tuple(missing)
+    return build_replay_bundle(
+        timeline, label=entry.adapter_name, spec=spec, gcode_text=gcode_text,
+        extra_metadata={"firmware_family": entry.firmware_family,
+                        "shaper_applied": entry.shaper_applied, "execution_mode": entry.execution_mode,
+                        "benchmark": benchmark, "rms_xy_err_um": round(float(entry.rms_xy_err_um), 3)},
     )
 
 
@@ -1363,13 +1438,38 @@ def verify_replay_bundle(
                 f"got {str(actual_gcode_digest)[:12]}"
             )
 
+    manifest = bundle.run_manifest
+    actual_manifest = manifest.manifest_digest() if manifest is not None else None
+    if actual_manifest != bundle.digests.manifest_digest:
+        mismatches.append("run_manifest digest mismatch")
+    if bundle.plant_seed != bundle.digests.plant_seed:
+        mismatches.append("plant_seed mismatch")
+    if bundle.schema_version != bundle.digests.schema_version:
+        mismatches.append("schema_version mismatch")
+    if manifest is not None:
+        if manifest.spec_digest != bundle.digests.spec_digest or manifest.gcode_digest != bundle.digests.gcode_digest:
+            mismatches.append("manifest inputs differ from bundle inputs")
+        if manifest.numerical_settings.get("plant_seed", bundle.plant_seed) != bundle.plant_seed:
+            mismatches.append("manifest seed differs from bundle seed")
+        if manifest.bundled_spec is not None and compute_spec_digest(manifest.bundled_spec) != manifest.spec_digest:
+            mismatches.append("manifest bundled_spec mismatch")
+        if manifest.bundled_gcode_text is not None and compute_gcode_digest(manifest.bundled_gcode_text) != manifest.gcode_digest:
+            mismatches.append("manifest bundled_gcode_text mismatch")
+    if bundle.schema_version != REPLAY_BUNDLE_SCHEMA_VERSION or bundle.digests.schema_version != bundle.schema_version:
+        mismatches.append("Unsupported replay schema. Record a new bundle to verify firmware provenance.")
+    if bundle.summary_metrics != _compute_summary_metrics(bundle.timeline):
+        mismatches.append("summary_metrics mismatch with the recorded timeline")
+    digest_ok = not mismatches
     recomputed_bundle_digest = _compute_bundle_digest(
-        schema_version=bundle.digests.schema_version,
-        manifest_digest_str=bundle.digests.manifest_digest,
+        label=bundle.label,
+        metadata=bundle.metadata,
+        summary_metrics=bundle.summary_metrics,
+        schema_version=bundle.schema_version,
+        manifest_digest_str=actual_manifest,
         spec_digest=bundle.digests.spec_digest,
         printer_cfg_digest=bundle.digests.printer_cfg_digest,
         gcode_digest=bundle.digests.gcode_digest,
-        plant_seed=bundle.digests.plant_seed,
+        plant_seed=bundle.plant_seed,
         fault_schedule_digest=bundle.digests.fault_schedule_digest,
         timeline_digest=bundle.digests.timeline_digest,
     )
@@ -1405,13 +1505,20 @@ def verify_replay_bundle(
 
     # 3. Optional deterministic re-execution & channel-by-channel verification
     replayed = False
-    exact_match = digest_ok and inputs_match
+    exact_match = False  # Archive integrity alone cannot establish a deterministic rerun.
     max_deltas: dict[str, float] = {}
     sample_count_replayed = bundle.timeline.sample_count
 
     if replay_fn is not None:
         replayed = True
         re_bundle = replay_fn(bundle)
+        replay_check = verify_replay_bundle(re_bundle)
+        if not replay_check.digest_ok:
+            mismatches.append("re-executed bundle failed integrity verification")
+        for key in ("manifest_digest", "spec_digest", "printer_cfg_digest", "gcode_digest",
+                    "plant_seed", "fault_schedule_digest", "schema_version"):
+            if getattr(bundle.digests, key) != getattr(re_bundle.digests, key):
+                mismatches.append(f"replayed {key} mismatch")
         tl_a = bundle.timeline
         tl_b = re_bundle.timeline
         sample_count_replayed = tl_b.sample_count
@@ -1426,6 +1533,9 @@ def verify_replay_bundle(
             )
             exact_match = False
         else:
+            for key in ("t_s", "gcode_line", "move_idx", "wire_cmd_idx", "feature_type", "unavailable_channels"):
+                if not np.array_equal(getattr(tl_a, key), getattr(tl_b, key)):
+                    mismatches.append(f"replayed {key} mismatch")
             checks: list[tuple[str, np.ndarray, np.ndarray, float]] = [
                 ("pos_cmd_mm", tl_a.pos_cmd_mm, tl_b.pos_cmd_mm, tol.max_pos_mm),
                 ("pos_actual_mm", tl_a.pos_actual_mm, tl_b.pos_actual_mm, tol.max_pos_mm),
@@ -1437,9 +1547,11 @@ def verify_replay_bundle(
                 ("bead_err_pct", tl_a.bead_err_pct, tl_b.bead_err_pct, tol.max_bead_err_pct),
             ]
             for ch_name, arr_a, arr_b, limit in checks:
+                if ch_name in tl_a.unavailable_channels or ch_name in tl_b.unavailable_channels:
+                    continue
                 delta = float(np.max(np.abs(arr_a.astype(np.float64) - arr_b.astype(np.float64)))) if len(arr_a) > 0 else 0.0
                 max_deltas[ch_name] = delta
-                if delta > float(limit):
+                if not math.isfinite(delta) or delta > float(limit):
                     mismatches.append(f"channel {ch_name} drift {delta:.6g} > tol {limit:.6g}")
 
     passed = digest_ok and inputs_match and len(mismatches) == 0
@@ -1448,7 +1560,7 @@ def verify_replay_bundle(
         digest_ok=digest_ok,
         inputs_match=inputs_match,
         replayed=replayed,
-        exact_match=exact_match,
+        exact_match=exact_match and passed,
         sample_count_recorded=bundle.timeline.sample_count,
         sample_count_replayed=sample_count_replayed,
         max_channel_deltas=max_deltas,
@@ -1584,9 +1696,16 @@ class ReplayDiffBundle:
     per_feature_deltas: dict[str, FeatureDeltaSummary]
     improved_features: list[str]
     regressed_features: list[str]
+    unavailable_channels: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
+        def available(row: dict[str, Any]) -> dict[str, Any]:
+            prefixes = {"iq_a": "iq_", "v_bus_v": "v_bus_", "belt_min_t_n": "belt_", "bead_err_pct": "bead_"}
+            omit = tuple(prefixes[c] for c in self.unavailable_channels if c in prefixes)
+            return {k: v for k, v in row.items() if not k.removeprefix("delta_").startswith(omit)}
+
         return {
+            "unavailable_channels": list(self.unavailable_channels),
             "schema_version": self.schema_version,
             "label_a": self.label_a,
             "label_b": self.label_b,
@@ -1596,10 +1715,10 @@ class ReplayDiffBundle:
             "input_diffs": dict(self.input_diffs),
             "aligned_sample_count": int(self.aligned_sample_count),
             "overall_deltas": {k: round(float(v), 5) for k, v in self.overall_deltas.items()},
-            "worst_error_timestamps": [e.to_dict() for e in self.worst_error_timestamps],
-            "worst_regression_timestamps": [e.to_dict() for e in self.worst_regression_timestamps],
-            "worst_improvement_timestamps": [e.to_dict() for e in self.worst_improvement_timestamps],
-            "per_feature_deltas": {k: v.to_dict() for k, v in self.per_feature_deltas.items()},
+            "worst_error_timestamps": [available(e.to_dict()) for e in self.worst_error_timestamps],
+            "worst_regression_timestamps": [available(e.to_dict()) for e in self.worst_regression_timestamps],
+            "worst_improvement_timestamps": [available(e.to_dict()) for e in self.worst_improvement_timestamps],
+            "per_feature_deltas": {k: available(v.to_dict()) for k, v in self.per_feature_deltas.items()},
             "improved_features": list(self.improved_features),
             "regressed_features": list(self.regressed_features),
         }
@@ -1733,11 +1852,10 @@ def diff_replay_bundles(
         t0 = max(float(tl_a.t_s[0]), float(tl_b.t_s[0]))
         t1 = min(float(tl_a.t_s[-1]), float(tl_b.t_s[-1]))
         if t1 <= t0:
-            t_common = tl_b.t_s.copy()
-        else:
-            dt_s = min(max(tl_a.dt_ms, 0.5), max(tl_b.dt_ms, 0.5)) * 1e-3
-            n_c = max(2, int(math.floor((t1 - t0) / max(dt_s, 1e-4))) + 1)
-            t_common = t0 + np.arange(n_c, dtype=np.float64) * dt_s
+            raise ValueError("Replay timelines have no overlapping time interval")
+        dt_s = min(max(tl_a.dt_ms, 0.5), max(tl_b.dt_ms, 0.5)) * 1e-3
+        n_c = max(2, int(math.floor((t1 - t0) / max(dt_s, 1e-4))) + 1)
+        t_common = np.linspace(t0, t1, n_c)
         err_a = np.interp(t_common, tl_a.t_s, tl_a.err_um)
         err_b = np.interp(t_common, tl_b.t_s, tl_b.err_um)
         bead_a = np.interp(t_common, tl_a.t_s, tl_a.bead_err_pct)
@@ -1874,7 +1992,12 @@ def diff_replay_bundles(
             improved=is_imp,
         )
 
+    missing = set(tl_a.unavailable_channels) | set(tl_b.unavailable_channels)
+    for channel, metric in _OPTIONAL_METRICS.items():
+        if channel in missing:
+            overall_deltas.pop(f"delta_{metric}", None)
     return ReplayDiffBundle(
+        unavailable_channels=tuple(sorted(missing)),
         schema_version=REPLAY_BUNDLE_SCHEMA_VERSION,
         label_a=a.label,
         label_b=b.label,
@@ -1906,6 +2029,7 @@ __all__ = [
     "SILReplayBundle",
     "WorstErrorEvent",
     "build_replay_bundle",
+    "build_firmware_replay",
     "build_replay_bundle_from_sim2d",
     "build_replay_bundle_from_wire",
     "compute_fault_schedule_digest",

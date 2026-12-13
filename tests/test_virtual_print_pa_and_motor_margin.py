@@ -13,12 +13,15 @@ import pytest
 
 from printsim.fea.modal import solve_modal_fea
 from printsim.gcode import simulate_gcode
+from printsim.gcode.parser import parse_gcode
+from printsim.gcode.trajectory import plan_moves
 from printsim.geometry import build_assembly
 from printsim.kinematics.solvers import (
     analyze_kinematics,
     build_path_drive_model,
 )
 from printsim.schema import PrinterSpec
+from printsim.schema.printer import KinematicsSpec
 from printsim.thermal import simulate_hotend_thermal
 from printsim.thermal.pressure_advance import (
     ExtrusionPressureModel,
@@ -132,6 +135,77 @@ def test_rank12_linear_nozzle_tracker_matches_closed_form_lag_and_cancellation()
     assert seg_on.outflow_m + seg_on.end_compression_m == pytest.approx(seg_on.commanded_m, rel=1e-12)
     assert seg_on.max_lag_error_m_s < 1e-4 * expected_lag
     assert seg_on.missing_m + seg_on.excess_m < 1e-4 * seg_off.missing_m
+
+    # The same first-order nozzle cancels PA exactly on polynomial ramps.
+    # Start with a two-cubic width transition at constant junction speed,
+    # then a jerk-limited rise with a plateau and a triangular jerk stop.
+    shaped = ToolpathPressureTracker(model)
+    seg = shaped.advance_extrusion_segment(
+        t_acc_s=0.004, t_flat_s=0.01, t_dec_s=0.002,
+        v_entry_m_s=0.04, v_peak_m_s=0.1, v_exit_m_s=0.0,
+        accel_m_s2=100.0, extrude_ratio=0.06, pressure_advance_s=tau,
+        t_jerk_acc_s=0.001, t_jerk_dec_s=0.001,
+        blend_half_s=0.001, blend_entry_ratio=0.04,
+    )
+    blend_e = 0.001 * 0.04 * (0.04 + 0.06)
+    leg_e = 0.06 * (0.004 * 0.07 + 0.01 * 0.1 + 0.002 * 0.05)
+    assert seg.nominal_m == pytest.approx(blend_e + leg_e, abs=1e-14)
+    assert seg.outflow_m == pytest.approx(seg.nominal_m, abs=1e-14)
+    assert seg.end_compression_m == pytest.approx(0.0, abs=1e-14)
+    assert seg.max_lag_error_m_s < 1e-12
+
+
+def test_kalico_corner_jerk_limit_slope_short_leg_and_extrusion_eligibility():
+    kin = KinematicsSpec(
+        max_accel_mm_s2=80000., max_z_accel_mm_s2=80000.,
+        corner_spline_tolerance_mm=.015,
+    )
+
+    def blend(job: str):
+        return plan_moves(parse_gcode("M83\n" + job), kin).corner_blends[1]
+
+    corner = blend("G1 X20 F6000\nG1 Y20")
+    trim = 3.0 * .015 * math.sqrt(2.0)
+    jerk_cap = ((80000. / .002) * trim**2 / math.sqrt(2.0)) ** (1 / 3)
+    assert corner.trim_mm == pytest.approx(trim)
+    assert corner.v_c_mm_s == pytest.approx(jerk_cap)
+    assert np.linalg.norm(corner.j1_mm_s3) == pytest.approx(80000. / .002)
+    assert blend("G1 X20 Z.5 F6000\nG1 Y20 Z1") is not None
+    assert blend("G1 X20 Z1.5 F6000\nG1 Y20 Z2") is None
+    assert blend("G1 X.0002 F6000\nG1 Y20") is None
+    assert blend("G1 X20 F50\nG1 Y20") is None
+    assert blend("G1 X20 E-.1 F6000\nG1 Y20 E-.1") is None
+    assert blend("G1 X20 E.8 F6000\nG1 Y20") is None
+    # 1 mm/s default allowable instantaneous E speed change, delta ratio .04
+    assert blend("G1 X20 E.8 F6000\nG1 Y20 E1.6").v_c_mm_s == pytest.approx(25.)
+
+
+@pytest.mark.parametrize("jerk,tolerance", [(0., 0.), (8e7, 0.), (0., .015), (8e7, .015)])
+def test_native_material_balance_on_short_ramps_and_chained_blends(jerk, tolerance):
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "monolith_awd_servo_48v_300.yaml")
+    spec.kinematics.max_jerk_mm_s3 = jerk
+    spec.kinematics.corner_spline_tolerance_mm = tolerance
+    asm = build_assembly(spec, panel_mesh_n=2)
+    modal = solve_modal_fea(asm)
+    kin = analyze_kinematics(asm)
+    thermal = simulate_hotend_thermal(spec, filament_id="pla")
+    jobs = [
+        "G1 X5 E.2 F12000\nG1 X10 E.2 F3000",
+        "G1 X1 E.04 F12000\nG1 Y1 E.04",
+        "G1 X.1 E.004 F12000\nG1 Y.1 E.006\nG1 X.2 E.003\n"
+        "SET_PRESSURE_ADVANCE ADVANCE=0\nG1 Y1 E.036\n"
+        "G1 E-.8 F2400\nG4 P12\nG0 X3\nG1 E.8\n"
+        "SET_PRESSURE_ADVANCE ADVANCE=0.05\nG1 X3.02 E.001 F12000\nG1 Y1.05 E.002\nG4 P3",
+    ]
+    for job in jobs:
+        gcode = "M83\nSET_PRESSURE_ADVANCE ADVANCE=0.03\n" + job
+        report = simulate_gcode(gcode, asm, modal, kin, thermal, minimum_cruise_ratio=.2)
+        accounted = (
+            report.pa_deposited_volume_mm3 + report.pa_ooze_volume_mm3
+            + report.pa_residual_stored_volume_mm3
+        )
+        assert report.pa_net_commanded_volume_mm3 > 0.0
+        assert accounted == pytest.approx(report.pa_net_commanded_volume_mm3, abs=1e-10)
 
 
 @pytest.mark.parametrize("filament_id", ["pla", "petg", "tpu_95a"])

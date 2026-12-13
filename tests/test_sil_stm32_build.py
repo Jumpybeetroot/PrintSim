@@ -1,6 +1,6 @@
-"""Tests for STM32H723 ARM firmware cross-compile, SRAM footprint, and TIM6 25 kHz cycle audit.
+"""Tests for STM32H723 ARM firmware cross-compile, SRAM footprint, and TIM6 1 kHz cycle audit.
 
-Deterministic TIM6 25 kHz cycle-budget, C-ABI struct-size, `arm-none-eabi-size`
+Deterministic TIM6 1 kHz cycle-budget, C-ABI struct-size, `arm-none-eabi-size`
 parser, and GitHub Actions workflow YAML checks always run on CI. Tests that compile
 Kalico's real `src/tmc4671_sync.c` or invoke `arm-none-eabi-gcc` use `OSError`-safe
 availability skip guards.
@@ -18,7 +18,6 @@ from printsim.sil.stm32_build_check import (
     MAX_SYNC_STRUCT_SRAM_BYTES,
     MAX_TIM6_ISR_CPU_UTIL_PCT,
     STM32H723_CLOCK_HZ,
-    TIM6_CYCLE_BUDGET_25KHZ,
     TIM6_TARGET_RATE_HZ,
     IsrCycleModelParams,
     audit_tmc4671_sync_compile,
@@ -53,20 +52,20 @@ _REQUIRES_KALICO_AND_ARM_GCC = pytest.mark.skipif(
 
 
 # ---------------------------------------------------------------------------
-# 1. Deterministic TIM6 25 kHz @ 480 MHz ISR Cycle Budget Checks (Always CI)
+# 1. Deterministic TIM6 1 kHz @ 520 MHz ISR Cycle Budget Checks (Always CI)
 # ---------------------------------------------------------------------------
 
 
-def test_tim6_25khz_cycle_budget_within_20pct_on_stm32h723() -> None:
-    """Verify STM32H723 @ 480 MHz has 19,200 cycles/tick and all sync modes stay < 20% CPU."""
+def test_tim6_1khz_cycle_budget_within_20pct_on_stm32h723() -> None:
+    """Verify STM32H723 @ 520 MHz has 520,000 cycles/tick and all sync modes stay < 20% CPU."""
     report = compute_tim6_cycle_budget()
 
-    assert report.clock_hz == STM32H723_CLOCK_HZ == 480_000_000
-    assert report.isr_rate_hz == TIM6_TARGET_RATE_HZ == 25_000
-    assert report.tick_period_us == pytest.approx(40.0)
-    assert report.cycle_budget_per_tick == TIM6_CYCLE_BUDGET_25KHZ == 19_200
+    assert report.clock_hz == STM32H723_CLOCK_HZ == 520_000_000
+    assert report.isr_rate_hz == TIM6_TARGET_RATE_HZ == 1_000
+    assert report.tick_period_us == pytest.approx(1000.0)
+    assert report.cycle_budget_per_tick == 520_000
     assert report.max_cpu_utilization_pct == pytest.approx(MAX_TIM6_ISR_CPU_UTIL_PCT)
-    assert report.max_allowed_cycles == 3_840
+    assert report.max_allowed_cycles == 104_000
     assert report.within_budget is True
     assert report.worst_case_cpu_utilization_pct < 20.0
     assert report.worst_case_cycles < report.max_allowed_cycles
@@ -83,19 +82,22 @@ def test_tim6_25khz_cycle_budget_within_20pct_on_stm32h723() -> None:
         assert mode.raw_total_cycles < mode.margined_total_cycles
         assert mode.isr_duration_us < report.tick_period_us * 0.20
 
-    # Blocking SPI at 8 MHz would exceed the 40 us 25 kHz budget (> 100% CPU),
-    # demonstrating quantitatively why SPI DMA is required on STM32H723.
     eq_mode = report.modes["position_equalizer_ff_table"]
     assert eq_mode.spi_frames_worst_case == 11
-    assert eq_mode.blocking_spi_cpu_utilization_pct > 100.0
+    assert eq_mode.spi_wire_time_us == pytest.approx(11 * 40 / 4.0625 + 3, abs=0.001)
+    assert eq_mode.blocking_spi_cpu_utilization_pct > 11
+    for hz, spi in [(10_000, 4_062_500), (25_000, 8_000_000)]:
+        bad = compute_tim6_cycle_budget(IsrCycleModelParams(isr_rate_hz=hz, spi_clock_hz=spi))
+        assert not bad.within_budget
+        assert bad.modes["position_equalizer_ff_table"].spi_wire_time_us > bad.tick_period_us
     assert eq_mode.cpu_utilization_pct < 20.0
 
 
 def test_tim6_cycle_budget_monotonicity_and_overrun_detection() -> None:
     """Cycle utilization scales monotonically with rate/clock and flags budget overruns."""
     base = compute_tim6_cycle_budget()
-    faster_clock = compute_tim6_cycle_budget(IsrCycleModelParams(clock_hz=520_000_000))
-    slower_rate = compute_tim6_cycle_budget(IsrCycleModelParams(isr_rate_hz=10_000))
+    faster_clock = compute_tim6_cycle_budget(IsrCycleModelParams(clock_hz=540_000_000))
+    slower_rate = compute_tim6_cycle_budget(IsrCycleModelParams(isr_rate_hz=500))
     overrun_rate = compute_tim6_cycle_budget(IsrCycleModelParams(isr_rate_hz=60_000))
 
     assert faster_clock.worst_case_cpu_utilization_pct < base.worst_case_cpu_utilization_pct
@@ -198,7 +200,7 @@ def test_audit_analytical_fallback_and_cli_when_kalico_absent(
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["all_checks_passed"] is True
-    assert payload["cycle_budget"]["cycle_budget_per_tick"] == 19_200
+    assert payload["cycle_budget"]["cycle_budget_per_tick"] == 520_000
 
     rc_req = main(["--kalico-repo", str(missing), "--require-kalico"])
     assert rc_req == 2

@@ -180,13 +180,16 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
         include_belt_stress=True,
         include_fleet_stress=False,
         include_mpc_lookahead=True,
-        dt_plant_s=1.0 / 5_000.0,
         report_html_path=html_out,
     )
+    # Sub-micron comparisons need the production 25 kHz motor loop. The
+    # separate four-printer stress screen still exercises 5 kHz replay.
+    assert report.to_dict()["corpus_dt_s"] == pytest.approx(1.0 / 25_000)
     assert html_out.is_file()
     html_text = html_out.read_text(encoding="utf-8")
     assert "Kalico Motion-Planner A/B SIL Bench" in html_text
     assert "Workstream 4B, 4D &amp; Track 5A/5C Pareto Verification" in html_text
+    assert "40 µs" in html_text
     assert "Track 5A" in html_text
     assert "Track 5C" in html_text
 

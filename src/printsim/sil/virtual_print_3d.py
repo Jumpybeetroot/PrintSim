@@ -1047,7 +1047,7 @@ def _extract_continuous_runs(
             u_in_x = xc_s[ci] - xc_s[i_pre]
             u_in_y = yc_s[ci] - yc_s[i_pre]
             u_out_x = xc_s[i_post] - xc_s[ci]
-            u_out_y = yc_s[i_post] - xc_s[ci]
+            u_out_y = yc_s[i_post] - yc_s[ci]
             n_in = max(math.hypot(u_in_x, u_in_y), 1e-9)
             n_out = max(math.hypot(u_out_x, u_out_y), 1e-9)
             u_in_x, u_in_y = u_in_x / n_in, u_in_y / n_in
@@ -1188,12 +1188,15 @@ def _evaluate_od_id_dimensional_metrology(
     outer_runs = [
         r for r in runs if r.feature.lower() in ("outer_wall", "default") and (r.is_closed or len(r.s_mm) >= 12)
     ]
-    if not outer_runs:
-        outer_runs = [r for r in runs if r.is_closed] or list(runs)
+    # A seam can stop short under pressure relief while both spans are
+    # measurable. Do not infer a two-axis dimension from a single line.
+    outer_runs = [r for r in outer_runs if min(np.ptp(r.x_cmd_mm), np.ptp(r.y_cmd_mm)) > cfg.line_width_mm]
 
     hole_runs = [
         r for r in runs if r.feature.lower() in ("hole", "inner_hole", "id_hole")
     ]
+    if traj.nominal_id_hole_mm is not None:
+        hole_runs = [r for r in hole_runs if r.is_closed]
     if not hole_runs:
         # Auto-detect closed inner loops strictly contained inside the outer bounding box
         if outer_runs:
@@ -1228,14 +1231,11 @@ def _evaluate_od_id_dimensional_metrology(
             od_meas_vals.append(0.5 * (sx_act + sy_act))
         od_nom = float(traj.nominal_od_mm) if traj.nominal_od_mm is not None else float(np.mean(od_nom_vals))
         od_meas = float(np.mean(od_meas_vals))
-        if traj.nominal_od_mm is not None and od_nom_vals:
-            # Preserve exact delta from commanded reference if user specified explicit CAD OD
-            od_meas = od_nom + (float(np.mean(od_meas_vals)) - float(np.mean(od_nom_vals)))
         od_err_um = (od_meas - od_nom) * 1000.0
     else:
         od_nom = float(traj.nominal_od_mm or 0.0)
-        od_meas = od_nom
-        od_err_um = 0.0
+        od_meas = 0.0
+        od_err_um = -1000.0 * od_nom
 
     # Measure ID hole (inner clearance diameter = centerline diameter minus full bead width)
     if hole_runs:
@@ -1254,15 +1254,15 @@ def _evaluate_od_id_dimensional_metrology(
             id_meas_vals.append(d_act)
         id_nom = float(traj.nominal_id_hole_mm) if traj.nominal_id_hole_mm is not None else float(np.mean(id_nom_vals))
         id_meas = float(np.mean(id_meas_vals))
-        if traj.nominal_id_hole_mm is not None and id_nom_vals:
-            id_meas = id_nom + (float(np.mean(id_meas_vals)) - float(np.mean(id_nom_vals)))
         id_err_um = (id_meas - id_nom) * 1000.0
     else:
         id_nom = float(traj.nominal_id_hole_mm or 0.0)
-        id_meas = id_nom
-        id_err_um = 0.0
+        id_meas = 0.0
+        id_err_um = -1000.0 * id_nom
 
     return {
+        "has_outer": bool(outer_runs),
+        "has_hole": bool(hole_runs),
         "od_nominal_mm": od_nom,
         "od_measured_mm": od_meas,
         "od_error_um": od_err_um,
@@ -1776,6 +1776,7 @@ def _build_metrology_scorecard(
     run_stats: dict[str, Any],
     cfg: VirtualPrint3DConfig,
     thresholds: MetrologyThresholds,
+    has_deposition: bool,
 ) -> VirtualMetrologyScorecard:
     """Assemble all 7 virtual metrology categories, pass/fail gates, and aggregate score."""
     dim = _evaluate_od_id_dimensional_metrology(runs, traj, cfg)
@@ -1832,7 +1833,27 @@ def _build_metrology_scorecard(
 
     gates: list[MetrologyGate] = []
     score_terms: list[float] = []
+    # Absent features are not zero-error observations. A specified dimension
+    # makes its feature mandatory, even with very permissive error thresholds.
+    required = {"od_abs_error_um": traj.nominal_od_mm is not None,
+                "id_hole_abs_error_um": traj.nominal_id_hole_mm is not None}
+    available = {
+        "od_abs_error_um": dim["has_outer"],
+        "id_hole_abs_error_um": dim["has_hole"],
+        "corner_": run_stats["corner_count"],
+        "ringing_": run_stats["corner_count"],
+        "z_seam_": run_stats["z_seam_count"],
+        "overhang_": bool(ovh_droops),
+        "retraction_": ooze["retraction_travel_count"],
+    }
     for name, key, val, lim, unit in gate_specs:
+        if not has_deposition:
+            break
+        if any(key.startswith(prefix) and not present for prefix, present in available.items()):
+            if required.get(key):
+                gates.append(MetrologyGate(name + " (missing)", key, val, lim, unit, False, -100.0))
+                score_terms.append(0.0)
+            continue
         lim_safe = max(float(lim), 1e-9)
         passed = float(val) <= lim_safe
         margin_pct = 100.0 * (lim_safe - float(val)) / lim_safe
@@ -1855,8 +1876,10 @@ def _build_metrology_scorecard(
             term = max(0.0, 70.0 * (1.0 - (ratio - 1.0) / 1.5))
         score_terms.append(term)
 
+    if not has_deposition:
+        gates.append(MetrologyGate("No measurable deposition", "missing_deposition", 1, 0, "count", False, -100.0))
     failed = [g.metric_key for g in gates if not g.passed]
-    overall_score = float(np.mean(score_terms)) if score_terms else 100.0
+    overall_score = float(np.mean(score_terms)) if score_terms else 0.0
 
     return VirtualMetrologyScorecard(
         od_nominal_mm=dim["od_nominal_mm"],
@@ -1940,7 +1963,8 @@ def build_virtual_print_3d_from_trajectory(
         cfg,
         q_act_override_mm3_s=trajectory.q_act_mm3_s,
     )
-    _ = q_act_mm3_s
+    deposited = np.where(trajectory.is_travel, 0.0, np.maximum(q_act_mm3_s, 0.0))
+    deposited_volume_mm3 = float(np.dot(deposited[1:], np.diff(trajectory.t_s)))
 
     cpap_duty = (
         np.clip(trajectory.cpap_duty, 0.0, 1.0)
@@ -1988,6 +2012,7 @@ def build_virtual_print_3d_from_trajectory(
         run_stats,
         cfg,
         thresh,
+        has_deposition=mesh.triangle_count > 0 and deposited_volume_mm3 > 0.0,
     )
 
     # Compact per-layer summaries
@@ -2250,16 +2275,6 @@ def build_virtual_print_3d_from_wire(
     ya = wire_result.y_act_mm[::stride].astype(np.float64) + oy
     n = len(t_s)
 
-    z0 = cfg.layer_height_mm if z_offset_mm is None else float(z_offset_mm)
-    if wire_result.z_cmd_mm is not None and len(wire_result.z_cmd_mm) == n_orig:
-        zc = wire_result.z_cmd_mm[::stride].astype(np.float64) + z0
-        za = zc.copy()
-        layer_idx = np.maximum(0, np.round((zc - z0) / max(cfg.layer_height_mm, 1e-4)).astype(np.int32))
-    else:
-        zc = np.full(n, z0, dtype=np.float64)
-        za = np.full(n, z0, dtype=np.float64)
-        layer_idx = np.zeros(n, dtype=np.int32)
-
     dt_step = np.diff(t_s, prepend=t_s[0])
     pos_dt = dt_step[dt_step > 1e-9]
     dt_med = float(np.median(pos_dt)) if len(pos_dt) > 0 else 2e-4
@@ -2274,6 +2289,26 @@ def build_virtual_print_3d_from_wire(
         e_vel_signed = np.diff(e_sub, prepend=e_sub[0]) / dt_step
     elif wire_result.e_vel_mm_s is not None and len(wire_result.e_vel_mm_s) == n_orig:
         e_vel_signed = wire_result.e_vel_mm_s[::stride].astype(np.float64)
+
+    z0 = cfg.layer_height_mm if z_offset_mm is None else float(z_offset_mm)
+    if wire_result.z_cmd_mm is not None and len(wire_result.z_cmd_mm) == n_orig:
+        zc_raw = wire_result.z_cmd_mm[::stride].astype(np.float64)
+        z_shift = 0.0
+        if z_offset_mm is None and e_vel_signed is not None:
+            active_e = (e_vel_signed > 0.05) & (v_xy_act_est > 0.5)
+            if np.any(active_e):
+                z_active_min = float(np.min(zc_raw[active_e]))
+                if z_active_min < -0.05:
+                    # G28 homing accumulated a negative wire-step Z offset
+                    # because host set_position(0) does not zero wire steps.
+                    z_shift = -z_active_min
+        zc = zc_raw + z_shift + z0
+        za = zc.copy()
+        layer_idx = np.maximum(0, np.round((zc - z0) / max(cfg.layer_height_mm, 1e-4)).astype(np.int32))
+    else:
+        zc = np.full(n, z0, dtype=np.float64)
+        za = np.full(n, z0, dtype=np.float64)
+        layer_idx = np.zeros(n, dtype=np.int32)
 
     if e_vel_signed is not None:
         # Track physical retraction backlash deficit (mm) along the entire wire stream so
@@ -2302,8 +2337,8 @@ def build_virtual_print_3d_from_wire(
             0.0,
         )
     else:
-        v_xy = np.hypot(np.gradient(xc) / dt_g, np.gradient(yc) / dt_g) if n > 1 else np.zeros(n)
-        q_cmd = np.where(v_xy > 2.0, v_xy * cfg.line_width_mm * cfg.layer_height_mm, 0.0)
+        # A position trace alone has no evidence of extrusion.
+        q_cmd = np.zeros(n, dtype=np.float64)
         is_retract = np.zeros(n, dtype=bool)
         is_unretract = np.zeros(n, dtype=bool)
 
@@ -2318,9 +2353,9 @@ def build_virtual_print_3d_from_wire(
         else None
     )
     is_travel = (q_cmd <= 0.05) | (v_xy_act_est < 1.5) | is_retract | is_unretract
-    # Bridge PA corner-braking dips (< 120 ms, no stationary retraction/unretraction, same layer, < 6.0 mm gap)
-    # so continuous perimeters neither fracture nor drop negative PA relief velocity at corners!
-    if n > 4:
+    # A short motor stop or reversal can be either travel or pressure relief.
+    # Restore the latter only along a known continuous extrusion path.
+    if nominal_segments and n > 4:
         max_gap_pts = max(1, int(round(0.120 / max(dt_med, 1e-5))))
         i = 0
         while i < n:
@@ -2338,7 +2373,13 @@ def build_virtual_print_3d_from_wire(
                     and float(np.min(v_xy_act_est[i:j])) >= 0.5
                     and math.hypot(float(xa[j] - xa[i - 1]), float(ya[j] - ya[i - 1])) < 6.0
                 ):
-                    is_travel[i:j] = False
+                    same_layer = [s for s in nominal_segments if abs(s[4] - zc[i]) < cfg.layer_height_mm / 2]
+                    if same_layer:
+                        px, py, _ = _project_points_to_nominal_segments(
+                            xc[i:j], yc[i:j], zc[i:j], np.zeros(j - i, dtype=bool), same_layer,
+                        )
+                        if np.all(np.hypot(px - xc[i:j], py - yc[i:j]) <= cfg.line_width_mm):
+                            is_travel[i:j] = False
                 i = j
             else:
                 i += 1
@@ -2677,8 +2718,9 @@ def generate_calibration_coupon_gcode(
     exact ``SET_KINEMATIC_POSITION`` starting coordinate used by Kalico batch mode.
     """
     cx, cy = float(center_xy_mm[0]), float(center_xy_mm[1])
-    half_od = 0.5 * float(od_square_mm)
-    r_hole = 0.5 * float(id_hole_diameter_mm)
+    # The CAD dimensions describe bead edges, while G-code follows its center.
+    half_od = 0.5 * (od_square_mm - line_width_mm)
+    r_hole = 0.5 * (id_hole_diameter_mm + line_width_mm)
     a_fil = 0.25 * math.pi * (float(filament_diameter_mm) ** 2)
     e_per_mm = (float(line_width_mm) * float(layer_height_mm)) / max(a_fil, 1e-6)
     f_print = float(feed_mm_s) * 60.0
@@ -2796,7 +2838,7 @@ def run_live_klippy_virtual_print_3d(
     PrintSim's 25 kHz multiphysics plant, and build a full 3D deposited-bead metrology result.
     """
     from .kalico_bridge import resolve_kalico_repo
-    from .klippy_batch import generate_dual_ouroboros_batch_cfg
+    from .klippy_batch import batch_geometry_kwargs, generate_dual_ouroboros_batch_cfg
     from .plant import PlantParams
     from .wire_to_plant import WirePlantConfig, replay_klippy_batch_to_plant
 
@@ -2820,6 +2862,7 @@ def run_live_klippy_virtual_print_3d(
             center_xy_mm=center_xy,
             line_width_mm=line_width_mm,
             use_feature_tags=(cfg_text is None),
+            filament_diameter_mm=(config or spec.toolhead.extruder).filament_diameter_mm,
         )
     else:
         nom_od = None
@@ -2833,17 +2876,15 @@ def run_live_klippy_virtual_print_3d(
     if config is not None:
         vp_cfg = dataclasses.replace(config)
     else:
-        ext_spec = getattr(spec, "extruder", None)
-        ext_type = str(getattr(ext_spec, "drive_type", getattr(ext_spec, "type", "direct"))).lower()
-        bowden_len = (
-            float(getattr(ext_spec, "bowden_length_mm", 450.0) or 450.0)
-            if "bowden" in ext_type
-            else 65.0
-        )
+        ext_spec = spec.toolhead.extruder
+        bowden_len = ext_spec.filament_path_length_mm
+        if ext_spec.type == "bowden":
+            bowden_len += ext_spec.bowden_tube_length_mm
         vp_cfg = VirtualPrint3DConfig(
             line_width_mm=float(line_width_mm),
             layer_height_mm=float(layer_height_mm),
             bowden_length_mm=bowden_len,
+            filament_diameter_mm=ext_spec.filament_diameter_mm,
             # Real klippy.py wire e_vel already carries Kalico's live kin_extruder.c PA;
             # avoid double-applying synthetic PA on top of real firmware PA.
             pa_mode="none",
@@ -2855,12 +2896,23 @@ def run_live_klippy_virtual_print_3d(
         v_lim = float(spec.kinematics.max_velocity_mm_s)
         scv = float(scv_mm_s or spec.kinematics.square_corner_velocity_mm_s)
         sh_y = shaper_type_y or shaper_type_x
-        fx_center = params.sample_spatial_freq_hz(center_xy[0], center_xy[1], "x")
-        fy_center = params.sample_spatial_freq_hz(center_xy[0], center_xy[1], "y")
+        # The inverse-model smoothers cancel a fixed-shaft spring. The
+        # workspace map supplies relative variation around that frequency.
+        def local_frequency(px: float, py: float, axis: str) -> float:
+            freq = params.sample_spatial_freq_hz(px, py, axis)
+            shaper = shaper_type_x if axis == "x" else sh_y
+            locked = getattr(params, f"locked_rotor_{axis}_hz", None)
+            if (spec.kinematics.drive_type == "foc_servo" and locked
+                    and shaper.startswith("smooth_flatness")):
+                freq *= locked / getattr(params, f"f_{axis}_hz")
+            return freq
+
+        fx_center = local_frequency(*center_xy, "x")
+        fy_center = local_frequency(*center_xy, "y")
         bm_pts_x = [0.15 * bx_mm, 0.5 * bx_mm, 0.85 * bx_mm]
         bm_pts_y = [0.15 * by_mm, 0.5 * by_mm, 0.85 * by_mm]
-        bm_grid_x = [[params.sample_spatial_freq_hz(px, py, "x") for px in bm_pts_x] for py in bm_pts_y]
-        bm_grid_y = [[params.sample_spatial_freq_hz(px, py, "y") for px in bm_pts_x] for py in bm_pts_y]
+        bm_grid_x = [[local_frequency(px, py, "x") for px in bm_pts_x] for py in bm_pts_y]
+        bm_grid_y = [[local_frequency(px, py, "y") for px in bm_pts_x] for py in bm_pts_y]
         # Calibrate Kalico PA model directly against the printer's physical filament compliance
         # & shear-thinning melt rheology (same physics model used by the 3D viscoelastic plant).
         a_fil_mm2 = 0.25 * math.pi * (vp_cfg.filament_diameter_mm ** 2)
@@ -2901,6 +2953,7 @@ def run_live_klippy_virtual_print_3d(
             else:
                 pa_lin_adv = float(k_lin)
         cfg_text = generate_dual_ouroboros_batch_cfg(
+            **batch_geometry_kwargs(spec),
             f_x_hz=fx_center,
             f_y_hz=fy_center,
             max_x_accel_mm_s2=a_lim,
@@ -2949,10 +3002,12 @@ def run_live_klippy_virtual_print_3d(
         bed_origin_xy_mm=(float(origin_xyz[0]), float(origin_xyz[1])),
     )
     resolved_plant_mode = str(plant_mode or "auto").strip().lower()
+    if resolved_plant_mode == "stepper":
+        resolved_plant_mode = "open_loop_stepper"
     if resolved_plant_mode == "auto":
-        drv = str(getattr(getattr(spec, "electronics", None), "stepper_driver", "") or "").lower()
-        is_foc_spec = "tmc4671" in drv or "foc" in drv or "ouroboros" in str(getattr(spec, "name", "")).lower()
-        resolved_plant_mode = "foc" if is_foc_spec else "open_loop_stepper"
+        resolved_plant_mode = "foc" if spec.kinematics.drive_type == "foc_servo" else "open_loop_stepper"
+    if resolved_plant_mode not in ("foc", "open_loop_stepper"):
+        raise ValueError(f"Unsupported plant mode {plant_mode!r}")
     wire_res = replay_klippy_batch_to_plant(
         repo,
         cfg_text,
@@ -2967,11 +3022,13 @@ def run_live_klippy_virtual_print_3d(
         tail = wire_res.extra.get("klippy_log_tail", "")
         raise RuntimeError(f"Live klippy.py batch failed: {errs}\n{tail}")
 
+    wire_res.extra["foc_host_table_ff"] = False
+    wire_res.extra["feedforward_source"] = "not_requested" if not enable_foc_host_table_ff else "unavailable"
     if enable_foc_host_table_ff and resolved_plant_mode == "foc" and len(wire_res.t_s) >= 4:
         import importlib.util
 
-        from .plant import simulate_2d_coupled_plant
-        from .wire_to_plant import _build_spatial_fea_series
+        from .plant import _axis_steps, drive_motor_pair
+        from .wire_to_plant import _build_spatial_fea_series, _motion_metrics
 
         ff_mod_path = repo / "klippy" / "extras" / "tmc4671_ff_table.py"
         if ff_mod_path.is_file():
@@ -2994,22 +3051,25 @@ def run_live_klippy_virtual_print_3d(
                 r_p = params.pulley_radius_m
                 kt = params.kt_peak_nm_per_a
                 m_rot = params.rotor_inertia_kg_m2 / (r_p * r_p)
-                pl_x = PlannedLoad(params.f_x_hz, params.zeta_x)
-                pl_y = PlannedLoad(params.f_y_hz, params.zeta_y)
+                corexy = spec.architecture == "corexy"
+                share = 1.0 / ((2 if corexy else 1) * params.motors_per_belt)
+                pl_x = PlannedLoad(params.locked_rotor_x_hz or params.f_x_hz, params.zeta_x)
+                pl_y = PlannedLoad(params.locked_rotor_y_hz or params.f_y_hz, params.zeta_y)
                 iq_x_1k = np.zeros_like(t_1k)
                 iq_y_1k = np.zeros_like(t_1k)
                 for k_idx in range(len(t_1k)):
                     dt_k = float(t_1k[k_idx] - t_1k[k_idx - 1]) if k_idx > 0 else dt_ff
                     pl_x.advance(float(ax_1k[k_idx]), dt_k)
                     pl_y.advance(float(ay_1k[k_idx]), dt_k)
-                    f_drag_x = 0.5 * params.rail_friction_n * math.tanh(
+                    # Synthetic uniform load sharing across the configured drives.
+                    f_drag_x = share * params.rail_friction_n * math.tanh(
                         float(vx_1k[k_idx]) / max(params.rail_friction_v0_m_s, 1e-4)
                     )
-                    f_drag_y = 0.5 * params.rail_friction_n * math.tanh(
+                    f_drag_y = share * params.rail_friction_n * math.tanh(
                         float(vy_1k[k_idx]) / max(params.rail_friction_v0_m_s, 1e-4)
                     )
-                    fx_m = m_rot * float(ax_1k[k_idx]) + 0.5 * params.m_x_kg * pl_x.accel() + f_drag_x
-                    fy_m = m_rot * float(ay_1k[k_idx]) + 0.5 * params.m_y_kg * pl_y.accel() + f_drag_y
+                    fx_m = m_rot * float(ax_1k[k_idx]) + share * params.m_x_kg * pl_x.accel() + f_drag_x
+                    fy_m = m_rot * float(ay_1k[k_idx]) + share * params.m_y_kg * pl_y.accel() + f_drag_y
                     iq_x_1k[k_idx] = fx_m * r_p / kt
                     iq_y_1k[k_idx] = fy_m * r_p / kt
                 vx_25k = np.interp(t_s, t_1k, vx_1k) * 1e3
@@ -3019,22 +3079,39 @@ def run_live_klippy_virtual_print_3d(
                 fsx, fsy = _build_spatial_fea_series(
                     params, wire_res.x_cmd_mm, wire_res.y_cmd_mm, (origin_xyz[0], origin_xyz[1])
                 )
-                sx = simulate_2d_coupled_plant(
+                x_steps = _axis_steps(
                     params, t_s, t_s, wire_res.x_cmd_mm, vx_25k, iq_x_25k,
                     wire_res.x_cmd_mm, vx_25k, iq_x_25k,
-                    axis="x", include_frame_mode=bool(include_frame_mode), freq_scale_series=fsx,
+                    axis="x", corexy=corexy, include_frame_mode=bool(include_frame_mode), freq_scale_series=fsx,
                 )
-                sy = simulate_2d_coupled_plant(
+                y_steps = _axis_steps(
                     params, t_s, t_s, wire_res.y_cmd_mm, vy_25k, iq_y_25k,
                     wire_res.y_cmd_mm, vy_25k, iq_y_25k,
-                    axis="y", include_frame_mode=bool(include_frame_mode), freq_scale_series=fsy,
+                    axis="y", corexy=corexy, seed=43, include_frame_mode=bool(include_frame_mode), freq_scale_series=fsy,
+                )
+                sx, sy, electrical = drive_motor_pair(params, x_steps, y_steps, corexy=corexy)
+                extra = dict(wire_res.extra, **electrical, foc_host_table_ff=True,
+                             velocity_reference="modeled_planned_load",
+                             offset_source="modeled_planned_load_no_host_queue",
+                             feedforward_source="modeled_planned_load_no_host_queue",
+                             peak_frame_mode_um=max(sx.peak_frame_mode_um, sy.peak_frame_mode_um))
+                motion = _motion_metrics(
+                    t_s, wire_res.x_cmd_mm, wire_res.y_cmd_mm, sx.x_load_mm, sy.y_load_mm,
+                    wire_res.e_vel_mm_s, wcfg, extra,
                 )
                 wire_res = dataclasses.replace(
                     wire_res,
+                    **motion,
+                    extra=extra,
+                    passed=(electrical["electrically_feasible"] and wire_res.step_timing.passed
+                            and wire_res.corexy_sync.sync_ok
+                            and wire_res.tmc_ff.monotonic and wire_res.missed_steps == 0
+                            and math.isfinite(motion["max_contour_err_um"])
+                            and math.isfinite(motion["peak_tracking_lag_um"])),
                     x_act_mm=sx.x_load_mm,
                     y_act_mm=sy.y_load_mm,
-                    peak_iq_a=max(sx.peak_iq_a, sy.peak_iq_a),
-                    peak_vq_v=max(sx.peak_vq_v, sy.peak_vq_v),
+                    peak_iq_a=electrical["peak_motor_iq_a"],
+                    peak_vq_v=electrical["peak_requested_vq_v"],
                 )
 
     vp_res = build_virtual_print_3d_from_wire(
@@ -3050,6 +3127,8 @@ def run_live_klippy_virtual_print_3d(
         nominal_id_hole_mm=nom_id,
     )
     vp_res.source = f"live_klippy:{shaper_type_x}:{resolved_plant_mode}"
+    if enable_foc_host_table_ff:
+        vp_res.source += f":ff={wire_res.extra['feedforward_source']}"
     return vp_res, wire_res
 
 

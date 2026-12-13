@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from collections.abc import Generator
 from typing import Any
 
 import numpy as np
@@ -41,7 +42,7 @@ class PlantParams:
     kt_peak_nm_per_a: float = 0.1556
     r_phase_ohm: float = 0.78
     l_phase_h: float = 1.6e-3
-    i_peak_max_a: float = 3.54
+    i_peak_max_a: float = 3.5
     v_bus_usable_v: float = 44.2
     encoder_counts_per_rev: int = 4000  # 1,000-line x 4 quadrature = 10 um/cnt
     foc_vel_bw_hz: float = SIL_FOC_DEFAULT_VEL_BW_HZ
@@ -67,6 +68,10 @@ class PlantParams:
     fea_freq_x_grid_hz: tuple[tuple[float, ...], ...] | None = None
     fea_freq_y_grid_hz: tuple[tuple[float, ...], ...] | None = None
     corexy_cross_coupling_gain: float = 0.0
+    # A dynamic rotor solver needs the spring with its shaft held fixed.
+    # f_x_hz/f_y_hz remain the coupled modal estimates used for shaper fits.
+    locked_rotor_x_hz: float | None = None
+    locked_rotor_y_hz: float | None = None
 
     def sample_spatial_freq_hz(self, x_mm: float, y_mm: float, axis: str) -> float:
         """Bilinearly interpolate 3D FEA local belt frequency ``f(x, y)`` (falls back to nominal)."""
@@ -213,7 +218,7 @@ class PlantParams:
             kt_peak_nm_per_a=kt_pk,
             r_phase_ohm=r_ph,
             l_phase_h=l_ph,
-            i_peak_max_a=i_pk,
+            i_peak_max_a=min(i_pk, 3.5),
             v_bus_usable_v=v_bus,
             foc_vel_bw_hz=foc_vel_bw,
             x_max_mm=bx_mm,
@@ -228,6 +233,10 @@ class PlantParams:
             fea_freq_x_grid_hz=fea_fx_grid,
             fea_freq_y_grid_hz=fea_fy_grid,
             corexy_cross_coupling_gain=cross_gain,
+            locked_rotor_x_hz=(math.sqrt(sx.locked_rotor_stiffness_n_m / m_x) / math.tau
+                               if getattr(sx, "locked_rotor_stiffness_n_m", 0) else None),
+            locked_rotor_y_hz=(math.sqrt(sy.locked_rotor_stiffness_n_m / m_y) / math.tau
+                               if getattr(sy, "locked_rotor_stiffness_n_m", 0) else None),
         )
 
 
@@ -287,6 +296,126 @@ def simulate_2d_coupled_plant(
     freq_scale_series: np.ndarray | None = None,
     cross_accel_m_s2: np.ndarray | None = None,
 ) -> SimResult:
+    """Legacy single-axis ideal current source, with no electrical feasibility claim."""
+    axis_state = _axis_steps(
+        params, t_grid, t_tab, x_mot_r_mm, v_ref_r_mm_s, iq_ff_r_a, x_mot_f_mm,
+        v_ref_f_mm_s, iq_ff_f_a, axis=axis, y_offset_mm=y_offset_mm, faults=faults,
+        seed=seed, include_frame_mode=include_frame_mode, freq_scale_series=freq_scale_series,
+        cross_accel_m_s2=cross_accel_m_s2, fixed_shaft_spring=False,
+    )
+    try:
+        while True:
+            next(axis_state)
+    except StopIteration as done:
+        return done.value
+
+
+_AxisSteps = Generator[tuple[float, float, float, float], tuple[float, float] | None, SimResult]
+
+
+def drive_motor_pair(
+    params: PlantParams, x_axis: _AxisSteps, y_axis: _AxisSteps, *, corexy: bool,
+) -> tuple[SimResult, SimResult, dict[str, Any]]:
+    """Advance both belt loads together, applying the motor limits before force.
+
+    Coordinates are X/Y in the load solver and A=X+Y, B=X-Y at each CoreXY
+    motor. Each winding follows the exact constant-voltage RL solution over
+    one tick with speed held fixed. The proportional current regulator is
+    tuned for 1200 Hz at the reference 1.6 mH winding, with back EMF and
+    resistive feedforward. This is a q-axis estimate, without field weakening.
+    """
+    dt, bus = params.dt_plant_s, params.v_bus_usable_v
+    r, inductance, limit = params.r_phase_ohm, params.l_phase_h, params.i_peak_max_a
+    if not all(math.isfinite(v) and v > 0 for v in (r, inductance, dt, bus, limit)):
+        raise ValueError("Invalid motor electrical parameters")
+    if params.motors_per_belt not in (1, 2):
+        raise ValueError("Expected one or two motors per belt")
+    alpha = -math.expm1(-r * dt / inductance)
+    gain = min(2 * math.pi * 1200.0 * 0.0016, r * (1.0 / alpha - 1.0))
+    emf_per_speed = params.kt_peak_nm_per_a / params.pulley_radius_m
+    current = [0.0] * 4
+    max_i = max_v = max_request = max_applied = 0.0
+    v_sat = i_sat = 0
+    run = [0] * 4
+    longest = 0
+
+    def winding(index: int, demand: float, speed: float) -> float:
+        nonlocal max_i, max_v, max_request, v_sat, i_sat, longest, max_applied
+        prev = current[index]
+        target = max(-limit, min(limit, demand))
+        emf = emf_per_speed * speed
+        voltage = emf + r * target + gain * (target - prev)
+        applied = max(-bus, min(bus, voltage))
+        actual = prev + alpha * ((applied - emf) / r - prev)
+        current[index] = max(-limit, min(limit, actual))
+        v_clip = abs(voltage) > bus
+        i_clip = abs(demand) > limit or abs(actual) > limit
+        run[index] = run[index] + 1 if v_clip or i_clip else 0
+        longest = max(longest, run[index])
+        v_sat += int(v_clip)
+        i_sat += int(i_clip)
+        max_i = max(max_i, abs(current[index]))
+        max_request = max(max_request, abs(demand))
+        max_v = max(max_v, abs(voltage))
+        max_applied = max(max_applied, abs(applied))
+        return current[index]
+
+    x, y = next(x_axis), next(y_axis)
+    while True:
+        ix, iy = [0.0, 0.0], [0.0, 0.0]
+        for end in range(params.motors_per_belt):
+            if corexy:
+                a = winding(2 * end, x[end] + y[end], x[2+end] + y[2+end])
+                b = winding(2 * end + 1, x[end] - y[end], x[2+end] - y[2+end])
+                ix[end], iy[end] = (a + b) / 2, (a - b) / 2
+            else:
+                ix[end] = winding(2 * end, x[end], x[2+end])
+                iy[end] = winding(2 * end + 1, y[end], y[2+end])
+        try:
+            x = x_axis.send((ix[0], ix[1]))
+        except StopIteration as end_x:
+            result_x = end_x.value
+            try:
+                y_axis.send((iy[0], iy[1]))
+            except StopIteration as end_y:
+                result_y = end_y.value
+                break
+            raise ValueError("Inconsistent plant clocks") from None
+        y = y_axis.send((iy[0], iy[1]))
+
+    return result_x, result_y, {
+        "spring_x_hz": params.locked_rotor_x_hz or params.f_x_hz,
+        "spring_y_hz": params.locked_rotor_y_hz or params.f_y_hz,
+        "motor_model": "q_axis_rl", "motors_per_belt": params.motors_per_belt,
+        "peak_motor_iq_a": max_i, "peak_requested_iq_a": max_request,
+        "peak_requested_vq_v": max_v, "peak_applied_vq_v": max_applied,
+        "voltage_limited_motor_ticks": v_sat, "current_limited_motor_ticks": i_sat,
+        "longest_saturation_s": longest * dt,
+        "electrically_feasible": not (i_sat or v_sat),
+    }
+
+
+def _axis_steps(
+    params: PlantParams,
+    t_grid: np.ndarray,
+    t_tab: np.ndarray,
+    x_mot_r_mm: np.ndarray,
+    v_ref_r_mm_s: np.ndarray,
+    iq_ff_r_a: np.ndarray,
+    x_mot_f_mm: np.ndarray,
+    v_ref_f_mm_s: np.ndarray,
+    iq_ff_f_a: np.ndarray,
+    *,
+    axis: str = "y",
+    y_offset_mm: float = 150.0,
+    faults: FaultConfig | None = None,
+    seed: int = 42,
+    include_frame_mode: bool = True,
+    freq_scale_series: np.ndarray | None = None,
+    cross_accel_m_s2: np.ndarray | None = None,
+    corexy: bool = True,
+    fixed_shaft_spring: bool = True,
+) -> _AxisSteps:
     """Run a 25 kHz coupled rear-pair + front-pair TMC4671 + Kelvin-Voigt belt plant.
 
     Simulates an entire CoreXY axis (default Y) with independent rear and front
@@ -304,13 +433,15 @@ def simulate_2d_coupled_plant(
 
     is_y = axis.lower() == "y"
     f_nom = params.f_y_hz if is_y else params.f_x_hz
+    if fixed_shaft_spring:
+        f_nom = (params.locked_rotor_y_hz if is_y else params.locked_rotor_x_hz) or f_nom
     zeta = params.zeta_y if is_y else params.zeta_x
     m_load = params.m_y_kg if is_y else params.m_x_kg
     f_true = f_nom * (1.0 + flt.df_frac)
     wn = 2.0 * math.pi * f_true
     k_tot = m_load * wn * wn
     c_tot = 2.0 * zeta * m_load * wn
-    w_r = float(flt.w_rear_true)
+    w_r = float(flt.w_rear_true) if params.motors_per_belt == 2 else 1.0
     w_f = 1.0 - w_r
     k_r0, k_f0 = w_r * k_tot, w_f * k_tot
     c_r0, c_f0 = w_r * c_tot, w_f * c_tot
@@ -337,7 +468,8 @@ def simulate_2d_coupled_plant(
     r_p = params.pulley_radius_m
     kt = params.kt_peak_nm_per_a
     m_rot_motor = params.rotor_inertia_kg_m2 / (r_p * r_p)
-    m_rot_pair = 2.0 * m_rot_motor  # 2 motors (A+B) per end (rear or front)
+    drives = 2.0 if corexy else 1.0
+    m_rot_pair = drives * m_rot_motor
     force_per_amp_motor = kt / r_p
 
     # Impedance-matched TMC4671 velocity/position cascade per motor
@@ -392,8 +524,14 @@ def simulate_2d_coupled_plant(
         iq_pid_r = kp_v * (v_cmd_r - vr) + noise_r
         iq_pid_f = kp_v * (v_cmd_f - vf) + noise_f
 
-        iq_r = max(-params.i_peak_max_a, min(params.i_peak_max_a, iqr_ff[i] + iq_pid_r))
-        iq_f = max(-params.i_peak_max_a, min(params.i_peak_max_a, iqf_ff[i] + iq_pid_f))
+        request_r = float(iqr_ff[i] + iq_pid_r)
+        request_f = float(iqf_ff[i] + iq_pid_f)
+        measured = yield request_r, request_f, float(vr), float(vf)
+        if measured is None:
+            iq_r = max(-params.i_peak_max_a, min(params.i_peak_max_a, request_r))
+            iq_f = max(-params.i_peak_max_a, min(params.i_peak_max_a, request_f))
+        else:
+            iq_r, iq_f = measured
 
         iq_r_hist[i] = iq_r
         iq_f_hist[i] = iq_f
@@ -437,19 +575,19 @@ def simulate_2d_coupled_plant(
 
         # Optional 50x/rev motor cogging disturbance + static AWD preload bias
         f_cog_r = (
-            2.0 * force_per_amp_motor * cog_a * math.sin(2.0 * math.pi * 50.0 * xr / rot_m)
+            drives * force_per_amp_motor * cog_a * math.sin(2.0 * math.pi * 50.0 * xr / rot_m)
             if cog_a != 0.0
             else 0.0
         )
         f_cog_f = (
-            2.0 * force_per_amp_motor * cog_a * math.sin(2.0 * math.pi * 50.0 * xf / rot_m)
+            drives * force_per_amp_motor * cog_a * math.sin(2.0 * math.pi * 50.0 * xf / rot_m)
             if cog_a != 0.0
             else 0.0
         )
-        f_bias_r = 2.0 * force_per_amp_motor * awd_bias_a
+        f_bias_r = drives * force_per_amp_motor * awd_bias_a
 
-        f_mot_r = 2.0 * force_per_amp_motor * iq_r - f_cog_r - f_bias_r
-        f_mot_f = 2.0 * force_per_amp_motor * iq_f - f_cog_f + f_bias_r
+        f_mot_r = drives * force_per_amp_motor * iq_r - f_cog_r - f_bias_r
+        f_mot_f = drives * force_per_amp_motor * iq_f - f_cog_f + f_bias_r
 
         f_cross = (m_load * float(cross_arr[i])) if use_cross else 0.0  # type: ignore[index]
 

@@ -291,7 +291,7 @@ def locate_kalico_repo(kalico_repo: str | pathlib.Path | None = None) -> pathlib
     repo_root = pathlib.Path(__file__).resolve().parents[3]
     candidates.append(repo_root.parent / "kalico")
 
-    for cand in candidates:
+    for cand in (candidates[:1] if kalico_repo is not None else candidates):
         if (
             _safe_is_dir(cand)
             and _safe_is_file(cand / "src" / "simulator" / "main.c")
@@ -318,7 +318,8 @@ def _load_msgproto_module(kalico_repo: pathlib.Path) -> Any:
     mp_path = kalico_repo / "klippy" / "msgproto.py"
     if not _safe_is_file(mp_path):
         raise FileNotFoundError(f"Kalico msgproto.py not found at {mp_path}")
-    mod_name = "_printsim_kalico_msgproto"
+    identity = hashlib.sha256(os.fsencode(mp_path.resolve()) + mp_path.read_bytes())
+    mod_name = "_printsim_kalico_msgproto_" + identity.hexdigest()
     cached = sys.modules.get(mod_name)
     if cached is not None:
         return cached
@@ -358,24 +359,25 @@ def _compute_source_fingerprint(
 ) -> str:
     h = hashlib.sha256()
     h.update(f"clock={clock_freq_hz};tim6={int(enable_tim6_emu)};plat={sys.platform}".encode())
-    watch_paths = [
-        kalico_repo / "Makefile",
-        kalico_repo / "src" / "Makefile",
-        kalico_repo / "src" / "sched.c",
-        kalico_repo / "src" / "stepper.c",
-        kalico_repo / "src" / "trsync.c",
-        kalico_repo / "src" / "spicmds.c",
-        kalico_repo / "src" / "adccmds.c",
-        kalico_repo / "src" / "tmc4671_sync.c",
-    ]
-    sim_dir = kalico_repo / "src" / "simulator"
-    if sim_dir.is_dir():
-        watch_paths.extend(sorted(p for p in sim_dir.iterdir() if p.is_file()))
-
-    for p in watch_paths:
+    # Include the checkout, full source/header tree, generator inputs and
+    # toolchain. A cached dictionary must describe the exact binary beside it.
+    h.update(os.fsencode(kalico_repo.resolve()))
+    for key in ("CC", "CFLAGS", "CPPFLAGS", "LDFLAGS", "CROSS_COMPILE"):
+        h.update(f"{key}={os.environ.get(key, '')}\0".encode())
+    for tool in ("cc", "gcc", "make"):
+        exe = shutil.which(tool)
+        if exe:
+            h.update(os.fsencode(exe))
+            h.update(subprocess.check_output([exe, "--version"], timeout=10))
+    paths = [kalico_repo / "Makefile", kalico_repo / "klippy/msgproto.py"]
+    for folder in ("src", "scripts", "lib/kconfig"):
+        paths.extend(p for p in (kalico_repo / folder).rglob("*")
+                     if p.suffix in (".c", ".h", ".S", ".py", ".sh", ".ld", ".mk")
+                     or p.name in ("Makefile", "Kconfig"))
+    for p in sorted(paths):
         if _safe_is_file(p):
-            h.update(str(p.relative_to(kalico_repo)).encode())
-            h.update(p.read_bytes())
+            h.update(os.fsencode(p.relative_to(kalico_repo)) + b"\0")
+            h.update(hashlib.sha256(p.read_bytes()).digest())
     return h.hexdigest()[:16]
 
 
@@ -395,30 +397,65 @@ def build_simulator_mcu(
         )
 
     cache_key = _compute_source_fingerprint(repo, clock_freq_hz, enable_tim6_emu)
-    if build_dir is not None:
-        root = pathlib.Path(build_dir).expanduser().resolve()
-    else:
-        root = pathlib.Path(tempfile.gettempdir()) / f"printsim_kalico_sim_fil_{cache_key}"
+    parent = pathlib.Path(build_dir or tempfile.gettempdir()).expanduser().resolve()
+    parent.mkdir(parents=True, exist_ok=True)
+    # Publish an immutable generation through an atomic manifest. Neither
+    # rebuilds nor failed compiles may delete a caller-owned directory.
+    manifest = parent / f"printsim-fil-{cache_key}.json"
+    # Serialize check/publish for the same key across test workers. Keep
+    # the lock inode stable while readers hold previously returned paths.
+    import fcntl
 
+    with manifest.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _load_or_build(repo, parent, manifest, cache_key, clock_freq_hz,
+                              enable_tim6_emu, force_rebuild)
+
+
+def _load_or_build(
+    repo: pathlib.Path, parent: pathlib.Path, manifest: pathlib.Path,
+    cache_key: str, clock_freq_hz: int, enable_tim6_emu: bool, force_rebuild: bool,
+) -> SimulatorBuildArtifact:
+    if not force_rebuild:
+        try:
+            record = json.loads(manifest.read_text())
+            name = record["directory"]
+            if not isinstance(name, str) or pathlib.Path(name).name != name or not name.startswith(f"fil-{cache_key}-"):
+                raise ValueError("Invalid build generation")
+            cached = parent / name / "out"
+            binary, dictionary = cached / "klipper.elf", cached / "klipper.dict"
+            if (record["key"] == cache_key and os.access(binary, os.X_OK)
+                    and all(hashlib.sha256(p.read_bytes()).hexdigest() == record[p.name]
+                            for p in (binary, dictionary))):
+                return SimulatorBuildArtifact(
+                    binary_path=binary, dict_path=dictionary, kalico_repo=repo,
+                    clock_freq_hz=clock_freq_hz, enable_tim6_emu=enable_tim6_emu,
+                    cache_key=cache_key, cached=True,
+                )
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+
+    root = pathlib.Path(tempfile.mkdtemp(prefix=f"fil-{cache_key}-", dir=parent))
+    try:
+        artifact = _compile_simulator(repo, root, clock_freq_hz, enable_tim6_emu, cache_key)
+        record = {"key": cache_key, "directory": root.name}
+        for file in (artifact.binary_path, artifact.dict_path):
+            record[file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
+        pending = root / "manifest.json"
+        pending.write_text(json.dumps(record))
+        pending.replace(manifest)
+        return artifact
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+
+
+def _compile_simulator(repo: pathlib.Path, root: pathlib.Path, clock_freq_hz: int,
+                       enable_tim6_emu: bool, cache_key: str) -> SimulatorBuildArtifact:
     out_dir = root / "out"
     cfg_path = root / "sim.config"
     bin_path = out_dir / "klipper.elf"
     dict_path = out_dir / "klipper.dict"
-
-    if not force_rebuild and _safe_is_file(bin_path) and _safe_is_file(dict_path):
-        return SimulatorBuildArtifact(
-            binary_path=bin_path,
-            dict_path=dict_path,
-            kalico_repo=repo,
-            clock_freq_hz=clock_freq_hz,
-            enable_tim6_emu=enable_tim6_emu,
-            cache_key=cache_key,
-            cached=True,
-        )
-
-    if root.exists():
-        shutil.rmtree(root, ignore_errors=True)
-    root.mkdir(parents=True, exist_ok=True)
 
     cfg_lines = [
         "CONFIG_LOW_LEVEL_OPTIONS=y",

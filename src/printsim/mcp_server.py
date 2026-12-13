@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 import yaml
 
+from printsim.resources import RESOURCE_ROOT, SIL_REFERENCE_SPEC, resolve_sil_spec_path
 from printsim.api.session import (
     enqueue_command,
     get_live_session,
@@ -65,7 +66,7 @@ from printsim.thermal import FILAMENT_CATALOG
 
 SERVER_INFO = {"name": "printsim-mcp", "version": __version__}
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = RESOURCE_ROOT
 EXAMPLES_DIR = PROJECT_ROOT / "examples"
 
 _VALID_RANK_BY = ("composite", "safe_accel", "stiffness", "budget")
@@ -888,7 +889,7 @@ TOOLS_SCHEMA = [
                 },
                 "spec_path": {
                     "type": "string",
-                    "default": "docs/dual_ouroboros_reference_spec.yaml",
+                    "default": SIL_REFERENCE_SPEC,
                     "description": "Path to a PrintSim printer YAML spec (relative to repo root or absolute).",
                 },
                 "kalico_repo": {
@@ -907,6 +908,9 @@ TOOLS_SCHEMA = [
                     "type": "string",
                     "description": "Optional inline Kalico printer.cfg to boot inside klippy.py batch replay.",
                 },
+                "foci_backend": {"type": "string", "enum": ["auto", "python", "rust"], "default": "auto"},
+                "strict": {"type": "boolean", "default": False},
+                "whatif": {"type": "boolean", "default": False},
                 "advanced": {
                     "type": "boolean",
                     "default": False,
@@ -1041,6 +1045,11 @@ TOOLS_SCHEMA = [
                         "smooth_ei, mzv, zv, or ei."
                     ),
                 },
+                "planner_profile": {
+                    "type": "string",
+                    "enum": ["c2_spline", "global_c2", "trapezoidal"],
+                    "default": "c2_spline",
+                },
                 "include_z_sweep": {
                     "type": "boolean",
                     "default": False,
@@ -1093,7 +1102,7 @@ TOOLS_SCHEMA = [
                 "probe_kind": {
                     "type": "string",
                     "default": "probe_tap",
-                    "description": "Virtual probe model (probe_tap, inductive, bltouch, load_cell).",
+                    "description": "Virtual probe model (probe_tap, probe_beacon).",
                 },
                 "time_scale": {
                     "type": "number",
@@ -1146,6 +1155,24 @@ TOOLS_SCHEMA = [
                     "type": "string",
                     "description": "Optional input shaper override for shaper-capable adapters.",
                 },
+                "allow_live_fallback": {
+                    "type": "boolean", "default": False,
+                    "description": "Return an unranked emulation with the live backend error if Klippy fails.",
+                },
+                "use_live_binary": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, execute real Kalico klippy.py binary step stream for KalicoAdapter.",
+                },
+                "enable_postprocess": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, run Kalico G-code post-processor (arc fitting + feature tags) before KalicoAdapter.",
+                },
+                "kalico_repo": {
+                    "type": "string",
+                    "description": "Optional path to local Kalico checkout.",
+                },
             },
             "required": [],
         },
@@ -1191,7 +1218,7 @@ TOOLS_SCHEMA = [
                 },
                 "pa_mode": {
                     "type": "string",
-                    "enum": ["recipr", "linear", "none"],
+                    "enum": ["recipr", "power_law", "linear", "none"],
                     "default": "recipr",
                     "description": "Pressure advance model.",
                 },
@@ -1226,9 +1253,14 @@ TOOLS_SCHEMA = [
                 },
                 "plant_mode": {
                     "type": "string",
-                    "enum": ["foc", "open_loop_stepper"],
-                    "default": "foc",
-                    "description": "Plant drive mode when use_live_klippy=true.",
+                    "enum": ["auto", "foc", "open_loop_stepper"],
+                    "default": "auto",
+                    "description": "Plant drive mode when use_live_klippy=true (auto selects foc for TMC4671/servo specs, open_loop_stepper otherwise).",
+                },
+                "enable_foc_host_table_ff": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true (with use_live_klippy=true and FOC plant), model 1 kHz PlannedLoad feedforward outside the firmware queue.",
                 },
                 "export_stl_path": {
                     "type": "string",
@@ -1991,7 +2023,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
         spec_yaml = args.get("spec_yaml")
         spec_path_raw = str(
-            args.get("spec_path") or "docs/dual_ouroboros_reference_spec.yaml"
+            args.get("spec_path") or SIL_REFERENCE_SPEC
         )
         kalico_repo_arg = args.get("kalico_repo")
         frame_profile = args.get("frame_profile")
@@ -2026,9 +2058,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 resolved_spec_path = tmp_path / "spec.yaml"
                 resolved_spec_path.write_text(str(spec_yaml), encoding="utf-8")
             else:
-                candidate = Path(spec_path_raw).expanduser()
-                if not candidate.is_absolute() and not candidate.is_file():
-                    candidate = PROJECT_ROOT / candidate
+                candidate = resolve_sil_spec_path(spec_path_raw)
                 if not candidate.is_file():
                     raise FileNotFoundError(
                         f"Printer spec file not found: '{spec_path_raw}'"
@@ -2045,98 +2075,20 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 printer_cfg_path = tmp_path / "printer.cfg"
                 printer_cfg_path.write_text(str(printer_cfg_text), encoding="utf-8")
 
-            from printsim.sil import run_virtual_bench
+            from printsim.sil.runner import run_bench_request
 
-            report = run_virtual_bench(
-                spec_path=resolved_spec_path,
-                kalico_repo=kalico_resolved,
-                gcode_path=gcode_path,
+            payload = run_bench_request(
+                spec_path=resolved_spec_path, kalico_repo=kalico_resolved,
+                gcode_path=gcode_path, printer_cfg_path=printer_cfg_path,
                 frame_profile_override=str(frame_profile) if frame_profile else None,
-                printer_cfg_path=printer_cfg_path,
-            )
-            payload: dict[str, Any] = report.to_dict()
-
-            if advanced:
-                from printsim.sil import (
-                    DualBoardConfig,
-                    PlantParams,
-                    load_kalico_bundle,
-                    run_monte_carlo_envelope,
-                    simulate_digital_twin,
-                    simulate_heat_soak,
-                    sweep_slack_envelope,
-                    sweep_usb_jitter_matrix,
-                )
-                from printsim.sil.gcode_2d import simulate_gcode_2d
-
-                spec = PrinterSpec.from_yaml(resolved_spec_path)
-                if frame_profile:
-                    spec.frame.profile = str(frame_profile)
-                params = PlantParams.from_printer_spec(spec)
-                bundle = load_kalico_bundle(kalico_resolved)
-                gcode_arg = (
-                    str(gcode_text)
-                    if gcode_text is not None and str(gcode_text).strip()
-                    else None
-                )
-                sim_2d = simulate_gcode_2d(bundle, params, gcode_text=gcode_arg)
-                dt_res = simulate_digital_twin(sim_2d, params)
-                belt_env = sweep_slack_envelope(params, temps_c=(25.0, 60.0))
-                usb_mat = sweep_usb_jitter_matrix(
-                    DualBoardConfig(kalico_repo=kalico_resolved)
-                )
-                mc = run_monte_carlo_envelope(
-                    params, bundle=bundle, n_trials=monte_carlo_trials
-                )
-                soak = simulate_heat_soak(spec)
-                payload["advanced"] = {
-                    "digital_twin": dt_res.summary_metrics(),
-                    "nonlinear_belt": belt_env.to_dict(),
-                    "dual_board": usb_mat.to_dict(),
-                    "monte_carlo": mc.to_dict(),
-                    "heat_soak": soak.summary_dict(),
-                }
-
-            if wire_plant:
-                from printsim.sil import (
-                    PlantParams,
-                    WirePlantConfig,
-                    generate_dual_ouroboros_batch_cfg,
-                    replay_klippy_batch_to_plant,
-                )
-
-                spec_wp = PrinterSpec.from_yaml(resolved_spec_path)
-                if frame_profile:
-                    spec_wp.frame.profile = str(frame_profile)
-                params_wp = PlantParams.from_printer_spec(spec_wp)
-                cfg_wp = (
-                    str(printer_cfg_text)
-                    if printer_cfg_text is not None and str(printer_cfg_text).strip()
-                    else generate_dual_ouroboros_batch_cfg(
-                        f_x_hz=params_wp.f_x_hz, f_y_hz=params_wp.f_y_hz
-                    )
-                )
-                wp_kwargs: dict[str, Any] = {
-                    "params": params_wp,
-                    "config": WirePlantConfig(dt_plant_s=1.0 / 10_000.0),
-                    "plant_mode": plant_mode,
-                }
-                if gcode_text is not None and str(gcode_text).strip():
-                    wp_res = replay_klippy_batch_to_plant(
-                        kalico_resolved, cfg_wp, str(gcode_text), **wp_kwargs
-                    )
-                else:
-                    wp_res = replay_klippy_batch_to_plant(kalico_resolved, cfg_wp, **wp_kwargs)
-                payload["wire_plant"] = wp_res.to_dict()
-
-            if nonlinear_belt:
-                from printsim.sil import compare_linear_vs_nonlinear_sil
-
-                spec_nb = PrinterSpec.from_yaml(resolved_spec_path)
-                if frame_profile:
-                    spec_nb.frame.profile = str(frame_profile)
-                payload["nonlinear_belt_sil"] = compare_linear_vs_nonlinear_sil(spec_nb).to_dict()
-
+                inline_spec=bool(spec_yaml and str(spec_yaml).strip()),
+                advanced=advanced, monte_carlo_trials=monte_carlo_trials,
+                wire_plant=wire_plant, plant_mode=plant_mode, nonlinear_belt=nonlinear_belt,
+                strict=bool(args.get("strict")), whatif=bool(args.get("whatif")),
+                foci_backend=str(args.get("foci_backend", "auto")),
+            ).payload
+            if "nonlinear_belt" in payload:
+                payload["nonlinear_belt_sil"] = payload["nonlinear_belt"]
             return payload
 
     if name == "evaluate_serval_trajectory":
@@ -2246,6 +2198,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         exp = export_kalico_state_shape_config(
             spec,
             shaper_profile=shaper_profile,
+            planner_profile=str(args.get("planner_profile", "c2_spline")),
             include_z_sweep=include_z_sweep,
             blend_time_s=blend_time_s,
         )
@@ -2302,6 +2255,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     if name == "compare_firmwares_sil":
         from printsim.sil.firmware_adapter import (
+            AdapterRunConfig,
             KalicoAdapter,
             MainlineKlipperAdapter,
             MarlinAdapter,
@@ -2321,17 +2275,23 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
         fw_list = args.get("firmwares") or ["kalico", "klipper", "marlin", "rrf"]
         shaper_override = args.get("shaper_type_override")
+        kalico_repo_arg = args.get("kalico_repo") or None
         adapters = []
         for raw in fw_list:
             key = str(raw).strip().lower()
             if key == "kalico":
-                adapters.append(KalicoAdapter(shaper_type=shaper_override or "smooth_flatness"))
+                adapters.append(
+                    KalicoAdapter(
+                        kalico_repo=kalico_repo_arg,
+                        shaper_type=shaper_override or "smooth_flatness",
+                    )
+                )
             elif key in ("klipper", "mainline_klipper"):
                 adapters.append(MainlineKlipperAdapter(shaper_type=shaper_override or "mzv"))
             elif key == "serval":
                 adapters.append(ServalAdapter(shaper_type=shaper_override or "zv"))
             elif key == "marlin":
-                adapters.append(MarlinAdapter())
+                adapters.append(MarlinAdapter(shaper_type=shaper_override or "zv"))
             elif key in ("rrf", "reprapfirmware"):
                 adapters.append(RepRapFirmwareAdapter(shaper_type=shaper_override or "mzv"))
             else:
@@ -2341,13 +2301,18 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         slicer_cfg = SlicerConfig(
             benchmark_name=bench_name,  # type: ignore[arg-type]
             center_xy_mm=(0.5 * float(spec.bed.size_mm[0]), 0.5 * float(spec.bed.size_mm[1])),
-            enable_kalico_postprocess=False,
+            enable_kalico_postprocess=bool(args.get("enable_postprocess", False)),
+            kalico_repo=kalico_repo_arg,
         )
         rep = run_firmware_ab_benchmark(
             spec,
             adapters,
             slicer_config=slicer_cfg,
             gcode_text=args.get("gcode_text") or None,
+            adapter_config=AdapterRunConfig(
+                use_live_binary=bool(args.get("use_live_binary", False)),
+                allow_live_fallback=bool(args.get("allow_live_fallback", False)),
+            ),
             baseline_name=args.get("baseline_name") or None,
         )
         payload = rep.to_dict()
@@ -2401,13 +2366,16 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 time_scale_shapers=enable_sa,
                 pa_model=pa_mode,
                 cpap_lookahead=use_cpap,
-                plant_mode=str(args.get("plant_mode") or "foc"),
+                plant_mode=str(args.get("plant_mode") or "auto"),
+                enable_foc_host_table_ff=bool(args.get("enable_foc_host_table_ff", False)),
             )
             wire_summary = {
                 "sim_duration_s": round(float(wire_res.sim_duration_s), 4),
                 "missed_steps": int(wire_res.missed_steps),
                 "peak_iq_a": round(float(wire_res.peak_iq_a), 3),
                 "peak_vq_v": round(float(wire_res.peak_vq_v), 2),
+                "feedforward_source": wire_res.extra.get("feedforward_source", "not_requested"),
+                "wire_passed": wire_res.passed,
                 "wire_commands": int(sum(wire_res.command_counts.values())),
             }
         else:
@@ -2455,7 +2423,6 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return out
 
     if name == "inspect_sil_replay_bundle":
-        import numpy as np
         from printsim.sil.firmware_adapter import (
             KalicoAdapter,
             MainlineKlipperAdapter,
@@ -2467,8 +2434,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         )
         from printsim.sil.plant_3d import Plant3DParams
         from printsim.sil.replay_bundle import (
-            ReplayTimeline,
-            build_replay_bundle,
+            build_firmware_replay,
             diff_replay_bundles,
             load_replay_bundle,
             verify_replay_bundle,
@@ -2524,37 +2490,10 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         rep = run_firmware_ab_benchmark(
             plant_3d, [amap[base_fw](), amap[cand_fw]()], slicer_config=slicer_cfg
         )
-        bundles = []
-        for entry in rep.entries:
-            sr = entry.sim_result
-            tr = entry.plan_result.trajectory_3d
-            t_orig = np.asarray(sr.t_s, dtype=np.float64)
-            n_g = min(max(2, int(np.floor((t_orig[-1] - t_orig[0]) / 0.002)) + 1), 2000) if len(t_orig) > 1 else 1
-            tg = np.linspace(float(t_orig[0]), float(t_orig[-1]), n_g) if len(t_orig) > 1 else np.array([0.0])
-            xc = np.interp(tg, tr.t_s, tr.x_mm)
-            yc = np.interp(tg, tr.t_s, tr.y_mm)
-            zc = np.interp(tg, tr.t_s, tr.z_mm)
-            xa = np.interp(tg, t_orig, sr.x_load_mm)
-            ya = np.interp(tg, t_orig, sr.y_load_mm)
-            za = np.interp(tg, t_orig, sr.z_load_mm)
-            eu = np.hypot(np.interp(tg, t_orig, sr.x_err_um), np.interp(tg, t_orig, sr.y_err_um))
-            n = len(tg)
-            tl = ReplayTimeline.from_feature_strings(
-                t_s=tg,
-                gcode_line=np.arange(1, n + 1, dtype=np.int32),
-                feature_type=["outer_wall"] * n,
-                move_idx=np.arange(n, dtype=np.int32),
-                wire_cmd_idx=np.arange(n, dtype=np.int32),
-                pos_cmd_mm=np.column_stack([xc, yc, zc]),
-                pos_actual_mm=np.column_stack([xa, ya, za]),
-                err_um=eu,
-                iq_a=np.full(n, 1.2),
-                v_bus_v=np.full(n, float(plant_3d.base_plant.v_bus_usable_v)),
-                belt_min_t_n=np.full(n, 42.0),
-                flow_mm3_s=np.full(n, 12.0),
-                bead_err_pct=np.clip((eu / 450.0) * 100.0, -50.0, 50.0),
-            )
-            bundles.append(build_replay_bundle(tl, label=entry.adapter_name, spec=spec))
+        bundles = [
+            build_firmware_replay(entry, plant_3d, spec=spec, gcode_text=rep.slicer_result.raw_gcode)
+            for entry in rep.entries
+        ]
         ver_a = verify_replay_bundle(bundles[0])
         ver_b = verify_replay_bundle(bundles[1])
         diff = diff_replay_bundles(bundles[0], bundles[1], top_k_events=top_k)

@@ -169,3 +169,40 @@ def test_renode_stm32h723_verification_config_hook(tmp_path: pathlib.Path) -> No
     assert "spi2: SPI.STM32SPI" in repl_text
     assert 'mach create "ouroboros_stm32h723"' in resc_text
     assert "LoadPlatformDescription" in resc_text
+
+
+@requires_kalico_sim
+def test_build_parent_preserved_and_corrupt_dictionary_rebuilt(tmp_path):
+    sentinel = tmp_path / "keep.txt"
+    sentinel.write_text("caller data")
+    first = build_simulator_mcu(build_dir=tmp_path, force_rebuild=True)
+    assert sentinel.read_text() == "caller data"
+    assert build_simulator_mcu(build_dir=tmp_path).cached
+    first.dict_path.write_bytes(b"invalid")
+    second = build_simulator_mcu(build_dir=tmp_path)
+    assert not second.cached and second.dict_path != first.dict_path
+    assert sentinel.read_text() == "caller data"
+    with pytest.raises(FileNotFoundError):
+        build_simulator_mcu(kalico_repo=tmp_path / "missing", build_dir=tmp_path)
+
+
+@requires_kalico_sim
+def test_parallel_builds_publish_one_pair(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: build_simulator_mcu(build_dir=tmp_path), range(2)))
+    assert results[0].binary_path == results[1].binary_path
+    assert results[0].dict_path == results[1].dict_path
+    assert sum(r.cached for r in results) == 1
+
+
+def test_build_key_tracks_headers(tmp_path):
+    from printsim.sil.mcu_c_fil import _compute_source_fingerprint
+
+    header = tmp_path / "src" / "simulator" / "board.h"
+    header.parent.mkdir(parents=True)
+    header.write_text("#define REVISION 1")
+    first = _compute_source_fingerprint(tmp_path, 20_000_000, True)
+    header.write_text("#define REVISION 2")
+    assert first != _compute_source_fingerprint(tmp_path, 20_000_000, True)

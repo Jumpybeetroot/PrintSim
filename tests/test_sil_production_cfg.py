@@ -177,7 +177,6 @@ def test_full_stack_production_cfg_boots_multi_mcu_kalico_batch():
         KALICO_REPO,
         cfg_text,
         FULL_STACK_DRY_RUN_GCODE,
-        extra_mcus=("ouroboros_b",),
     )
     assert res.passed, f"Full-stack cfg failed (rc={res.return_code}):\n{res.log_tail}"
     assert res.return_code == 0

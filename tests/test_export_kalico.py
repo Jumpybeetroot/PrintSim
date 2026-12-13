@@ -15,6 +15,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 def test_export_kalico_corexy_anchored_grid_cross_coupling_and_real_klippy_boot():
     """CoreXY export anchors bed-center freq (s=1.000), emits cross-coupling & smooth_dual_flatness."""
     spec = PrinterSpec.from_yaml(REPO_ROOT / "docs" / "dual_ouroboros_reference_spec.yaml")
+    spec.kinematics.foc_ff_source = "host_table"
     exp = export_kalico_state_shape_config(spec, shaper_profile="auto", include_z_sweep=False)
 
     assert exp.architecture == "corexy"
@@ -71,6 +72,12 @@ def test_export_kalico_corexy_anchored_grid_cross_coupling_and_real_klippy_boot(
         )
         res = run_klippy_batch(kalico_root, full_cfg, gcode)
         assert res.passed, f"Exported Kalico config failed klippy batch boot: {res.error}"
+        from printsim.schema.klipper_import import import_klipper_config
+
+        imported = import_klipper_config(full_cfg, spec)
+        assert imported.configured_shaper.x.shaper_freq_hz == round(exp.freq_x_hz, 2)
+        assert imported.configured_shaper.y.shaper_freq_hz == round(exp.freq_y_hz, 2)
+        assert not any("Duplicate section" in message for message in imported.warnings)
 
 
 def test_export_kalico_bedslinger_emits_mass_and_tall_z_accel_scaling():
@@ -118,6 +125,19 @@ def test_export_kalico_fastapi_endpoint():
     assert data["bed_mass_y_g"] is not None and data["bed_mass_y_g"] > 100.0
     assert "blend_time: 0.025" in data["config_text"]
     assert "[shape_aware_shaping]" in data["config_text"]
+    assert "[gcode_arcs]" in data["config_text"]
+    assert "shaper_pre_expand: True" in data["config_text"]
+
+    # spec_path + planner_profile support
+    resp_path = client.post(
+        "/api/export-kalico",
+        json={
+            "spec_path": "examples/voron_monolith_awd.yaml",
+            "planner_profile": "global_c2",
+        },
+    )
+    assert resp_path.status_code == 200, resp_path.text
+    assert "scurve_enabled: True" in resp_path.json()["config_text"]
 
     # Invalid shaper_profile returns 422
     bad_resp = client.post(
@@ -137,10 +157,11 @@ def test_export_kalico_wasm_dispatch():
     env = dispatch_api_request(
         "POST",
         "/api/export-kalico",
-        json.dumps({"yaml_text": yaml_text, "shaper_profile": "smooth_mzv"}),
+        json.dumps({"yaml_text": yaml_text, "shaper_profile": "smooth_mzv", "planner_profile": "trapezoidal"}),
     )
     assert env["status"] == 200, env
     data = json.loads(env["body_text"])
+    assert data["planner_profile"] == "trapezoidal"
     assert data["shaper_type_x"] == "smooth_mzv"
     assert "[belt_frequency_map]" in data["config_text"]
     assert len(data["freq_x_grid_hz"]) >= 3
@@ -161,11 +182,62 @@ def test_export_kalico_mcp_tool():
             "shaper_profile": "auto",
             "include_z_sweep": False,
             "blend_time_s": 0.020,
+            "planner_profile": "global_c2",
         },
     )
+    assert out["planner_profile"] == "global_c2"
     assert "bedslinger" in out["architecture"]
     assert out["shaper_type_x"] == "smooth_mzv"
     assert out["bed_mass_y_g"] is not None and out["bed_mass_y_g"] > 100.0
     assert "[input_shaper]" in out["config_text"]
     assert "[belt_frequency_map]" in out["config_text"]
     assert "[shape_aware_shaping]" in out["config_text"]
+
+
+def test_two_motor_foc_auto_selection_and_jerk_follow_real_axis_limits():
+    from printsim.engine.evaluator import evaluate_printer
+    from printsim.schema.klipper_import import import_klipper_config
+
+    spec = PrinterSpec.from_yaml(REPO_ROOT / "examples" / "corexy_voron_style.yaml")
+    spec.kinematics.drive_type = "foc_servo"
+    spec.kinematics.max_accel_mm_s2 = 75000
+    report = evaluate_printer(spec, include_advanced_analysis=True, part_fields=False)
+    assert report.spec.gantry.drive_mode == "2wd"
+    exp = export_kalico_state_shape_config(report, planner_profile="global_c2", include_printer_section=True)
+    assert exp.shaper_type_x == "smooth_mzv"
+    assert "shaper_pre_expand: True" not in exp.config_text
+    assert "Zero-I FOC" in exp.config_text
+    expected = min(75000, report.modal_fea.shaper_x.max_accel_mm_s2,
+                   report.modal_fea.shaper_y.max_accel_mm_s2)
+    assert exp.sizing_accel_mm_s2 == expected < 75000
+    assert exp.max_jerk_mm_s3 == round(expected / 0.0006)
+    assert exp.to_dict()["sizing_accel_source"] in ("shaper_x", "shaper_y")
+    restored = import_klipper_config(exp.config_text, spec).proposed_spec.kinematics
+    assert restored.max_jerk_mm_s3 == exp.max_jerk_mm_s3
+    assert restored.corner_spline_tolerance_mm == exp.corner_spline_tolerance_mm
+    with pytest.raises(ValueError, match="host_table"):
+        export_kalico_state_shape_config(report, shaper_profile="smooth_flatness")
+    report.spec.name = "Imported\r\n[extra_section]\noption: value"
+    report.spec.kinematics.foc_ff_source = "host_table"
+    ready = export_kalico_state_shape_config(report)
+    assert "\n[extra_section]" not in ready.config_text
+    assert ready.shaper_type_x == "smooth_flatness"
+    assert "shaper_pre_expand: True" in ready.config_text
+
+def test_export_only_reads_workspace_yaml(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from printsim.api import server
+
+    client = TestClient(server.create_app())
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("name: private")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "invalid.yaml").write_text("name: [broken")
+    (workspace / "invalid.txt").write_text("name: [broken")
+    (workspace / "link.yaml").symlink_to(outside)
+    monkeypatch.setattr(server, "PROJECT_ROOT", workspace)
+    for path in [str(outside), "../outside.yaml", "link.yaml", "invalid.txt"]:
+        assert client.post("/api/export-kalico", json={"spec_path": path}).status_code == 400
+    response = client.post("/api/export-kalico", json={"spec_path": "invalid.yaml"})
+    assert response.status_code == 422 and "broken" not in response.text

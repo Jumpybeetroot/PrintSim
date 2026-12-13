@@ -1,6 +1,6 @@
-"""Real ARM STM32H723 firmware cross-compile, SRAM footprint, and TIM6 25 kHz cycle budget audit.
+"""Real ARM STM32H723 firmware cross-compile, SRAM footprint, and TIM6 sync cycle budget audit.
 
-Verifies Kalico's STM32H723 (``CONFIG_MACH_STM32H7=y``, 480 MHz Cortex-M7,
+Verifies Kalico's STM32H723 (``CONFIG_MACH_STM32H7=y``, 520 MHz Cortex-M7,
 ``src/tmc4671_sync.c``) firmware readiness across three independent gates:
 
 1. **Strict C99 Host & ARM Cortex-M7 Syntax / Warning Audit**
@@ -20,14 +20,10 @@ Verifies Kalico's STM32H723 (``CONFIG_MACH_STM32H7=y``, 480 MHz Cortex-M7,
      32-bit ARM AAPCS / 64-bit LP64 C-ABI layout model.
    - Verifies ``sizeof(struct tmc4671_sync_s) < 4096`` bytes (< 4 KB of DTCM/AXI SRAM).
 
-3. **TIM6 25 kHz ISR Cycle Budget Audit (STM32H723 @ 480 MHz)**
-   - Budget: ``480,000,000 Hz / 25,000 Hz = 19,200 cycles / tick`` (40.0 us period).
-   - Computes worst-case CPU cycles across all three ``tmc4671_sync.c`` ISR modes
-     (``position_equalizer`` + host PWL table, ``feedforward`` dual-motor PWL, and
-     ``torque_mirror`` + slosh damper) including decimated following-error ticks.
-   - Verifies SPI DMA + PWL interpolation + equalizer math stays strictly ``< 20%`` CPU
-     (``< 3,840 cycles / tick``), while also computing blocking-SPI CPU utilization to
-     quantify why SPI DMA is mandatory at 25 kHz.
+3. **TIM6 sync tick audit**
+   - The example runs sync at 1 kHz, independently of the 25 kHz current loop.
+   - Charge all blocking transfers, six read gaps and host CPU work to the tick.
+     This is an analytical estimate. Verify headroom on the board.
 """
 
 from __future__ import annotations
@@ -35,6 +31,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import math
 import os
 import pathlib
 import re
@@ -46,22 +43,22 @@ import tempfile
 from typing import Any
 
 # ---------------------------------------------------------------------------
-# Hardware & Budget Constants (STM32H723ZG + Kalico TIM6 @ 25 kHz)
+# Hardware & Budget Constants (STM32H723ZG + Kalico TIM6 @ 1 kHz)
 # ---------------------------------------------------------------------------
 
-STM32H723_CLOCK_HZ: int = 480_000_000
+STM32H723_CLOCK_HZ: int = 520_000_000
 STM32H723_DTCM_SRAM_BYTES: int = 128 * 1024  # 131,072 B (Kalico CONFIG_RAM_SIZE=0x20000)
 STM32H723_AXI_SRAM_BYTES: int = 320 * 1024  # 327,680 B
 STM32H723_TOTAL_SRAM_BYTES: int = 564 * 1024  # 577,536 B total STM32H723ZG SRAM
 STM32H723_FLASH_BYTES: int = 1024 * 1024  # 1 MiB STM32H723ZG Flash
 STM32H723_KALICO_FLASH_WINDOW_BYTES: int = 256 * 1024  # 0x40000 in Kalico Kconfig
 
-TIM6_TARGET_RATE_HZ: int = 25_000
-TIM6_TICK_PERIOD_US: float = 1_000_000.0 / TIM6_TARGET_RATE_HZ  # 40.0 us
-TIM6_CYCLE_BUDGET_25KHZ: int = STM32H723_CLOCK_HZ // TIM6_TARGET_RATE_HZ  # 19,200 cycles
+TIM6_TARGET_RATE_HZ: int = 1_000
+TIM6_TICK_PERIOD_US: float = 1_000_000.0 / TIM6_TARGET_RATE_HZ
+TIM6_CYCLE_BUDGET_25KHZ: int = STM32H723_CLOCK_HZ // 25_000
 
 MAX_SYNC_STRUCT_SRAM_BYTES: int = 4096  # < 4 KB DTCM/AXI SRAM requirement
-MAX_TIM6_ISR_CPU_UTIL_PCT: float = 20.0  # < 20% CPU utilization ceiling @ 25 kHz
+MAX_TIM6_ISR_CPU_UTIL_PCT: float = 20.0  # < 20% CPU utilization ceiling @ 1 kHz
 
 TMC_SYNC_FF_QUEUE_SIZE: int = 32
 TMC_SYNC_FF_TABLES_COUNT: int = 2
@@ -936,13 +933,13 @@ def measure_sync_struct_footprint_compiled(
 
 
 # ---------------------------------------------------------------------------
-# 3. TIM6 25 kHz ISR Cycle Budget Audit (STM32H723 @ 480 MHz)
+# 3. TIM6 sync ISR Cycle Budget Audit (STM32H723 @ 520 MHz)
 # ---------------------------------------------------------------------------
 
 
 @dataclasses.dataclass(frozen=True)
 class IsrCycleModelParams:
-    """Cortex-M7 cycle-count parameters for Kalico's STM32H723 TIM6 ISR at 480 MHz."""
+    """Cortex-M7 cycle-count parameters for Kalico's STM32H723 TIM6 ISR at 520 MHz."""
 
     clock_hz: int = STM32H723_CLOCK_HZ
     isr_rate_hz: int = TIM6_TARGET_RATE_HZ
@@ -951,9 +948,8 @@ class IsrCycleModelParams:
     nvic_entry_exit_cycles: int = 24
     # TIM6->SR UIF clear (APB1 write + barrier) + paused / kalico_spi_active / timer_read_time
     tim6_ack_and_guard_cycles: int = 56
-    # Per 5-byte TMC4671 SPI DMA transaction CPU overhead (CS GPIO, DMA stream kick,
-    # REV byte-swap, DTCM buffer pack, completion status clear — CPU does not busy-wait)
-    spi_dma_cycles_per_frame: int = 220
+    # GPIO selection, transfer setup and teardown excluding polling.
+    spi_setup_cycles_per_frame: int = 220
     # Host PWL table lookup (tmc4671_ff_table_step: queue scan + 64/32 div + Q16 interp +
     # clamps + tmc4671_ff_table_polarity_step)
     pwl_interp_cycles_per_table: int = 220
@@ -969,7 +965,7 @@ class IsrCycleModelParams:
     # Conservative 10% safety factor for branch prediction misses & AXI/APB bus contention
     safety_margin_factor: float = 1.10
     # Physical SPI bus parameters for wire-time & blocking-SPI comparison diagnostics
-    spi_clock_hz: int = 8_000_000
+    spi_clock_hz: int = 4_062_500  # actual H723 bus clock, 130 MHz / 32
     spi_frame_bits: int = 40  # 5-byte TMC4671 datagram (1 addr byte + 4 data bytes)
 
 
@@ -981,7 +977,7 @@ class ModeCycleBreakdown:
     spi_frames_worst_case: int
     spi_frames_steady_state: int
     nvic_and_guard_cycles: int
-    spi_dma_cpu_cycles: int
+    spi_setup_cpu_cycles: int
     pwl_interp_cycles: int
     equalizer_and_safety_cycles: int
     bookkeeping_cycles: int
@@ -1001,7 +997,7 @@ class ModeCycleBreakdown:
 
 @dataclasses.dataclass(frozen=True)
 class Tim6CycleBudgetReport:
-    """STM32H723 @ 480 MHz TIM6 25 kHz ISR cycle budget report across all sync modes."""
+    """STM32H723 @ 520 MHz TIM6 sync ISR cycle budget report across all sync modes."""
 
     clock_hz: int
     isr_rate_hz: int
@@ -1040,7 +1036,7 @@ class Tim6CycleBudgetReport:
 def compute_tim6_cycle_budget(
     params: IsrCycleModelParams | None = None,
 ) -> Tim6CycleBudgetReport:
-    """Compute worst-case TIM6 ISR CPU utilization on STM32H723 @ 480 MHz (25 kHz default).
+    """Compute worst-case TIM6 ISR CPU utilization on STM32H723 @ 520 MHz (1 kHz default).
 
     SPI frame counts match ``src/tmc4671_sync.c`` line-for-line on a decimated
     following-error check tick (absolute worst-case tick):
@@ -1057,6 +1053,8 @@ def compute_tim6_cycle_budget(
         raise ValueError("clock_hz and isr_rate_hz must be positive")
     if p.spi_clock_hz <= 0 or p.spi_frame_bits <= 0:
         raise ValueError("spi_clock_hz and spi_frame_bits must be positive")
+    if p.isr_rate_hz > p.clock_hz or not 0 < p.max_cpu_utilization_pct <= 100:
+        raise ValueError("Invalid ISR rate or CPU budget")
     if p.safety_margin_factor < 1.0:
         raise ValueError("safety_margin_factor must be >= 1.0")
 
@@ -1071,7 +1069,7 @@ def compute_tim6_cycle_budget(
             "position_equalizer_ff_table",
             11,
             9,
-            1,
+            2,
             p.equalizer_math_cycles + p.following_error_math_cycles,
         ),
         (
@@ -1092,11 +1090,16 @@ def compute_tim6_cycle_budget(
 
     modes: dict[str, ModeCycleBreakdown] = {}
     for mode_name, worst_frames, steady_frames, pwl_tables, eq_safety_cycles in mode_specs:
-        spi_dma_cycles = worst_frames * p.spi_dma_cycles_per_frame
+        spi_setup_cycles = worst_frames * p.spi_setup_cycles_per_frame
         pwl_cycles = pwl_tables * p.pwl_interp_cycles_per_table
+        # Each of the worst-case paths above contains six reads. Even
+        # with DMA, elapsed serial wire time cannot exceed one interrupt.
+        spi_wire_time_us = worst_frames * p.spi_frame_bits * 1e6 / p.spi_clock_hz + 6 * 0.5
+        wire_cycles = math.ceil(spi_wire_time_us * p.clock_hz / 1e6)
         raw_total = (
+            wire_cycles +
             nvic_and_guard
-            + spi_dma_cycles
+            + spi_setup_cycles
             + pwl_cycles
             + eq_safety_cycles
             + p.bookkeeping_cycles
@@ -1107,18 +1110,14 @@ def compute_tim6_cycle_budget(
         duration_us = margined_total / p.clock_hz * 1_000_000.0
         headroom = max_allowed_cycles - margined_total
 
-        spi_wire_time_us = worst_frames * (p.spi_frame_bits / p.spi_clock_hz) * 1_000_000.0
-        blocking_spi_cycles = (
-            raw_total - spi_dma_cycles + int(round(spi_wire_time_us * 1e-6 * p.clock_hz))
-        )
-        blocking_util_pct = blocking_spi_cycles / cycle_budget * 100.0
+        blocking_util_pct = raw_util_pct
 
         modes[mode_name] = ModeCycleBreakdown(
             mode=mode_name,
             spi_frames_worst_case=worst_frames,
             spi_frames_steady_state=steady_frames,
             nvic_and_guard_cycles=nvic_and_guard,
-            spi_dma_cpu_cycles=spi_dma_cycles,
+            spi_setup_cpu_cycles=spi_setup_cycles,
             pwl_interp_cycles=pwl_cycles,
             equalizer_and_safety_cycles=eq_safety_cycles,
             bookkeeping_cycles=p.bookkeeping_cycles,
@@ -1159,7 +1158,7 @@ def compute_tim6_cycle_budget(
 
 @dataclasses.dataclass(frozen=True)
 class Stm32BuildAuditReport:
-    """Complete STM32H723 firmware build, SRAM footprint, and 25 kHz TIM6 budget report."""
+    """Complete STM32H723 firmware build, SRAM footprint, and TIM6 sync budget report."""
 
     kalico_repo: str | None
     sync_c_path: str | None
@@ -1182,7 +1181,7 @@ class Stm32BuildAuditReport:
 
     def format_summary(self) -> str:
         lines = [
-            "STM32H723 (480 MHz) Kalico tmc4671_sync.c Firmware Readiness Audit",
+            "STM32H723 (520 MHz) Kalico tmc4671_sync.c Firmware Readiness Audit",
             "=" * 68,
             f"Kalico source : {self.sync_c_path or 'not found (analytical mode)'}",
         ]
@@ -1219,7 +1218,7 @@ class Stm32BuildAuditReport:
         lines.append(
             f"TIM6 {cb.isr_rate_hz // 1000} kHz @ {cb.clock_hz // 1_000_000} MHz   : {cb_status} — "
             f"worst={cb.worst_case_cycles}/{cb.cycle_budget_per_tick} cycles "
-            f"({cb.worst_case_cpu_utilization_pct:.2f}% < {cb.max_cpu_utilization_pct:.1f}%, "
+            f"({cb.worst_case_cpu_utilization_pct:.2f}% vs {cb.max_cpu_utilization_pct:.1f}%, "
             f"{cb.worst_case_isr_duration_us:.2f} us / {cb.tick_period_us:.1f} us, "
             f"mode={cb.worst_case_mode})"
         )
@@ -1227,7 +1226,7 @@ class Stm32BuildAuditReport:
         for m in cb.modes.values():
             lines.append(
                 f"  - {m.mode:<28}: {m.margined_total_cycles:5d} cyc "
-                f"({m.cpu_utilization_pct:5.2f}% DMA vs {m.blocking_spi_cpu_utilization_pct:6.1f}% "
+                f"({m.cpu_utilization_pct:5.2f}% incl. margin vs {m.blocking_spi_cpu_utilization_pct:6.1f}% "
                 f"blocking@{spi_mhz:g}MHz; SPI={m.spi_frames_worst_case}f, "
                 f"PWL={m.pwl_interp_cycles}c, EQ={m.equalizer_and_safety_cycles}c)"
             )
@@ -1242,7 +1241,7 @@ def run_stm32_build_audit(
     require_arm: bool = False,
     cycle_params: IsrCycleModelParams | None = None,
 ) -> Stm32BuildAuditReport:
-    """Run the full STM32H723 firmware syntax, SRAM footprint, and TIM6 25 kHz budget audit."""
+    """Run the full STM32H723 firmware syntax, SRAM footprint, and TIM6 sync budget audit."""
     repo = locate_kalico_repo(kalico_repo)
     sync_c = locate_kalico_sync_c(kalico_repo)
     if require_kalico and sync_c is None:
@@ -1283,7 +1282,7 @@ def run_stm32_build_audit(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Audit Kalico STM32H723 tmc4671_sync.c C99 compile, SRAM, and TIM6 25 kHz budget."
+        description="Audit Kalico STM32H723 tmc4671_sync.c C99 compile, SRAM, and TIM6 sync budget."
     )
     parser.add_argument(
         "--kalico-repo",

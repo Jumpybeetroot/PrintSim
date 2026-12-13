@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import hashlib
 import importlib.util
 import io
 import json
@@ -60,10 +61,12 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
 
+from printsim.gcode.parser import MotionModes
 from printsim.schema import PrinterSpec
 
 from .kalico_bridge import resolve_kalico_repo
 from .klippy_batch import (
+    batch_geometry_kwargs,
     generate_dual_ouroboros_batch_cfg,
     is_klippy_batch_available,
     run_klippy_batch,
@@ -185,17 +188,18 @@ class AdapterRunConfig:
     max_z_accel_mm_s2: float | None = None
     scv_mm_s: float | None = None
     max_jerk_mm_s3: float | None = None
-    corner_spline_tolerance_mm: float = 0.015
+    corner_spline_tolerance_mm: float | None = None
     junction_deviation_mm: float = 0.015  # Marlin 2.x JD
     rrf_instant_dv_mm_s: float = 10.0  # RRF M566 instantaneous speed change
     shaper_type: str = "auto"
     shaper_freq_x_hz: float | None = None
     shaper_freq_y_hz: float | None = None
-    shaper_damping_x: float = 0.08
-    shaper_damping_y: float = 0.065
+    shaper_damping_x: float | None = None
+    shaper_damping_y: float | None = None
     mode_inverse: str = "none"  # "none" | "kelvin_voigt" | "ground_damped"
     pressure_advance_s: float = 0.025
     use_live_binary: bool = False
+    allow_live_fallback: bool = False
     trace_source: str | pathlib.Path | None = None
     max_samples: int = 120_000
 
@@ -274,6 +278,8 @@ class ParsedMove3D:
     tool_index: int
     idex_mode: IdexMode
     accel_override_mm_s2: float | None = None
+    source_line: int = -1
+    dwell_s: float = 0.0
 
     @property
     def dx_mm(self) -> float:
@@ -388,20 +394,18 @@ def parse_gcode_3d_moves(
     *,
     default_feed_mm_s: float = 150.0,
     start_xyz_mm: tuple[float, float, float] = (0.0, 0.0, 0.2),
+    dialect: str = "kalico",
 ) -> list[ParsedMove3D]:
     """Parse 3D G-code into ``ParsedMove3D`` segments (supports G0/G1/G2/G3, T*, M605, features)."""
     x, y, z = (float(v) for v in start_xyz_mm)
-    e = 0.0
+    modes = MotionModes(dialect)
     feed_mm_s = float(default_feed_mm_s)
-    abs_xyz = True
-    abs_e = False  # M83 relative extrusion default if unspecified, switched by M82/M83
     feature = "default"
     tool_index = 0
     idex_mode: IdexMode = "primary"
-    accel_override: float | None = None
     moves: list[ParsedMove3D] = []
 
-    for raw_line in gcode_text.splitlines():
+    for line_no, raw_line in enumerate(gcode_text.splitlines(), 1):
         line = raw_line.strip()
         if not line:
             continue
@@ -435,7 +439,7 @@ def parse_gcode_3d_moves(
         if code_upper.startswith("SET_VELOCITY_LIMIT"):
             m_acc = re.search(r"ACCEL\s*=\s*([0-9.]+)", code_upper)
             if m_acc:
-                accel_override = float(m_acc.group(1))
+                modes.print_accel = modes.travel_accel = float(m_acc.group(1))
             continue
 
         # Tool changes T0 / T1 / T2 / T3
@@ -450,32 +454,33 @@ def parse_gcode_3d_moves(
         words = {k: float(v) for k, v in tokens[1:]}
 
         if cmd == "G90":
-            abs_xyz = True
+            modes.absolute_xyz = True
             continue
         if cmd == "G91":
-            abs_xyz = False
+            modes.absolute_xyz = False
             continue
         if cmd == "M82":
-            abs_e = True
+            modes.absolute_e = True
             continue
         if cmd == "M83":
-            abs_e = False
+            modes.absolute_e = False
+            continue
+        if cmd == "G28":
+            x, y, z = modes.home((x, y, z), code_upper)
             continue
         if cmd == "G92":
-            if "X" in words:
-                x = words["X"]
-            if "Y" in words:
-                y = words["Y"]
-            if "Z" in words:
-                z = words["Z"]
-            if "E" in words:
-                e = words["E"]
+            modes.set_position((x, y, z), words)
+            continue
+        if cmd == "G4":
+            dwell = max(0.0, words.get("S", 0.0)) + max(0.0, words.get("P", 0.0)) / 1000
+            if dwell > 0:
+                moves.append(ParsedMove3D(
+                    x, y, z, x, y, z, 0.0, 0.0, "dwell", True,
+                    tool_index, idex_mode, source_line=line_no, dwell_s=dwell,
+                ))
             continue
         if cmd == "M204":
-            if "S" in words and words["S"] > 0.0:
-                accel_override = words["S"]
-            elif "P" in words and words["P"] > 0.0:
-                accel_override = words["P"]
+            modes.set_acceleration(words)
             continue
         if cmd == "M605":
             s_mode = int(round(words.get("S", 1.0)))
@@ -490,20 +495,9 @@ def parse_gcode_3d_moves(
         if cmd in ("G0", "G1", "G2", "G3"):
             if "F" in words and words["F"] > 0.0:
                 feed_mm_s = words["F"] / 60.0
-            nx = words["X"] if (abs_xyz and "X" in words) else (x + words.get("X", 0.0))
-            ny = words["Y"] if (abs_xyz and "Y" in words) else (y + words.get("Y", 0.0))
-            nz = words["Z"] if (abs_xyz and "Z" in words) else (z + words.get("Z", 0.0))
-            if "E" in words:
-                if abs_e:
-                    de = words["E"] - e
-                    e = words["E"]
-                else:
-                    de = words["E"]
-                    e += de
-            else:
-                de = 0.0
-
-            is_travel = (cmd == "G0") or (de <= 0.0)
+            (nx, ny, nz), de = modes.move((x, y, z), words)
+            is_travel = de <= 0.0
+            accel_override = modes.travel_accel if is_travel else modes.print_accel
             if cmd in ("G2", "G3"):
                 arc_moves = _expand_arc_to_moves(
                     is_cw=(cmd == "G2"),
@@ -512,14 +506,16 @@ def parse_gcode_3d_moves(
                     feature=feature, tool_index=tool_index, idex_mode=idex_mode,
                     accel_override=accel_override,
                 )
+                for segment in arc_moves:
+                    segment.source_line = line_no
                 moves.extend(arc_moves)
             else:
                 if math.hypot(nx - x, ny - y) > 1e-7 or abs(nz - z) > 1e-7 or abs(de) > 1e-7:
                     moves.append(
                         ParsedMove3D(
                             x, y, z, nx, ny, nz, de, feed_mm_s,
-                            "travel" if (is_travel and feature == "default") else feature,
-                            is_travel, tool_index, idex_mode, accel_override,
+                            "travel" if is_travel else feature,
+                            is_travel, tool_index, idex_mode, accel_override, line_no,
                         )
                     )
             x, y, z = nx, ny, nz
@@ -549,7 +545,8 @@ def _resolve_shaper_freqs(
         else:
             fx = fx or 110.0
             fy = fy or 75.0
-    return fx, fy, float(cfg.shaper_damping_x), float(cfg.shaper_damping_y)
+    return (fx, fy, 0.08 if cfg.shaper_damping_x is None else float(cfg.shaper_damping_x),
+            0.065 if cfg.shaper_damping_y is None else float(cfg.shaper_damping_y))
 
 
 def _junction_speed_scv(
@@ -565,10 +562,9 @@ def _junction_speed_scv(
     if sin_half <= 1e-9:
         return 1e9
     r_eff = (scv * scv) / max(a_eff, 1.0)
-    # Klipper SCV formula: v^2 = r * a * sin(theta/2) / (1 - sin(theta/2)) where r = scv^2 / (a * (sqrt(2)-1))
-    # Equivalent standard Klipper formula:
+    # Normalize to exactly SCV at a 90 degree junction.
     sin_half_inv = max(1.0 - sin_half, 1e-6)
-    v2 = a_eff * (r_eff / (math.sqrt(2.0) - 1.0)) * (sin_half / sin_half_inv)
+    v2 = a_eff * (r_eff * (math.sqrt(2.0) - 1.0)) * (sin_half / sin_half_inv)
     return math.sqrt(max(0.0, v2))
 
 
@@ -680,18 +676,18 @@ def _apply_adapter_shaping(
     Returns ``(t_out_s, x_shaped_mm, y_shaped_mm)`` (preserving any shaper tail pad).
     """
     st = shaper_type.strip().lower()
-    if st in ("none", "off"):
+    if st == "off":
+        st = "none"
+    if st == "none" and mode_inverse == "none":
         return t_s.copy(), x_mm.copy(), y_mm.copy()
 
     dt_s = float(t_s[1] - t_s[0]) if len(t_s) >= 2 else 2e-4
     if st in ("smooth_flatness", "smooth_mzv", "daa"):
+        if mode_inverse != "none":
+            raise ValueError(f"Cannot combine {st!r} with mode inverse {mode_inverse!r}")
         xs = _apply_smooth_polynomial_shaper(x_mm, dt_s, fx_hz, kind=st, zeta=zeta_x)
         ys = _apply_smooth_polynomial_shaper(y_mm, dt_s, fy_hz, kind=st, zeta=zeta_y)
         return t_s.copy(), xs, ys
-
-    # Map zvd -> mzv for serval_batch's exact continuous impulse convolver
-    klipper_shaper = "mzv" if st in ("zvd", "ei2") else (st if st in ("zv", "mzv", "ei") else "mzv")
-    mi = mode_inverse if mode_inverse in ("none", "kelvin_voigt", "ground_damped") else "none"
 
     dummy = PlannerTrajectory(
         name="shaper_tmp",
@@ -706,8 +702,8 @@ def _apply_adapter_shaping(
     )
     shaped = apply_mode_inverse_and_shaper(
         dummy,
-        shaper_type=klipper_shaper,
-        mode_inverse_kind=mi,
+        shaper_type=st,
+        mode_inverse_kind=mode_inverse,
         f_x_hz=fx_hz,
         f_y_hz=fy_hz,
         zeta_x=zeta_x,
@@ -743,7 +739,7 @@ def _plan_3d_moves_kinematic(
     a_max_global = float(cfg.max_accel_mm_s2 or spec.kinematics.max_accel_mm_s2)
     vz_max = float(cfg.max_z_velocity_mm_s or spec.kinematics.max_z_velocity_mm_s)
     az_max = float(cfg.max_z_accel_mm_s2 or spec.kinematics.max_z_accel_mm_s2)
-    scv = float(cfg.scv_mm_s or spec.kinematics.square_corner_velocity_mm_s)
+    scv = float(spec.kinematics.square_corner_velocity_mm_s if cfg.scv_mm_s is None else cfg.scv_mm_s)
 
     n_m = len(moves)
     lengths = np.zeros(n_m, dtype=float)
@@ -754,6 +750,8 @@ def _plan_3d_moves_kinematic(
 
     for idx, m in enumerate(moves):
         feature_counts[m.feature] = feature_counts.get(m.feature, 0) + 1
+        if m.dwell_s:
+            continue
         d = m.length_3d_mm
         if d <= 1e-9:
             # Pure E retraction/prime move
@@ -765,7 +763,7 @@ def _plan_3d_moves_kinematic(
         lengths[idx] = d
         u_vecs[idx] = np.array([m.dx_mm / d, m.dy_mm / d, m.dz_mm / d])
         a_m = float(m.accel_override_mm_s2 or a_max_global)
-        if per_feature_accel:
+        if per_feature_accel and m.accel_override_mm_s2 is None:
             a_m *= _KALICO_FEATURE_ACCEL_SCALE.get(m.feature, 0.85)
         v_m = min(max(m.feed_mm_s, 1.0), v_max_global)
         # Respect Z-axis velocity & accel limits on vertical or helical segments
@@ -821,6 +819,11 @@ def _plan_3d_moves_kinematic(
 
     t_cursor = 0.0
     for i in range(n_m):
+        if moves[i].dwell_s:
+            seg_t0[i] = t_cursor
+            seg_dt[i] = seg_tc[i] = moves[i].dwell_s
+            t_cursor += moves[i].dwell_s
+            continue
         v0 = float(v_junc[i])
         v1 = float(v_junc[i + 1])
         a = float(accels[i])
@@ -934,6 +937,10 @@ def _plan_3d_moves_kinematic(
         idex_mode=dominant_idex,
         reference_xyz_mm=ref_xyz,
         metadata={
+            # Segment boundaries are in planner time, before input-shaper tail padding.
+            "move_starts_s": seg_t0.tolist(),
+            "source_lines": [m.source_line for m in moves],
+            "move_features": ["travel" if m.is_travel and not m.dwell_s else m.feature for m in moves],
             "corner_law": corner_law,
             "shaper_type": shaper_type,
             "fx_hz": fx_hz,
@@ -1120,8 +1127,10 @@ class KalicoAdapter:
         config: AdapterRunConfig | None = None,
     ) -> FirmwarePlanResult:
         cfg = config or AdapterRunConfig()
-        moves = parse_gcode_3d_moves(gcode_text)
-        shaper = self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type
+        moves = parse_gcode_3d_moves(gcode_text, dialect=self.firmware_family)
+        shaper = (self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type).lower().strip()
+        if shaper == "off":
+            shaper = "none"
 
         # Kalico finite-jerk short S-curve window (~0.6 ms when max_jerk > 0)
         j_lim = (
@@ -1130,7 +1139,11 @@ class KalicoAdapter:
             else float(getattr(spec.kinematics, "max_jerk_mm_s3", 0.0))
         )
         a_nom = float(cfg.max_accel_mm_s2 or spec.kinematics.max_accel_mm_s2)
-        scurve_s = min(0.0012, a_nom / j_lim) if j_lim > 1.0 else 0.0006
+        spline_tol = (spec.kinematics.corner_spline_tolerance_mm
+                      if cfg.corner_spline_tolerance_mm is None else cfg.corner_spline_tolerance_mm)
+        if not all(math.isfinite(v) and v >= 0.0 for v in (j_lim, spline_tol)):
+            raise ValueError("Kalico jerk and spline limits must be finite and non-negative")
+        scurve_s = min(0.0012, a_nom / j_lim) if j_lim > 0.0 else 0.0
 
         traj_3d, feat_counts = _plan_3d_moves_kinematic(
             moves,
@@ -1145,33 +1158,24 @@ class KalicoAdapter:
 
         wire_stats: dict[str, Any] = {}
         exec_mode = "emulated_planner"
-        if cfg.use_live_binary and self.is_live_available():
+        if cfg.use_live_binary and re.search(r"(?im)^\s*T0*[1-9]\d*\s*(?:;.*)?$", gcode_text):
+            raise ValueError("Live Kalico comparison has one tool. Use emulation for tool changes.")
+        if cfg.use_live_binary:
             try:
+                if not self.is_live_available():
+                    raise FileNotFoundError(f"Missing klippy.py or msgproto.py under {self.kalico_repo}")
+                geometry = batch_geometry_kwargs(spec)
+                if cfg.max_z_velocity_mm_s is not None:
+                    geometry["max_z_velocity_mm_s"] = cfg.max_z_velocity_mm_s
+                if cfg.max_z_accel_mm_s2 is not None:
+                    geometry["max_z_accel_mm_s2"] = cfg.max_z_accel_mm_s2
                 from .plant import PlantParams
                 from .wire_to_plant import WirePlantConfig, replay_klippy_batch_to_plant
 
                 fx_hz, fy_hz, zeta_x, zeta_y = _resolve_shaper_freqs(spec, cfg)
                 bx_mm, by_mm, bz_mm = (float(v) for v in spec.kinematics.build_volume_mm)
-                klippy_shaper = (
-                    shaper
-                    if shaper
-                    in (
-                        "zv",
-                        "mzv",
-                        "zvd",
-                        "ei",
-                        "2hump_ei",
-                        "3hump_ei",
-                        "smooth_zv",
-                        "smooth_mzv",
-                        "smooth_ei",
-                        "smooth_2hump_ei",
-                        "smooth_flatness",
-                        "smooth_flatness_zvd",
-                        "smooth_flatness_ei",
-                    )
-                    else "smooth_flatness"
-                )
+                klippy_shaper = shaper
+                shaping = shaper != "none"
                 params_2d = PlantParams.from_printer_spec(spec)
                 bm_pts_x = [0.15 * bx_mm, 0.5 * bx_mm, 0.85 * bx_mm]
                 bm_pts_y = [0.15 * by_mm, 0.5 * by_mm, 0.85 * by_mm]
@@ -1183,9 +1187,10 @@ class KalicoAdapter:
                     [params_2d.sample_spatial_freq_hz(px, py, "y") for px in bm_pts_x]
                     for py in bm_pts_y
                 ]
-                live_j = float(j_lim if j_lim > 1.0 else 40_000_000.0)
-                live_spline_tol = float(cfg.corner_spline_tolerance_mm)
+                live_j = float(j_lim)
+                live_spline_tol = float(spline_tol)
                 cfg_txt = generate_dual_ouroboros_batch_cfg(
+                    **geometry,
                     f_x_hz=fx_hz,
                     f_y_hz=fy_hz,
                     damping_ratio_x=zeta_x,
@@ -1193,7 +1198,7 @@ class KalicoAdapter:
                     max_x_accel_mm_s2=a_nom,
                     max_y_accel_mm_s2=a_nom,
                     max_velocity_mm_s=float(cfg.max_velocity_mm_s or spec.kinematics.max_velocity_mm_s),
-                    square_corner_velocity_mm_s=float(cfg.scv_mm_s or spec.kinematics.square_corner_velocity_mm_s),
+                    square_corner_velocity_mm_s=float(spec.kinematics.square_corner_velocity_mm_s if cfg.scv_mm_s is None else cfg.scv_mm_s),
                     bed_x_mm=bx_mm,
                     bed_y_mm=by_mm,
                     bed_z_mm=bz_mm,
@@ -1205,21 +1210,21 @@ class KalicoAdapter:
                     linearization_velocity=3.0,
                     pa_smooth_time_s=0.010,
                     enable_feature_accel=True,
-                    enable_belt_map=True,
-                    time_scale_shapers=True,
+                    enable_belt_map=shaping,
+                    time_scale_shapers=shaping,
                     belt_map_x_points=bm_pts_x,
                     belt_map_y_points=bm_pts_y,
                     belt_map_freq_x_grid=bm_grid_x,
                     belt_map_freq_y_grid=bm_grid_y,
-                    enable_shape_aware_shaping=True,
+                    enable_shape_aware_shaping=shaping,
                     corner_spline_tolerance_mm=live_spline_tol,
                     max_jerk_mm_s3=live_j,
-                    scurve_enabled=True,
+                    scurve_enabled=live_j > 0.0,
                     minimum_cruise_ratio=0.0,
                     enable_gcode_arcs=True,
                     arc_resolution_mm=0.25,
                     arc_tolerance_mm=0.005,
-                    shaper_pre_expand=True,
+                    shaper_pre_expand=shaping,
                     feature_overrides={
                         "outer_wall_max_x_accel": a_nom,
                         "outer_wall_max_y_accel": a_nom,
@@ -1236,9 +1241,9 @@ class KalicoAdapter:
                 live_gcode = gcode_text
                 if "G28" not in gcode_text.upper() and "SET_KINEMATIC_POSITION" not in gcode_text.upper():
                     live_gcode = f"SET_KINEMATIC_POSITION X={x0:.4f} Y={y0:.4f} Z={z0:.4f}\n" + gcode_text
-                # Strip multi-tool T0/T1 lines when batch config has single extruder
+                # Redundant T0 is harmless on a single-extruder configuration.
                 live_gcode = "\n".join(
-                    ln for ln in live_gcode.splitlines() if not re.match(r"^\s*T\d+\s*(;.*)?$", ln)
+                    ln for ln in live_gcode.splitlines() if not re.match(r"^\s*T0+\s*(;.*)?$", ln, re.I)
                 ) + "\n"
                 wcfg = WirePlantConfig(
                     include_frame_mode=False,
@@ -1250,18 +1255,27 @@ class KalicoAdapter:
                     live_gcode,
                     params=params_2d,
                     config=wcfg,
-                    plant_mode="open_loop_stepper",
+                    plant_mode="foc" if spec.kinematics.drive_type == "foc_servo" else "open_loop_stepper",
                     timeout_s=25.0,
                 )
+                host_ok = bool(wire_res.klippy_batch_passed)
+                command_valid = bool(wire_res.extra.get("command_valid", False))
                 wire_stats = {
-                    "passed": bool(wire_res.klippy_batch_passed),
+                    "host_passed": host_ok,
+                    "command_valid": command_valid,
+                    "plant_passed": bool(wire_res.passed),
+                    "passed": host_ok and command_valid and bool(wire_res.passed),
+                    "cfg_sha256": hashlib.sha256(cfg_txt.encode()).hexdigest(),
+                    "gcode_sha256": hashlib.sha256(live_gcode.encode()).hexdigest(),
                     "total_steps": int(wire_res.step_timing.total_steps),
                     "queue_step_packets": int(wire_res.command_counts.get("queue_step", 0))
                     + int(wire_res.command_counts.get("queue_step_hp", 0)),
                     "step_timing_ok": bool(wire_res.step_timing.passed),
                     "wire_duration_s": round(float(wire_res.sim_duration_s), 5),
                 }
-                if wire_res.klippy_batch_passed and len(wire_res.t_s) >= 2:
+                if host_ok and not command_valid:
+                    raise RuntimeError("Invalid live wire timing, synchronization or feed-forward sequence")
+                if host_ok and len(wire_res.t_s) >= 2:
                     dt_wire = float(wire_res.t_s[1] - wire_res.t_s[0])
                     stride = max(1, int(round(float(cfg.dt_sample_s) / max(dt_wire, 1e-6))))
                     if len(wire_res.t_s) // stride > cfg.max_samples:
@@ -1280,6 +1294,24 @@ class KalicoAdapter:
                         if wire_res.e_cmd_mm is not None and len(wire_res.e_cmd_mm) == len(wire_res.t_s)
                         else np.zeros_like(t_live)
                     )
+                    # Trim pure leading/trailing Klippy batch startup/fan-off idle so live duration
+                    # is measured on the exact active-motion window (parity with emulated adapters).
+                    if len(t_live) >= 4:
+                        dt_l = np.maximum(np.gradient(t_live), 1e-6)
+                        v_xyz = np.sqrt(
+                            (np.gradient(x_live) / dt_l) ** 2
+                            + (np.gradient(y_live) / dt_l) ** 2
+                            + (np.gradient(z_live) / dt_l) ** 2
+                        )
+                        act_idx = np.flatnonzero(v_xyz >= 0.5)
+                        if len(act_idx) >= 2:
+                            i0 = max(0, int(act_idx[0]) - 1)
+                            i1 = min(len(t_live), int(act_idx[-1]) + 2)
+                            t_live = t_live[i0:i1] - float(t_live[i0])
+                            x_live = x_live[i0:i1]
+                            y_live = y_live[i0:i1]
+                            z_live = z_live[i0:i1]
+                            e_live = e_live[i0:i1]
                     traj_3d = Trajectory3D(
                         name=f"{self.name}_live_batch",
                         t_s=t_live,
@@ -1291,7 +1323,8 @@ class KalicoAdapter:
                         idex_mode=traj_3d.idex_mode,
                         reference_xyz_mm=traj_3d.reference_xyz_mm,
                         metadata={
-                            **dict(traj_3d.metadata),
+                            # Live wire times do not share the emulated planner clock.
+                            "fx_hz": fx_hz, "fy_hz": fy_hz,
                             "execution_mode": "live_batch",
                             "shaper_type": klippy_shaper,
                             "corner_spline_tolerance_mm": live_spline_tol,
@@ -1299,10 +1332,30 @@ class KalicoAdapter:
                         },
                     )
                     exec_mode = "live_batch"
-                elif wire_res.extra.get("klippy_error_lines"):
-                    wire_stats["live_error"] = "; ".join(wire_res.extra["klippy_error_lines"][:3])
-            except Exception as exc:  # pragma: no cover - defensive fallback
-                wire_stats = {"live_error": str(exc)}
+                else:
+                    errors = wire_res.extra.get("klippy_error_lines") or []
+                    tail = wire_res.extra.get("klippy_log_tail", "")
+                    detail = " / ".join(errors[:3]) or tail[-1200:] or "No usable wire samples"
+                    raise RuntimeError(detail)
+            except Exception as exc:
+                detail = f"Live Kalico at {self.kalico_repo} failed ({type(exc).__name__}): {exc}"
+                if not cfg.allow_live_fallback:
+                    raise RuntimeError(detail) from exc
+                wire_stats.update(passed=False, live_error=detail)
+
+        planner = {
+            "kalico_repo": str(self.kalico_repo) if cfg.use_live_binary else None,
+            "max_jerk_mm_s3": float(j_lim),
+            "scurve_smoothing_s": scurve_s if exec_mode == "emulated_planner" else None,
+            "corner_spline_tolerance_mm": float(spline_tol) if exec_mode == "live_batch" else 0.0,
+            "requested_spline_tolerance_mm": float(spline_tol),
+            "max_accel_mm_s2": a_nom,
+            "max_velocity_mm_s": cfg.max_velocity_mm_s or spec.kinematics.max_velocity_mm_s,
+            "scv_mm_s": spec.kinematics.square_corner_velocity_mm_s if cfg.scv_mm_s is None else cfg.scv_mm_s,
+            "dialect": self.firmware_family,
+            "ranking_eligible": not bool(wire_stats.get("live_error")),
+        }
+        traj_3d.metadata.update(planner)
 
         return FirmwarePlanResult(
             adapter_name=self.name,
@@ -1315,6 +1368,7 @@ class KalicoAdapter:
             feature_counts=feat_counts,
             shaper_applied=shaper,
             wire_stats=wire_stats,
+            metadata=planner,
         )
 
 
@@ -1345,8 +1399,10 @@ class MainlineKlipperAdapter:
         config: AdapterRunConfig | None = None,
     ) -> FirmwarePlanResult:
         cfg = config or AdapterRunConfig()
-        moves = parse_gcode_3d_moves(gcode_text)
-        shaper = self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type
+        moves = parse_gcode_3d_moves(gcode_text, dialect=self.firmware_family)
+        shaper = (self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type).lower().strip()
+        if shaper == "off":
+            shaper = "none"
         traj_3d, feat_counts = _plan_3d_moves_kinematic(
             moves,
             spec,
@@ -1386,7 +1442,7 @@ class ServalAdapter:
         serval_repo: str | pathlib.Path | None = None,
         dump_cmd: list[str] | None = None,
         shaper_type: str = "zv",
-        mode_inverse: str = "kelvin_voigt",
+        mode_inverse: str | None = None,
         corner_dev_um: float = 25.0,
     ) -> None:
         self.name = name
@@ -1410,8 +1466,15 @@ class ServalAdapter:
     ) -> FirmwarePlanResult:
         cfg = config or AdapterRunConfig()
         fx_hz, fy_hz, zeta_x, zeta_y = _resolve_shaper_freqs(spec, cfg)
-        shaper = self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type
+        shaper = (self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type).lower().strip()
+        if shaper == "off":
+            shaper = "none"
+        # Disabling shaping disables the implicit prefilter too. An explicitly
+        # requested inverse remains independent and must appear in the result.
         mi = self.default_mode_inverse if cfg.mode_inverse == "none" else cfg.mode_inverse
+        if mi is None:
+            mi = "none" if shaper == "none" else "kelvin_voigt"
+        applied = shaper if mi == "none" else f"{shaper}+{mi}"
 
         if cfg.trace_source is not None:
             traj_2d = (
@@ -1433,7 +1496,7 @@ class ServalAdapter:
                 duration_s=traj_3d.duration_s,
                 move_count=max(1, len(traj_2d.t_s) - 1),
                 feature_counts={"serval_trace": 1},
-                shaper_applied=f"{shaper}+{mi}",
+                shaper_applied=applied,
             )
 
         if cfg.use_live_binary and self.is_live_available():
@@ -1458,14 +1521,14 @@ class ServalAdapter:
                 duration_s=traj_3d.duration_s,
                 move_count=max(1, len(traj_2d.t_s) - 1),
                 feature_counts={"serval_batch": 1},
-                shaper_applied=f"{shaper}+{mi}",
+                shaper_applied=applied,
                 metadata={"serval_source": res.source},
             )
 
         # Emulated Serval clothoid planner: for planar multi-vertex paths use exact
         # build_clothoid_corner_trajectory; for general 3D multi-layer G-code stitch
         # planar clothoid layers cleanly while preserving Z & E.
-        moves = parse_gcode_3d_moves(gcode_text)
+        moves = parse_gcode_3d_moves(gcode_text, dialect=self.firmware_family)
         feat_counts: dict[str, int] = {}
         for m in moves:
             feat_counts[m.feature] = feat_counts.get(m.feature, 0) + 1
@@ -1474,7 +1537,10 @@ class ServalAdapter:
         a_max = float(cfg.max_accel_mm_s2 or spec.kinematics.max_accel_mm_s2)
 
         # Check if moves form a single planar XY polyline (common in corner/hole torture tests)
-        is_single_layer = bool(moves) and all(abs(m.dz_mm) < 1e-6 for m in moves) and len(moves) <= 40
+        is_single_layer = 2 <= len(moves) <= 40 and all(
+            abs(m.dz_mm) < 1e-6 and not m.dwell_s and m.length_3d_mm > 1e-4
+            and m.tool_index == 0 for m in moves
+        )
         if is_single_layer and len(moves) >= 2:
             verts = [(moves[0].x0_mm, moves[0].y0_mm)] + [(m.x1_mm, m.y1_mm) for m in moves]
             # Deduplicate consecutive identical points
@@ -1492,16 +1558,28 @@ class ServalAdapter:
                     dt_sample_s=cfg.dt_sample_s,
                     name=f"{self.name}_clothoid",
                 )
+                # Map the rounded path back to the original vertices by arc length.
+                # Timing follows the clothoid speed profile, including corner braking.
+                distance = np.r_[0.0, np.cumsum(np.hypot(np.diff(clothoid.x_mm), np.diff(clothoid.y_mm)))]
+                edges = np.r_[0.0, np.cumsum([m.length_3d_mm for m in moves])]
+                progress = distance * edges[-1] / max(distance[-1], 1e-12)
+                extrusion = np.r_[0.0, np.cumsum([m.de_mm for m in moves])]
+                clothoid = dataclasses.replace(clothoid, e_mm=np.interp(progress, edges, extrusion))
                 shaped = apply_mode_inverse_and_shaper(
                     clothoid,
-                    shaper_type=shaper if shaper in ("none", "zv", "mzv", "ei") else "zv",
-                    mode_inverse_kind=mi if mi in ("none", "kelvin_voigt", "ground_damped") else "kelvin_voigt",
+                    shaper_type=shaper,
+                    mode_inverse_kind=mi,
                     f_x_hz=fx_hz,
                     f_y_hz=fy_hz,
                     zeta_x=zeta_x,
                     zeta_y=zeta_y,
                 )
                 traj_3d = Trajectory3D.from_planner_trajectory(shaped, z_mm=moves[0].z0_mm)
+                traj_3d.metadata.update(
+                    move_starts_s=np.interp(edges[:-1], progress, clothoid.t_s).tolist(),
+                    source_lines=[m.source_line for m in moves],
+                    move_features=["travel" if m.is_travel else m.feature for m in moves],
+                )
                 return FirmwarePlanResult(
                     adapter_name=self.name,
                     firmware_family=self.firmware_family,
@@ -1511,7 +1589,7 @@ class ServalAdapter:
                     duration_s=traj_3d.duration_s,
                     move_count=len(moves),
                     feature_counts=feat_counts,
-                    shaper_applied=f"{shaper}+{mi}",
+                    shaper_applied=applied,
                     metadata={"clothoid_c2": True},
                 )
 
@@ -1536,7 +1614,7 @@ class ServalAdapter:
             duration_s=traj_3d.duration_s,
             move_count=len(moves),
             feature_counts=feat_counts,
-            shaper_applied=f"{shaper}+{mi}",
+            shaper_applied=applied,
         )
 
 
@@ -1574,8 +1652,10 @@ class MarlinAdapter:
                 adapter_name=self.name,
                 dt_default_s=cfg.dt_sample_s,
             )
-        moves = parse_gcode_3d_moves(gcode_text)
-        shaper = self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type
+        moves = parse_gcode_3d_moves(gcode_text, dialect=self.firmware_family)
+        shaper = (self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type).lower().strip()
+        if shaper == "off":
+            shaper = "none"
         cfg_marlin = dataclasses.replace(
             cfg,
             junction_deviation_mm=cfg.junction_deviation_mm or self.junction_deviation_mm,
@@ -1638,8 +1718,10 @@ class RepRapFirmwareAdapter:
                 adapter_name=self.name,
                 dt_default_s=cfg.dt_sample_s,
             )
-        moves = parse_gcode_3d_moves(gcode_text)
-        shaper = self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type
+        moves = parse_gcode_3d_moves(gcode_text, dialect=self.firmware_family)
+        shaper = (self.default_shaper if cfg.shaper_type == "auto" else cfg.shaper_type).lower().strip()
+        if shaper == "off":
+            shaper = "none"
         cfg_rrf = dataclasses.replace(
             cfg,
             rrf_instant_dv_mm_s=cfg.rrf_instant_dv_mm_s or self.instant_dv_mm_s,
@@ -2095,6 +2177,8 @@ class FirmwareBenchmarkEntry:
             "pa_corner_blob_mm3": round(self.pa_corner_blob_mm3, 4),
             "motor_saturation_pct": round(self.motor_saturation_pct, 3),
             "missed_step_detected": bool(self.missed_step_detected),
+            "planner": self.plan_result.metadata,
+            "wire_stats": self.plan_result.wire_stats,
         }
 
 
@@ -2153,15 +2237,25 @@ class FirmwareABReport:
             f"- **Slicer**: `{self.slicer_result.slicer_source}` | **Post-process**: `{self.slicer_result.postprocess_summary.source}` "
             f"(arcs={self.slicer_result.postprocess_summary.arcs_fitted}, features={self.slicer_result.postprocess_summary.feature_transitions})",
             "",
-            "| Adapter | Family | Shaper | Duration (s) | RMS XY (um) | Worst Geom (um) | RMS Z (um) | Missed Steps |",
-            "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | :---: |",
+            "| Adapter | Family | Mode | Shaper | Duration (s) | RMS XY (um) | Worst Geom (um) | RMS Z (um) | Missed Steps |",
+            "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | :---: |",
         ]
         for e in self.entries:
             lines.append(
-                f"| `{e.adapter_name}` | {e.firmware_family} | `{e.shaper_applied}` | "
+                f"| `{e.adapter_name}` | {e.firmware_family} | `{e.execution_mode}` | `{e.shaper_applied}` | "
                 f"{e.duration_s:.3f} | {e.rms_xy_err_um:.2f} | {e.worst_geom_err_um:.2f} | "
                 f"{e.rms_z_err_um:.2f} | {'YES' if e.missed_step_detected else 'no'} |"
             )
+        for e in self.entries:
+            planner = e.plan_result.metadata
+            if e.firmware_family == "kalico":
+                lines.append(
+                    f"\n{e.adapter_name} · {planner.get('kalico_repo') or 'emulator'} · "
+                    f"jerk {planner.get('max_jerk_mm_s3')} mm/s³ · "
+                    f"spline {planner.get('corner_spline_tolerance_mm')} mm"
+                )
+            if error := e.plan_result.wire_stats.get("live_error"):
+                lines.append(f"**Excluded from rankings** · {error}")
         if self.pairwise_deltas:
             lines.append("")
             lines.append("| Comparison | dTime (ms) | dRMS XY (um) | dGeom (um) | Verdict |")
@@ -2214,6 +2308,19 @@ def run_firmware_ab_benchmark(
     if not adapters:
         raise ValueError("run_firmware_ab_benchmark requires at least one FirmwareAdapter")
 
+    aliases = {"rrf": "reprapfirmware", "mainline_klipper": "klipper"}
+
+    def canonical(name: str) -> str:
+        key = name.strip().lower()
+        return aliases.get(key, key)
+
+    names = [canonical(adapter.name) for adapter in adapters]
+    if len(set(names)) != len(names):
+        raise ValueError("Ambiguous firmware names. Give each adapter a distinct name.")
+    baseline_key = names[0] if baseline_name is None else canonical(baseline_name)
+    if baseline_key not in names:
+        raise ValueError(f"Unknown firmware baseline {baseline_name!r}. Choose from {names}.")
+
     if isinstance(spec_or_plant, Plant3DParams):
         plant_3d = spec_or_plant
         spec = plant_3d.source_spec or PrinterSpec(name=plant_3d.name)
@@ -2252,8 +2359,8 @@ def run_firmware_ab_benchmark(
         base_cfg,
         shaper_freq_x_hz=base_cfg.shaper_freq_x_hz or plant_3d.base_plant.f_x_hz,
         shaper_freq_y_hz=base_cfg.shaper_freq_y_hz or plant_3d.base_plant.f_y_hz,
-        shaper_damping_x=plant_3d.base_plant.zeta_x,
-        shaper_damping_y=plant_3d.base_plant.zeta_y,
+        shaper_damping_x=plant_3d.base_plant.zeta_x if base_cfg.shaper_damping_x is None else base_cfg.shaper_damping_x,
+        shaper_damping_y=plant_3d.base_plant.zeta_y if base_cfg.shaper_damping_y is None else base_cfg.shaper_damping_y,
     )
 
     entries: list[FirmwareBenchmarkEntry] = []
@@ -2300,16 +2407,14 @@ def run_firmware_ab_benchmark(
             )
         )
 
-    base_entry = entries[0]
-    if baseline_name is not None:
-        for e in entries:
-            if e.adapter_name == baseline_name:
-                base_entry = e
-                break
+    base_entry = entries[names.index(baseline_key)]
 
     deltas: list[FirmwarePairwiseDelta] = []
     for e in entries:
-        if e.adapter_name == base_entry.adapter_name:
+        if e.adapter_name == base_entry.adapter_name or any(
+            not item.plan_result.metadata.get("ranking_eligible", True)
+            for item in (e, base_entry)
+        ):
             continue
         dt_ms = (e.duration_s - base_entry.duration_s) * 1000.0
         dt_pct = 100.0 * (e.duration_s - base_entry.duration_s) / max(base_entry.duration_s, 1e-6)

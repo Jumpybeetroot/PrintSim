@@ -112,9 +112,10 @@ def _install_advanced_stubs(monkeypatch: pytest.MonkeyPatch, captured: dict[str,
     )
 
 
-def test_api_sil_run_missing_or_unreadable_kalico_repo_returns_400(tmp_path: pathlib.Path) -> None:
+def test_api_sil_run_missing_or_unreadable_kalico_repo_returns_400(tmp_path: pathlib.Path, monkeypatch) -> None:
     client = TestClient(create_app())
 
+    monkeypatch.setenv("KALICO_REPO", str(tmp_path / "does_not_exist_kalico"))
     # Completely missing path
     resp = client.post(
         "/api/sil/run",
@@ -127,14 +128,16 @@ def test_api_sil_run_missing_or_unreadable_kalico_repo_returns_400(tmp_path: pat
     # Existing directory without klippy/extras
     empty_dir = tmp_path / "empty_kalico"
     empty_dir.mkdir()
+    monkeypatch.setenv("KALICO_REPO", str(empty_dir))
     resp2 = client.post("/api/sil/run", json={"kalico_repo": str(empty_dir)})
     assert resp2.status_code == 400
     assert "klippy/extras" in resp2.json()["detail"]
 
 
-def test_api_sil_run_missing_spec_path_and_invalid_yaml(tmp_path: pathlib.Path) -> None:
+def test_api_sil_run_missing_spec_path_and_invalid_yaml(tmp_path: pathlib.Path, monkeypatch) -> None:
     client = TestClient(create_app())
     fake_kalico = _make_fake_kalico_repo(tmp_path)
+    monkeypatch.setenv("KALICO_REPO", str(fake_kalico))
 
     resp_missing = client.post(
         "/api/sil/run",
@@ -162,6 +165,7 @@ def test_api_sil_run_contract_basic_and_advanced(
     import printsim.sil as sil_pkg
 
     fake_kalico = _make_fake_kalico_repo(tmp_path)
+    monkeypatch.setenv("KALICO_REPO", str(fake_kalico))
     captured: dict[str, Any] = {}
 
     def _fake_run_virtual_bench(
@@ -172,6 +176,8 @@ def test_api_sil_run_contract_basic_and_advanced(
         frame_profile_override: str | None = None,
         report_html_path: Any = None,
         printer_cfg_path: Any = None,
+        strict: bool = False,
+        foci_backend: str = "auto",
     ) -> BenchReport:
         captured["spec_exists"] = pathlib.Path(spec_path).is_file()
         captured["spec_text"] = pathlib.Path(spec_path).read_text(encoding="utf-8")
@@ -199,10 +205,12 @@ def test_api_sil_run_contract_basic_and_advanced(
     )
     assert resp_basic.status_code == 200, resp_basic.text
     data = resp_basic.json()
-    assert set(data.keys()) == {"printer_name", "kalico_repo", "passed", "plant", "scenarios"}
+    assert set(data.keys()) == {"printer_name", "kalico_repo", "passed", "plant", "scenarios",
+                                 "inputs", "strict", "coverage", "status"}
+    assert data["coverage"]["advanced"]["status"] == "unrequested"
     assert data["passed"] is True
     assert len(data["scenarios"]) == 2
-    assert set(data["scenarios"][0].keys()) == {"name", "passed", "summary", "metrics"}
+    assert set(data["scenarios"][0].keys()) == {"name", "passed", "summary", "metrics", "backend", "reason", "status"}
     assert "advanced" not in data
     assert captured["spec_exists"] is True
 
@@ -279,6 +287,7 @@ def test_mcp_run_kalico_sil_schema_error_and_dispatch(
 
     # 3) Happy path with advanced=True
     fake_kalico = _make_fake_kalico_repo(tmp_path)
+    monkeypatch.setenv("KALICO_REPO", str(fake_kalico))
     captured: dict[str, Any] = {}
     monkeypatch.setattr(
         sil_pkg,
@@ -372,6 +381,7 @@ def test_api_sil_run_permission_error_returns_actionable_400(
     import printsim.sil as sil_pkg
 
     fake_kalico = _make_fake_kalico_repo(tmp_path)
+    monkeypatch.setenv("KALICO_REPO", str(fake_kalico))
 
     def _raise_eperm(*args: Any, **kwargs: Any) -> Any:
         raise PermissionError(1, "Operation not permitted", str(fake_kalico / "klippy/extras/tmc4671_ff_table.py"))
@@ -384,3 +394,26 @@ def test_api_sil_run_permission_error_returns_actionable_400(
     assert "Permission denied" in detail
     assert "KALICO_REPO" in detail
     assert "printsim serve" in detail
+
+
+def test_cli_advanced_json_and_saved_report_are_complete(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    import printsim.sil as sil
+    from printsim.cli import app
+
+    captured = {}
+    _install_advanced_stubs(monkeypatch, captured)
+    monkeypatch.setattr(sil, "run_virtual_bench", lambda **kw: _make_stub_report(tmp_path))
+    monkeypatch.setattr(sil, "run_hardware_whatif_matrix", lambda *a, **kw: SimpleNamespace(
+        to_dict=lambda: {"outcomes": ["control"]},
+    ))
+    path = tmp_path / "complete.json"
+    result = CliRunner().invoke(app, [
+        "sil", str(REFERENCE_SPEC_PATH), "--kalico", str(tmp_path),
+        "--advanced", "--monte-carlo", "11", "--whatif", "--save-json", str(path), "--json",
+    ])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload == json.loads(path.read_text())
+    assert payload["advanced"]["monte_carlo"]["n_trials"] == 11
+    assert payload["whatif"]["outcomes"] == ["control"]

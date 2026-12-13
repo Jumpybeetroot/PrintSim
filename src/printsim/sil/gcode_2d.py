@@ -1315,7 +1315,7 @@ def write_sil_html_report(
     scenario_rows = []
     for s in report.scenarios:
         badge_cls = "pass" if s.passed else "fail"
-        badge_txt = "PASS" if s.passed else "FAIL"
+        badge_txt = s.status.upper()
         scenario_rows.append(
             f"<tr>"
             f"<td class='mono'>{html.escape(s.name)}</td>"
@@ -1339,7 +1339,7 @@ def write_sil_html_report(
 
     overall_cls = "pass" if report.passed else "fail"
     n_scen = len(report.scenarios)
-    overall_txt = f"ALL {n_scen} SCENARIOS PASS" if report.passed else "BENCH FAILED"
+    overall_txt = f"ALL {n_scen} SCENARIOS PASS" if report.status == "pass" else f"BENCH {report.status.upper()}"
     frame_sub = (
         f" &middot; Frame={p['frame_mode_freq_hz']} Hz"
         if p.get("frame_mode_freq_hz", 0.0)

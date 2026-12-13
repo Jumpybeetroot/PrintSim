@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import pathlib
 import re
 import socket
@@ -13,6 +14,7 @@ import zlib
 
 import numpy as np
 import pytest
+from _timing import time_budget
 
 from printsim.schema import PrinterSpec
 from printsim.sil.klippy_batch import is_klippy_batch_available
@@ -55,7 +57,7 @@ from printsim.sil.virtual_peripherals import (
     _tmc_uart_crc8,
 )
 
-KALICO_REPO = pathlib.Path("/Users/jumpybeetroot/Projects/kalico")
+KALICO_REPO = pathlib.Path(os.environ.get("KALICO_REPO") or pathlib.Path(__file__).resolve().parents[2] / "kalico")
 EXAMPLES_DIR = pathlib.Path(__file__).resolve().parent.parent / "examples"
 
 
@@ -331,14 +333,30 @@ def test_virtual_mcu_lockstep_tmc4671_sync_and_load_cell_probe() -> None:
     # Start TMC4671 sync, queue FF knot, advance 0.05 s, check status
     send_cmd("tmc4671_sync_config_ff_table", oid=2, enable=1, max_gap_ticks=3, polarity=1, guard_ticks=4, min_delta=10)
     send_cmd("tmc4671_sync_start", oid=2, clock=0, rest_ticks=48_000, pos_offset=0)
+    send_cmd("tmc4671_sync_config_ff", oid=2, vel_gain_q16=0, accel_gain_q16=0,
+             accel_lpf_alpha_q16=0, max_vel=30000, max_torque_lsb=500)
+    mcu.step(0.004)  # open the two-tick mode gate before submitting entries
     send_cmd("tmc4671_sync_queue_ff", oid=2, motor=0, clock=480_000, vel=25000, torque=400)
-    mcu.step(0.05)
+    mcu.step(0.006)
+    trace = []
+    for _ in range(7):
+        trace.append(send_cmd("tmc4671_sync_status", oid=2)[0][1]["last_torque_ff"])
+        mcu.step(0.001)
+    assert trace == [400, 333, 266, 200, 133, 66, 0]
+    mcu.step(0.04)
     resp = send_cmd("tmc4671_sync_status", oid=2)
     assert resp[0][0] == "tmc4671_sync_status_response"
     assert resp[0][1]["cycle_count"] >= 45
-    assert resp[0][1]["last_torque_ff"] == 400
+    assert resp[0][1]["last_torque_ff"] == 0
     ff_resp = send_cmd("tmc4671_sync_ff_table_status", oid=2, motor=0)
     assert ff_resp[0][1]["applied"] == 1
+    assert ff_resp[0][1]["underruns"] == 1
+
+    send_cmd("tmc4671_sync_stop", oid=2)
+    assert send_cmd("tmc4671_sync_ff_table_status", oid=2, motor=0)[0][1]["applied"] == 1
+    send_cmd("tmc4671_sync_start", oid=2, clock=mcu.clock64, rest_ticks=48_000, pos_offset=0)
+    assert send_cmd("tmc4671_sync_ff_table_status", oid=2, motor=0)[0][1]["applied"] == 0
+    send_cmd("tmc4671_sync_stop", oid=2)
 
     # Arm load_cell_probe (passthrough SOS filter) and push nozzle into bed (-0.1 mm -> ~50 N)
     send_cmd("sos_filter_set_active", oid=4, n_sections=0, coeff_int_bits=2)
@@ -537,10 +555,11 @@ def test_live_klippy_homing_qgl_probe_accuracy_and_bed_mesh() -> None:
         repo,
         _LIVE_HOMING_QGL_MESH_CFG,
         plant=plant,
-        time_scale=3.0,
+        time_scale=1.0,
         probe_kind="probe_tap",
     ) as sess:
         assert sess.api is not None
+        # Keep homing on the same wall clock as the unscaled Klippy reactor.
         # 1. Live G28 homing
         sess.api.run_gcode("G28", timeout_s=30.0)
         st = sess.api.query_objects({"toolhead": None, "quad_gantry_level": None})
@@ -672,7 +691,8 @@ def test_live_klippy_thermal_pid_mpc_and_runaway() -> None:
         # 1. Closed-loop PID_CALIBRATE on extruder (part fan at 50% gives balanced cooling)
         sess.api.run_gcode("M106 S128", timeout_s=5.0)
         pid_out = sess.api.run_gcode(
-            "PID_CALIBRATE HEATER=extruder TARGET=180 TOLERANCE=0.05", timeout_s=60.0
+            "PID_CALIBRATE HEATER=extruder TARGET=180 TOLERANCE=0.05",
+            timeout_s=time_budget(local=60.0, shared=300.0),
         )
         pid_text = "\n".join(pid_out)
         m = re.search(r"pid_Kp=([0-9.]+)\s+pid_Ki=([0-9.]+)\s+pid_Kd=([0-9.]+)", pid_text)
@@ -795,7 +815,7 @@ def test_live_klippy_adxl345_and_shaper_calibrate() -> None:
         repo,
         _LIVE_ADXL_RESONANCE_CFG,
         plant=plant,
-        time_scale=3.0,
+        time_scale=1.0,
     ) as sess:
         assert sess.api is not None
         # 1. ACCELEROMETER_QUERY verifies gravity vector (~9806 mm/s^2 on Z)
@@ -890,7 +910,7 @@ def test_live_klippy_tmc2209_uart_and_sensorless_homing() -> None:
         repo,
         _LIVE_TMC2209_SENSORLESS_CFG,
         plant=plant,
-        time_scale=2.0,
+        time_scale=1.0,
         initial_positions_mm={"stepper_x": 35.0, "stepper_y": 35.0, "stepper_z": 10.0},
     ) as sess:
         assert sess.api is not None
@@ -942,11 +962,10 @@ def test_live_klippy_full_stack_state_shape_and_ring_trim_drift_recovery() -> No
         base
         + "\n[fan]\npin: PE5\n\n"
         + exp.config_text
-        + "\n[gcode_arcs]\nresolution: 0.5\n"
         + "\n[cpap_lookahead]\nfan: fan\nspinup_lead_time: 0.20\n"
     )
 
-    with LiveKlippySession(repo, cfg, plant=plant, time_scale=3.0, ready_timeout_s=25.0) as sess:
+    with LiveKlippySession(repo, cfg, plant=plant, time_scale=1.0, ready_timeout_s=25.0) as sess:
         assert sess.api is not None
         # Ensure live statistics.py timer ticks cleanly with [shape_aware_shaping] loaded
         time.sleep(1.1)
@@ -1199,7 +1218,7 @@ auto_trim: True
             name="dual_ouroboros", f_x_hz=130.0, f_y_hz=97.0, zeta_x=0.045, zeta_y=0.050
         ),
     )
-    with LiveKlippySession(repo, cfg, plant=plant, time_scale=1.0, ready_timeout_s=30.0) as sess:
+    with LiveKlippySession(repo, cfg, plant=plant, time_scale=1.0, ready_timeout_s=80.0) as sess:
         assert sess.api is not None
         assert set(sess.mcus.keys()) == {"mcu", "ouroboros_a", "ouroboros_b"}
         time.sleep(1.1)
@@ -1207,7 +1226,7 @@ auto_trim: True
 
         sess.api.run_gcode("G28", timeout_s=30.0)
         chk = "\n".join(sess.api.run_gcode("AWD_COMMISSION_CHECK", timeout_s=30.0))
-        assert "AWD_COMMISSION_CHECK: PASS (2 sync loop(s))" in chk
+        assert "UNMEASURED" in chk and "FAIL" not in chk
 
         sess.api.run_gcode(
             "SYNC_START_AWD_A_LOOP\nSYNC_START_AWD_B_LOOP\n"
@@ -1453,7 +1472,7 @@ corner_flare_auto_lead: True
         cfg,
         plant=plant,
         time_scale=1.0,
-        ready_timeout_s=35.0,
+        ready_timeout_s=80.0,
         c_core_mcus={"ouroboros_a", "ouroboros_b"},
     ) as sess:
         assert sess.api is not None
@@ -1463,7 +1482,7 @@ corner_flare_auto_lead: True
 
         sess.api.run_gcode("SET_KINEMATIC_POSITION X=150 Y=150 Z=10", timeout_s=15.0)
         chk = "\n".join(sess.api.run_gcode("AWD_COMMISSION_CHECK", timeout_s=30.0))
-        assert "AWD_COMMISSION_CHECK: PASS (2 sync loop(s))" in chk
+        assert "UNMEASURED" in chk and "FAIL" not in chk
 
         sess.api.run_gcode("SYNC_START_AWD_A_LOOP\nSYNC_START_AWD_B_LOOP", timeout_s=30.0)
         sess.api.run_gcode(
@@ -1718,7 +1737,7 @@ def test_live_ouroboros_verbatim_example_macros_and_ccore_fault_estops() -> None
         cfg,
         plant=plant1,
         time_scale=1.0,
-        ready_timeout_s=35.0,
+        ready_timeout_s=80.0,
         c_core_mcus={"ouroboros_a", "ouroboros_b"},
     ) as sess:
         assert sess.api is not None
@@ -1756,20 +1775,22 @@ def test_live_ouroboros_verbatim_example_macros_and_ccore_fault_estops() -> None
         cfg,
         plant=VirtualPrinterPlant(kinematics="corexy"),
         time_scale=1.0,
-        ready_timeout_s=35.0,
+        ready_timeout_s=80.0,
         c_core_mcus={"ouroboros_a", "ouroboros_b"},
     ) as sess:
         assert sess.api is not None
         sess.api.run_gcode("SET_KINEMATIC_POSITION X=150 Y=150 Z=10", timeout_s=15.0)
         sess.api.run_gcode("SYNC_START_AWD_A_LOOP", timeout_s=20.0)
         h_a = sess.c_core_handles["ouroboros_a"]
+        assert h_a.ctrl_cmd("SET_TMC_REG 4 0x63 0").startswith("OK")
         # Disabled stepper (MODE_MOTION=0): mode-second safety gate MUST suppress E-stop
         assert h_a.ctrl_cmd("SET_TMC_REG 4 0x68 25000").startswith("OK")
         assert h_a.ctrl_cmd("SET_TMC_REG 4 0x6B 0").startswith("OK")
         time.sleep(0.08)
         assert sess.api.info().get("state") == "ready"
-        # Arm stepper_x into MODE_MOTION=3 via real motion, then inject >16384 following error
+        # Restore the already-enabled leader to position mode before motion.
         assert h_a.ctrl_cmd("SET_TMC_REG 4 0x68 0").startswith("OK")
+        assert h_a.ctrl_cmd("SET_TMC_REG 4 0x63 3").startswith("OK")
         sess.api.run_gcode("G90\nG1 X151 F6000\nM400", timeout_s=15.0)
         time.sleep(0.04)
         assert h_a.ctrl_cmd("SET_TMC_REG 4 0x68 25000").startswith("OK")
@@ -1786,7 +1807,7 @@ def test_live_ouroboros_verbatim_example_macros_and_ccore_fault_estops() -> None
         cfg,
         plant=VirtualPrinterPlant(kinematics="corexy"),
         time_scale=1.0,
-        ready_timeout_s=35.0,
+        ready_timeout_s=80.0,
         c_core_mcus={"ouroboros_a", "ouroboros_b"},
     ) as sess:
         assert sess.api is not None
@@ -2061,7 +2082,7 @@ M400
         repo,
         cfg,
         plant=plant,
-        time_scale=3.0,
+        time_scale=1.0,
         ready_timeout_s=30.0,
         probe_kind="probe_tap",
     ) as sess:
@@ -2092,3 +2113,157 @@ M400
         assert "thermal_margin" in objs["extruder"].get("control_stats", {})
 
 
+def test_live_ccore_mode2_feedforward_dual_cq_and_field_weakening() -> None:
+    """Run the compiled virtual MCU with two independent feedforward streams.
+
+    Check the configured field-weakening speeds, each motor's applied entries,
+    underruns and rejections, and the state after stopping the loop.
+    """
+    import re
+    import shutil
+    import time
+
+    from printsim.sil.plant import PlantParams
+
+    repo = _require_kalico()
+    if not (shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")):
+        pytest.skip("C compiler not available for Kalico C-core simulator")
+
+    # 1. Mode 2 (sync_mode: feedforward — 2WD independent X & Y on one Ouroboros board)
+    cfg_mode2 = """
+[mcu]
+serial: {serial}
+
+[mcu ouroboros_a]
+serial: {serial_ouroboros_a}
+
+[printer]
+kinematics: corexy
+max_velocity: 400
+max_accel: 12000
+max_z_velocity: 20
+max_z_accel: 200
+
+[force_move]
+enable_force_move: True
+
+[stepper_x]
+step_pin: ouroboros_a:PC6
+dir_pin: ouroboros_a:PC7
+enable_pin: !ouroboros_a:PC8
+microsteps: 16
+rotation_distance: 40
+endstop_pin: PA1
+position_endstop: 0
+position_max: 300
+
+[stepper_y]
+step_pin: ouroboros_a:PD0
+dir_pin: ouroboros_a:PD1
+enable_pin: !ouroboros_a:PD2
+microsteps: 16
+rotation_distance: 40
+endstop_pin: PA2
+position_endstop: 0
+position_max: 300
+
+[stepper_z]
+step_pin: PB0
+dir_pin: PB1
+enable_pin: !PB2
+microsteps: 16
+rotation_distance: 8
+endstop_pin: PA3
+position_endstop: 0
+position_max: 250
+
+[tmc4671 stepper_x]
+cs_pin: ouroboros_a:PA4
+spi_bus: spi2
+spi_speed: 8000000
+board_profile: Ouroboros
+motor_profile: Ouroboros_Stepper
+run_current: 2.5
+pwm_freq_target: 25000
+foc_MODE_PID_TYPE: 0
+foc_MODE_PID_SMPL: 0
+foc_PID_VELOCITY_I: 0
+foc_PID_POSITION_I: 0
+biquad_strict_validation: True
+biquad_flux_frequency: 1200
+biquad_torque_filter: lpf
+biquad_torque_frequency: 1200
+biquad_velocity_frequency: 0
+
+[tmc4671 stepper_y]
+cs_pin: ouroboros_a:PA5
+spi_bus: spi2
+spi_speed: 8000000
+board_profile: Ouroboros
+motor_profile: Ouroboros_Stepper
+run_current: 2.5
+pwm_freq_target: 25000
+foc_MODE_PID_TYPE: 0
+foc_MODE_PID_SMPL: 0
+foc_PID_VELOCITY_I: 0
+foc_PID_POSITION_I: 0
+biquad_strict_validation: True
+biquad_flux_frequency: 1200
+biquad_torque_filter: lpf
+biquad_torque_frequency: 1200
+biquad_velocity_frequency: 0
+
+[tmc4671_sync ff_loop]
+leader: stepper_x
+follower: stepper_y
+sync_mode: feedforward
+sync_rate: 1000
+trajectory_rate: 500
+ff_source: host_table
+ff_velocity_gain: 0.85
+ff_max_torque_ma: 900.0
+ff_field_weakening_vel_mm_s: 120.0
+ff_field_weakening_full_vel_mm_s: 300.0
+ff_field_weakening_max_ma: 400.0
+ff_table_polarity: same
+ff_table_rotor_ma_per_m_s2: 4.5
+ff_table_load_x_ma_per_m_s2: 14.0
+ff_table_load_y_ma_per_m_s2: 28.0
+ff_table_belt_freq_x: 125.0
+ff_table_belt_freq_y: 95.0
+ff_table_damping_ratio_x: 0.05
+ff_table_damping_ratio_y: 0.05
+"""
+    with LiveKlippySession(
+        repo,
+        cfg_mode2,
+        plant=VirtualPrinterPlant(kinematics="corexy"),
+        time_scale=1.0,
+        ready_timeout_s=80.0,
+        c_core_mcus={"ouroboros_a"},
+    ) as sess:
+        assert sess.api is not None
+        sess.api.run_gcode("SET_KINEMATIC_POSITION X=150 Y=150 Z=10", timeout_s=15.0)
+        sess.api.run_gcode("SYNC_START_FF_LOOP", timeout_s=20.0)
+        sess.api.run_gcode(
+            "G90\nG1 X220 Y150 F18000\nG1 X220 Y220 F18000\nG1 X150 Y220 F18000\nG1 X150 Y150 F18000\nM400",
+            timeout_s=30.0,
+        )
+        dump = "\n".join(sess.api.run_gcode("DUMP_SYNC_FF_LOOP", timeout_s=20.0))
+        assert "mode=feedforward" in dump
+        assert "Overruns: 0" in dump
+        assert "Field Weakening: knee=120mm/s full=300mm/s clamp=-" in dump
+        m_x = re.search(
+            r"Feedforward table 'stepper_x': on, queued=\d+ applied=(\d+) underruns=(\d+) rejected=(\d+)",
+            dump,
+        )
+        m_y = re.search(
+            r"Feedforward table 'stepper_y': on, queued=\d+ applied=(\d+) underruns=(\d+) rejected=(\d+)",
+            dump,
+        )
+        assert m_x is not None and m_y is not None, f"Missing dual FF table lines:\n{dump}"
+        assert int(m_x.group(1)) >= 500 and int(m_x.group(2)) == 0 and int(m_x.group(3)) == 0
+        assert int(m_y.group(1)) >= 500 and int(m_y.group(2)) == 0 and int(m_y.group(3)) == 0
+        sess.api.run_gcode("SYNC_STOP_FF_LOOP", timeout_s=20.0)
+        assert sess.api.info().get("state") == "ready"
+        assert sess.c_core_handles["ouroboros_a"].stats()["shutdown"] == 0

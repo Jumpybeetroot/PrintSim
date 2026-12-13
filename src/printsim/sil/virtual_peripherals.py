@@ -1146,6 +1146,9 @@ class VirtualTMC4671:
         }
         self.v_bus_v: float = 48.0
         self.voltage_scale_ratio: float = 48.667
+        self.winding_connected = True
+        self.winding_resistance_ohm = 1.2
+        self.winding_inductance_h = 0.0016
         self.regs: dict[int, int] = {
             0x01: 0,  # CHIPINFO_ADDR
             0x03: 0,  # ADC_RAW_ADDR
@@ -1185,8 +1188,8 @@ class VirtualTMC4671:
         counts_per_mm = TMC4671_COUNTS_PER_REV / max(self.rotation_distance_mm, 1e-6)
         pos_tgt = int(round(target_pos_mm * counts_per_mm)) & 0xFFFFFFFF
         pos_act = int(round(actual_pos_mm * counts_per_mm)) & 0xFFFFFFFF
-        # Velocity register in mechanical rpm * scaling (~1000 reg/mm/s convention)
-        vel_act = int(round(actual_vel_mm_s * 1000.0)) & 0xFFFFFFFF
+        # Mechanical rpm, matching the host-table protocol.
+        vel_act = int(round(actual_vel_mm_s * 60.0 / self.rotation_distance_mm)) & 0xFFFFFFFF
         iq_lsb = max(-32768, min(32767, int(round((iq_actual_a * 1000.0) / self.ma_per_lsb))))
         id_lsb = max(-32768, min(32767, int(round((id_actual_a * 1000.0) / self.ma_per_lsb))))
         tf_word = ((iq_lsb & 0xFFFF) << 16) | (id_lsb & 0xFFFF)
@@ -1202,6 +1205,17 @@ class VirtualTMC4671:
 
     def read_reg(self, reg: int) -> int:
         reg = int(reg) & 0x7F
+        if (reg in (0x12, 0x69) and (self.regs[0x63] & 255) == 8
+                and (self.regs.get(0x1A, 0) & 255) == 7):
+            if not self.winding_connected:
+                return 0
+            # Steady-state magnitude for DC alignment or open-loop DDS.
+            hz = (abs(self.regs.get(0x21, 0)) * 25000.0 / (1 << 32)
+                  if self.regs.get(0x52) == 2 else 0.0)
+            z = math.hypot(self.winding_resistance_ohm, math.tau * hz * self.winding_inductance_h)
+            ud = ((self.regs.get(0x24, 0) + 32768) & 65535) - 32768
+            amps = ud * self.v_bus_v / (32767 * z)
+            return max(-32768, min(32767, int(amps * 1000 / self.ma_per_lsb))) & 65535
         if reg == 0x02:
             addr_idx = self.regs.get(0x03, 0)
             if addr_idx == 1:
@@ -1399,9 +1413,11 @@ class VirtualPrinterPlant:
         """Hydrate a complete closed-loop plant directly from a PrintSim ``PrinterSpec``."""
         pp = PlantParams.from_printer_spec(spec)
         bed = BedSurfaceModel.from_printer_spec(spec, z_corner_offsets_mm=z_corner_offsets_mm)
-        arch = str(getattr(spec, "architecture", "corexy")).lower()
+        arch = spec.architecture
+        if arch == "delta":
+            raise ValueError("Virtual MCU sessions do not support Delta kinematics")
         kin = "cartesian" if "cartesian" in arch else "corexy"
-        heater_w = float(getattr(spec.toolhead, "heater_power_w", 80.0) or 80.0)
+        heater_w = float(spec.toolhead.hotend.heater_power_w)
         hotend_geom = _default_hotend_geometry(heater_power_w=heater_w)
         hotend = HeaterThermalChannel(
             name="extruder",

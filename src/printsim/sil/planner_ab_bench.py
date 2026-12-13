@@ -47,7 +47,9 @@ import numpy as np
 
 from .belt_sil_bridge import BeltSilConfig, SilTrajectory, run_belt_sil
 from .kalico_extruder_mpc import MpcLookaheadABResult, run_mpc_lookahead_ab_bench
-from .klippy_batch import generate_dual_ouroboros_batch_cfg, is_klippy_batch_available
+from printsim.resources import RESOURCE_ROOT
+
+from .klippy_batch import batch_geometry_kwargs, generate_dual_ouroboros_batch_cfg, is_klippy_batch_available
 from .plant import PlantParams
 from .serval_bench import (
     SERVAL_FLEET_SPECS,
@@ -849,6 +851,7 @@ class PlannerABBenchReport:
     total_tuned_s: float
     aggregate_time_saved_pct: float
     aggregate_speedup_x: float
+    corpus_dt_s: float = 1.0 / 25_000.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -857,6 +860,7 @@ class PlannerABBenchReport:
             "passed": bool(self.passed),
             "total_baseline_s": round(self.total_baseline_s, 5),
             "total_tuned_s": round(self.total_tuned_s, 5),
+            "corpus_dt_s": self.corpus_dt_s,
             "aggregate_time_saved_pct": round(self.aggregate_time_saved_pct, 2),
             "aggregate_speedup_x": round(self.aggregate_speedup_x, 3),
             "jobs": [j.to_dict() for j in self.jobs],
@@ -949,6 +953,7 @@ def _evaluate_wire_run(
     job: TortureJob,
 ) -> SingleRunMetrics:
     """Slice active window from wire-to-plant result and run geometric + PA + sync audits."""
+    filament_area = math.pi * (float(wp.extra.get("filament_diameter_mm", 1.75)) * 0.5) ** 2
     sl, off_x, off_y = _slice_active_job_window(wp, job.start_xy_mm)
     t_full = np.asarray(wp.t_s, dtype=float)[sl]
     t = t_full - float(t_full[0]) if len(t_full) > 0 else t_full
@@ -1008,7 +1013,7 @@ def _evaluate_wire_run(
             e_vel_pk = np.convolve(e_pos_vel, np.ones(win_pk, dtype=float) / float(win_pk), mode="valid")
         else:
             e_vel_pk = e_pos_vel
-        peak_flow = float(np.max(e_vel_pk)) * FILAMENT_AREA_175_MM2
+        peak_flow = float(np.max(e_vel_pk)) * filament_area
 
         # Smooth e_vel slightly (10 ms) and measure steady flow on constant-velocity cruise samples
         win_sm = max(1, int(round(0.010 / dt_med)))
@@ -1020,7 +1025,7 @@ def _evaluate_wire_run(
         v_xy_acc_abs = np.abs(np.gradient(v_xy, t)) if len(t) >= 3 else np.zeros_like(v_xy)
         cruise_mask = (e_sm > 0.5) & (e_acc_abs < 80.0) & (v_xy_acc_abs < 2000.0)
         if int(np.sum(cruise_mask)) >= 10:
-            steady_flow = float(np.percentile(e_sm[cruise_mask], 95)) * FILAMENT_AREA_175_MM2
+            steady_flow = float(np.percentile(e_sm[cruise_mask], 95)) * filament_area
         else:
             steady_flow = peak_flow
     else:
@@ -1063,9 +1068,15 @@ def _evaluate_wire_run(
     )
 
 
+def _machine_geometry(spec: Any) -> dict[str, float | int]:
+    bx, by, bz = spec.kinematics.build_volume_mm
+    return {**batch_geometry_kwargs(spec), "bed_x_mm": bx, "bed_y_mm": by, "bed_z_mm": bz}
+
+
 def _build_ab_cfg_pair(
     params: PlantParams,
     *,
+    geometry: dict[str, float | int] | None = None,
     max_x_accel: float = 50_000.0,
     max_y_accel: float = 35_000.0,
     max_motor_x_accel: float = 85_000.0,
@@ -1086,6 +1097,7 @@ def _build_ab_cfg_pair(
         "travel_shaper_type_y": "smooth_zv",
     }
     base_cfg = generate_dual_ouroboros_batch_cfg(
+        **(geometry or {}),
         f_x_hz=params.f_x_hz,
         f_y_hz=params.f_y_hz,
         max_x_accel_mm_s2=max_x_accel,
@@ -1122,6 +1134,7 @@ def _build_ab_cfg_pair(
     tuned_overrides["outer_wall_curve_accel_ratio"] = "0.45"
 
     tuned_cfg = generate_dual_ouroboros_batch_cfg(
+        **(geometry or {}),
         f_x_hz=params.f_x_hz,
         f_y_hz=params.f_y_hz,
         max_x_accel_mm_s2=max_x_accel,
@@ -1186,6 +1199,7 @@ def _inject_printer_section_lines(cfg_text: str, extra_lines: Sequence[str]) -> 
 def _build_4b_cfg_triplet(
     params: PlantParams,
     *,
+    geometry: dict[str, float | int] | None = None,
     max_x_accel: float = 50_000.0,
     max_y_accel: float = 35_000.0,
     max_extrude_flow: float = 50.0,
@@ -1197,6 +1211,7 @@ def _build_4b_cfg_triplet(
     ``4 * nozzle_diameter^2 = 0.64 mm^2`` cap applies) and ``max_extrude_flow``.
     """
     common = generate_dual_ouroboros_batch_cfg(
+        **(geometry or {}),
         f_x_hz=params.f_x_hz,
         f_y_hz=params.f_y_hz,
         max_x_accel_mm_s2=max_x_accel,
@@ -1247,6 +1262,7 @@ def _build_4b_cfg_triplet(
 def _build_4d_cfg_triplet(
     params: PlantParams,
     *,
+    geometry: dict[str, float | int] | None = None,
     high_accel: float = 70_000.0,
     high_motor_accel: float = 100_000.0,
     throttled_accel: float = 35_000.0,
@@ -1256,6 +1272,7 @@ def _build_4d_cfg_triplet(
     """Generate (flat high accel, 4D taper + asymmetric brake, flat throttled) configs."""
     def _make(accel_xy: float, max_mot: float, extra_lines: Sequence[str]) -> str:
         cfg = generate_dual_ouroboros_batch_cfg(
+            **(geometry or {}),
             f_x_hz=params.f_x_hz,
             f_y_hz=params.f_y_hz,
             max_x_accel_mm_s2=accel_xy,
@@ -1297,6 +1314,7 @@ def _build_4d_cfg_triplet(
 def _build_5a_cfg_pair(
     params: PlantParams,
     *,
+    geometry: dict[str, float | int] | None = None,
     max_x_accel: float = 50_000.0,
     max_y_accel: float = 35_000.0,
     max_motor_x_accel: float = 85_000.0,
@@ -1309,6 +1327,7 @@ def _build_5a_cfg_pair(
 ) -> tuple[str, str]:
     """Generate (Stock Baseline, Track 5A shaped_corner) batch configs for FOC."""
     base_cfg = generate_dual_ouroboros_batch_cfg(
+        **(geometry or {}),
         f_x_hz=params.f_x_hz,
         f_y_hz=params.f_y_hz,
         max_x_accel_mm_s2=max_x_accel,
@@ -1406,12 +1425,14 @@ def _inject_section_lines(
 def _build_5c_foc_cfg_quad(
     params: PlantParams,
     *,
+    geometry: dict[str, float | int] | None = None,
     max_x_accel: float = 80_000.0,
     max_y_accel: float = 50_000.0,
     max_velocity: float = 400.0,
 ) -> tuple[str, str, str, str]:
     """Generate (Baseline, Track 5C net toolhead, Naive motor-only, Track 5A slowdown) FOC cfgs."""
     base_cfg = generate_dual_ouroboros_batch_cfg(
+        **(geometry or {}),
         f_x_hz=params.f_x_hz,
         f_y_hz=params.f_y_hz,
         max_x_accel_mm_s2=max_x_accel,
@@ -1537,6 +1558,7 @@ def _build_5c_lowfreq_2wd_cfg_quad(
 def _build_scurve_c2_cfg_triplet(
     params: PlantParams,
     *,
+    geometry: dict[str, float | int] | None = None,
     max_x_accel: float = 40_000.0,
     max_y_accel: float = 40_000.0,
     max_velocity: float = 400.0,
@@ -1545,6 +1567,7 @@ def _build_scurve_c2_cfg_triplet(
 ) -> tuple[str, str, str]:
     """Generate (Stock Trap, C^2 Corner-Spline, Global C^2 S-Curve + Spline) FOC cfgs."""
     common_kw: dict[str, Any] = dict(
+        **(geometry or {}),
         f_x_hz=params.f_x_hz,
         f_y_hz=params.f_y_hz,
         damping_ratio_x=params.zeta_x,
@@ -1619,12 +1642,14 @@ def _build_scurve_c2_2wd_cfg_pair(
 def _build_state_shape_cfg_pair(
     params: PlantParams,
     *,
+    geometry: dict[str, float | int] | None = None,
     max_x_accel: float = 40_000.0,
     max_y_accel: float = 35_000.0,
     max_velocity: float = 350.0,
 ) -> tuple[str, str]:
     """Generate (Stock smooth_mzv, Full State+Shape FEA Map + Cross-Coupling + Shape-Aware) cfgs."""
     base_cfg = generate_dual_ouroboros_batch_cfg(
+        **(geometry or {}),
         f_x_hz=params.f_x_hz,
         f_y_hz=params.f_y_hz,
         damping_ratio_x=params.zeta_x,
@@ -1649,6 +1674,7 @@ def _build_state_shape_cfg_pair(
         enable_force_move=True,
     )
     tuned_cfg = generate_dual_ouroboros_batch_cfg(
+        **(geometry or {}),
         f_x_hz=params.f_x_hz,
         f_y_hz=params.f_y_hz,
         damping_ratio_x=params.zeta_x,
@@ -1843,7 +1869,7 @@ def run_planner_fleet_stress(
     repo_root = (
         pathlib.Path(printsim_root)
         if printsim_root is not None
-        else pathlib.Path(__file__).resolve().parents[3]
+        else RESOURCE_ROOT
     )
     specs_to_run = list(spec_paths) if spec_paths is not None else [repo_root / s for s in SERVAL_FLEET_SPECS]
     job = _build_mixed_geometry_shell_job()
@@ -1852,11 +1878,11 @@ def run_planner_fleet_stress(
     for sp in specs_to_run:
         sp_path = pathlib.Path(sp)
         if not sp_path.is_file():
-            continue
+            raise FileNotFoundError(sp_path)
         spec = PrinterSpec.from_yaml(sp_path)
         params = PlantParams.from_printer_spec(spec)
         stepper = StepperDriveParams.from_printer_spec(spec)
-        is_foc = "ouroboros" in sp_path.name.lower() or "monolith" in sp_path.name.lower()
+        is_foc = spec.kinematics.drive_type == "foc_servo"
         drive_type = "foc_closed_loop" if is_foc else "open_loop_stepper"
 
         # Choose realistic per-printer accelerations so open-loop machines are tested at
@@ -1873,6 +1899,7 @@ def run_planner_fleet_stress(
 
         base_cfg, tuned_cfg = _build_ab_cfg_pair(
             params,
+            geometry=_machine_geometry(spec),
             max_x_accel=ax_lim,
             max_y_accel=ay_lim,
             max_motor_x_accel=mot_lim,
@@ -1972,10 +1999,16 @@ def run_planner_ab_bench(
     include_belt_stress: bool = True,
     include_fleet_stress: bool = False,
     include_mpc_lookahead: bool = True,
-    dt_plant_s: float = 1.0 / 10_000.0,
+    dt_plant_s: float = 1.0 / 25_000.0,
     report_html_path: str | pathlib.Path | None = None,
 ) -> PlannerABBenchReport:
-    """Run the complete end-to-end real-klippy A/B Motion-Planner, Belt, Fleet & MPC SIL Bench."""
+    """Replay the A/B corpus at motor-loop resolution unless explicitly overridden.
+
+    The optional fleet screen has its own 5 kHz sampling rate. Coarse intervals
+    change the sampled peak errors and current control response of the corpus.
+    """
+    if not math.isfinite(dt_plant_s) or dt_plant_s <= 0:
+        raise ValueError("dt_plant_s must be positive and finite")
     from printsim.schema.printer import PrinterSpec
 
     root = pathlib.Path(kalico_repo).expanduser().resolve()
@@ -1989,18 +2022,19 @@ def run_planner_ab_bench(
     )
     params = PlantParams.from_printer_spec(spec)
     stepper_params = StepperDriveParams.from_printer_spec(spec)
-    base_cfg, tuned_cfg = _build_ab_cfg_pair(params)
-    cfg_4b_linear, cfg_4b_ramp, cfg_4b_spiral = _build_4b_cfg_triplet(params)
-    cfg_4d_high, cfg_4d_taper, cfg_4d_throttled = _build_4d_cfg_triplet(params)
-    cfg_5a_base, cfg_5a_tuned = _build_5a_cfg_pair(params)
+    geometry = _machine_geometry(spec)
+    base_cfg, tuned_cfg = _build_ab_cfg_pair(params, geometry=geometry)
+    cfg_4b_linear, cfg_4b_ramp, cfg_4b_spiral = _build_4b_cfg_triplet(params, geometry=geometry)
+    cfg_4d_high, cfg_4d_taper, cfg_4d_throttled = _build_4d_cfg_triplet(params, geometry=geometry)
+    cfg_5a_base, cfg_5a_tuned = _build_5a_cfg_pair(params, geometry=geometry)
     cfg_5a_2wd_base, cfg_5a_2wd_tuned = _build_5a_lowfreq_2wd_cfg_pair()
-    cfg_5c_base, cfg_5c_tuned, cfg_5c_naive, cfg_5c_slow5a = _build_5c_foc_cfg_quad(params)
+    cfg_5c_base, cfg_5c_tuned, cfg_5c_naive, cfg_5c_slow5a = _build_5c_foc_cfg_quad(params, geometry=geometry)
     cfg_5c_2wd_base, cfg_5c_2wd_tuned, cfg_5c_2wd_naive, cfg_5c_2wd_slow5a = (
         _build_5c_lowfreq_2wd_cfg_quad()
     )
-    cfg_c2_base, cfg_c2_spline, cfg_c2_global = _build_scurve_c2_cfg_triplet(params)
+    cfg_c2_base, cfg_c2_spline, cfg_c2_global = _build_scurve_c2_cfg_triplet(params, geometry=geometry)
     cfg_c2_2wd_base, cfg_c2_2wd_spline = _build_scurve_c2_2wd_cfg_pair()
-    cfg_ss_base, cfg_ss_tuned = _build_state_shape_cfg_pair(params)
+    cfg_ss_base, cfg_ss_tuned = _build_state_shape_cfg_pair(params, geometry=geometry)
     corpus = build_planner_torture_corpus()
     wp_cfg = WirePlantConfig(dt_plant_s=dt_plant_s)
 
@@ -2829,6 +2863,7 @@ def run_planner_ab_bench(
         total_tuned_s=tot_tuned,
         aggregate_time_saved_pct=agg_saved,
         aggregate_speedup_x=agg_speedup,
+        corpus_dt_s=dt_plant_s,
     )
     if report_html_path is not None:
         write_planner_ab_html(report, report_html_path)
@@ -3030,6 +3065,8 @@ th{{background:#1e293b;color:#93c5fd}}
 (<b>{report.aggregate_time_saved_pct:+.1f}%</b> saved, {report.aggregate_speedup_x:.2f}× speedup).
 Dashed gray = Stock Baseline; Solid cyan = Tuned Stack.</p>
 <h2>1. Real klippy.py Wire-to-Plant Torture Corpus</h2>
+<p>Motor integration interval {report.corpus_dt_s * 1e6:g} µs.
+Compare precision results at the same interval. Coarse sampling can reverse sub-micron rankings.</p>
 <table><tr><th>Job</th><th>Status</th><th>Duration</th><th>Worst Geom Err</th>
 <th>Ringing Tail</th><th>Peak Flow</th><th>XY-E Lag</th><th>Peak FOC</th></tr>
 {"".join(job_rows)}</table>

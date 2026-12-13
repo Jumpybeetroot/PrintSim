@@ -660,7 +660,10 @@ def test_kalico_adapter_live_binary_beats_klipper_on_m3_m5_holes() -> None:
             prefer_external_slicer=False,
             enable_kalico_postprocess=True,
         ),
-        adapter_config=AdapterRunConfig(use_live_binary=True, dt_sample_s=4e-4),
+        adapter_config=AdapterRunConfig(
+            use_live_binary=True, dt_sample_s=4e-4,
+            max_jerk_mm_s3=40_000_000, corner_spline_tolerance_mm=0.015,
+        ),
         baseline_name="klipper_mzv",
         include_bed_fea=False,
     )
@@ -673,4 +676,3 @@ def test_kalico_adapter_live_binary_beats_klipper_on_m3_m5_holes() -> None:
     assert not e_kal.missed_step_detected
     assert e_kal.rms_xy_err_um < e_klip.rms_xy_err_um
     assert e_kal.worst_geom_err_um < e_klip.worst_geom_err_um
-

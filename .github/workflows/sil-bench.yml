@@ -51,6 +51,11 @@ jobs:
         working-directory: printsim
         run: uv sync --extra dev
 
+      - name: Install the selected Kalico checkout's host dependencies
+        if: ${{ inputs.kalico_ref != '' }}
+        working-directory: kalico
+        run: uv sync --locked
+
       - name: Verify C compiler availability
         run: gcc --version
 

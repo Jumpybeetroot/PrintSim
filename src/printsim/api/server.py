@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from printsim.resources import RESOURCE_ROOT, SIL_REFERENCE_SPEC
 from printsim.api.session import (
     enqueue_command,
     get_live_session,
@@ -130,7 +131,7 @@ from printsim.schema import (
 from printsim.schema.upgrade_print import CompareUpgradePrintRequest
 from printsim.thermal import FILAMENT_CATALOG
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = RESOURCE_ROOT
 EXAMPLES_DIR = PROJECT_ROOT / "examples"
 _ALLOWED_HARDWARE_CATEGORIES = frozenset(
     {
@@ -395,7 +396,13 @@ class StudioSnapshotRequest(BaseModel):
 
 class SilRunRequest(BaseModel):
     spec_yaml: str | None = None
-    spec_path: str = "docs/dual_ouroboros_reference_spec.yaml"
+    spec_path: str = SIL_REFERENCE_SPEC
+    foci_backend: str = "auto"
+    strict: bool = False
+    wire_plant: bool = False
+    plant_mode: str = "foc"
+    nonlinear_belt: bool = False
+    whatif: bool = False
     kalico_repo: str | None = None
     frame_profile: str | None = None
     gcode_text: str | None = None
@@ -439,6 +446,8 @@ class CompareFirmwaresRequest(BaseModel):
     baseline_name: str | None = None
     shaper_type_override: str | None = None
     kalico_repo: str | None = None
+    use_live_binary: bool = False
+    allow_live_fallback: bool = False
     enable_kalico_postprocess: bool = False
     include_bed_fea: bool = False
 
@@ -460,7 +469,8 @@ class VirtualPrintRequest(BaseModel):
     damping_ratio: float | None = None
     corner_spline_tolerance_mm: float = 0.0
     enable_shape_aware: bool = False
-    plant_mode: str = "foc"
+    plant_mode: str = "auto"
+    enable_foc_host_table_ff: bool = False
     mesh_encoding: str = "list"
     include_mesh: bool = True
 
@@ -534,6 +544,7 @@ class NextMeasurementRequest(BaseModel):
 
 
 class ManifestRequest(BaseModel):
+    position_ref: str = "gantry"
     spec: PrinterSpec | None = None
     yaml_text: str | None = None
     filament_id: str = "pla"
@@ -550,7 +561,9 @@ class ManifestRequest(BaseModel):
 class ExportKalicoRequest(BaseModel):
     spec: PrinterSpec | None = None
     yaml_text: str | None = None
+    spec_path: str | None = None
     shaper_profile: str = "auto"
+    planner_profile: str = "c2_spline"
     include_z_sweep: bool = False
     blend_time_s: float = Field(0.020, ge=0.005, le=0.200)
 
@@ -675,6 +688,15 @@ def create_app() -> FastAPI:
 
     @api.middleware("http")
     async def add_private_network_access_header(request: Request, call_next):
+        # SIL can execute local firmware. Allow native clients, local Studio
+        # and the project's hosted Studio, including their CORS preflights.
+        if request.url.path.startswith("/api/sil/"):
+            origins = request.headers.getlist("origin")
+            if origins and (len(origins) != 1 or not re.fullmatch(
+                r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?"
+                r"|https://jumpybeetroot\.github\.io", origins[0],
+            )):
+                return PlainTextResponse("Untrusted Studio origin", status_code=403)
         response = await call_next(request)
         if (
             request.headers.get("access-control-request-private-network", "").lower() == "true"
@@ -1759,12 +1781,31 @@ def create_app() -> FastAPI:
         finally:
             finish_job()
 
+    def _trusted_kalico_repo(requested: str | None) -> Path:
+        from printsim.sil.kalico_bridge import resolve_kalico_repo
+
+        trusted = resolve_kalico_repo(None)
+        if requested and requested.strip() and requested.strip() != str(trusted):
+            raise HTTPException(
+                status_code=400,
+                detail="Studio uses the server's Kalico checkout. Set KALICO_REPO before starting printsim serve.",
+            )
+        return trusted
+
+    def _workspace_yaml_path(spec_path: str) -> Path:
+        try:
+            resolved = (PROJECT_ROOT / spec_path).resolve()
+            if (resolved.is_relative_to(PROJECT_ROOT.resolve())
+                    and resolved.suffix.lower() in (".yaml", ".yml") and resolved.is_file()):
+                return resolved
+        except (OSError, RuntimeError, ValueError):
+            pass
+        raise HTTPException(status_code=400, detail="Printer spec not found in the workspace. Choose a YAML file.")
+
     @api.post("/api/sil/run")
     def post_sil_run(req: SilRunRequest) -> dict[str, Any]:
         """Run PrintSim's Kalico SIL/FIL virtual bench (and optional advanced suites)."""
         import errno as _errno
-
-        from printsim.sil.kalico_bridge import resolve_kalico_repo
 
         def _permission_detail(path_obj: Path, exc: OSError) -> str:
             return (
@@ -1776,7 +1817,7 @@ def create_app() -> FastAPI:
             )
 
         try:
-            kalico_resolved = resolve_kalico_repo(req.kalico_repo)
+            kalico_resolved = _trusted_kalico_repo(req.kalico_repo)
             extras_dir = kalico_resolved / "klippy" / "extras"
             has_extras = extras_dir.is_dir()
         except OSError as exc:
@@ -1797,7 +1838,7 @@ def create_app() -> FastAPI:
                     f"Kalico repository is missing or unreadable at '{kalico_resolved}' "
                     f"(expected readable klippy/extras directory at '{extras_dir}'). "
                     "Clone Kalico alongside PrintSim (`../kalico`), set `KALICO_REPO=/path/to/kalico`, "
-                    "or enter the checkout path in the SIL Bench panel."
+                    "or restart printsim serve with the correct KALICO_REPO."
                 ),
             )
 
@@ -1815,21 +1856,7 @@ def create_app() -> FastAPI:
                 resolved_spec_path = tmp_path / "spec.yaml"
                 resolved_spec_path.write_text(req.spec_yaml, encoding="utf-8")
             else:
-                candidate = Path(req.spec_path).expanduser()
-                if not candidate.is_absolute() and not candidate.is_file():
-                    candidate = PROJECT_ROOT / candidate
-                try:
-                    if not candidate.is_file():
-                        raise HTTPException(
-                            status_code=400,
-                            detail=f"Printer spec file not found: '{req.spec_path}'",
-                        )
-                    resolved_spec_path = candidate.resolve()
-                except OSError as exc:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Printer spec file is unreadable at '{req.spec_path}': {exc}",
-                    ) from exc
+                resolved_spec_path = _workspace_yaml_path(req.spec_path)
 
             gcode_path: Path | None = None
             if req.gcode_text is not None and req.gcode_text.strip():
@@ -1842,59 +1869,17 @@ def create_app() -> FastAPI:
                 printer_cfg_path.write_text(req.printer_cfg_text, encoding="utf-8")
 
             try:
-                from printsim.sil import run_virtual_bench
+                from printsim.sil.runner import run_bench_request
 
-                report = run_virtual_bench(
-                    spec_path=resolved_spec_path,
-                    kalico_repo=kalico_resolved,
-                    gcode_path=gcode_path,
-                    frame_profile_override=req.frame_profile or None,
-                    printer_cfg_path=printer_cfg_path,
-                )
-                payload: dict[str, Any] = report.to_dict()
-
-                if req.advanced:
-                    from printsim.sil import (
-                        DualBoardConfig,
-                        PlantParams,
-                        load_kalico_bundle,
-                        run_monte_carlo_envelope,
-                        simulate_digital_twin,
-                        simulate_heat_soak,
-                        sweep_slack_envelope,
-                        sweep_usb_jitter_matrix,
-                    )
-                    from printsim.sil.gcode_2d import simulate_gcode_2d
-
-                    spec = PrinterSpec.from_yaml(resolved_spec_path)
-                    if req.frame_profile:
-                        spec.frame.profile = req.frame_profile
-                    params = PlantParams.from_printer_spec(spec)
-                    bundle = load_kalico_bundle(kalico_resolved)
-                    gcode_arg = (
-                        req.gcode_text
-                        if req.gcode_text is not None and req.gcode_text.strip()
-                        else None
-                    )
-                    sim_2d = simulate_gcode_2d(bundle, params, gcode_text=gcode_arg)
-                    dt_res = simulate_digital_twin(sim_2d, params)
-                    belt_env = sweep_slack_envelope(params, temps_c=(25.0, 60.0))
-                    usb_mat = sweep_usb_jitter_matrix(
-                        DualBoardConfig(kalico_repo=kalico_resolved)
-                    )
-                    mc = run_monte_carlo_envelope(
-                        params, bundle=bundle, n_trials=int(req.monte_carlo_trials)
-                    )
-                    soak = simulate_heat_soak(spec)
-                    payload["advanced"] = {
-                        "digital_twin": dt_res.summary_metrics(),
-                        "nonlinear_belt": belt_env.to_dict(),
-                        "dual_board": usb_mat.to_dict(),
-                        "monte_carlo": mc.to_dict(),
-                        "heat_soak": soak.summary_dict(),
-                    }
-
-                return payload
+                return run_bench_request(
+                    spec_path=resolved_spec_path, kalico_repo=kalico_resolved,
+                    gcode_path=gcode_path, printer_cfg_path=printer_cfg_path, strict=req.strict,
+                    frame_profile_override=req.frame_profile or None, foci_backend=req.foci_backend,
+                    inline_spec=bool(req.spec_yaml and req.spec_yaml.strip()),
+                    advanced=req.advanced, monte_carlo_trials=req.monte_carlo_trials,
+                    wire_plant=req.wire_plant, plant_mode=req.plant_mode,
+                    nonlinear_belt=req.nonlinear_belt, whatif=req.whatif,
+                ).payload
             except HTTPException:
                 raise
             except (FileNotFoundError, PermissionError, OSError) as exc:
@@ -2120,32 +2105,11 @@ def create_app() -> FastAPI:
                 raise HTTPException(
                     status_code=422, detail=f"Invalid spec_yaml: {exc}"
                 ) from exc
-        candidate = Path(spec_path).expanduser()
-        if not candidate.is_absolute():
-            candidate = PROJECT_ROOT / candidate
+        resolved = _workspace_yaml_path(spec_path)
         try:
-            resolved = candidate.resolve()
-            project_root_resolved = PROJECT_ROOT.resolve()
-            try:
-                resolved.relative_to(project_root_resolved)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"spec_path must reside inside the PrintSim workspace: '{spec_path}'",
-                ) from exc
-            if not resolved.is_file():
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Printer spec file not found: '{spec_path}'",
-                )
             return PrinterSpec.from_yaml(resolved)
-        except HTTPException:
-            raise
-        except OSError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Printer spec file is unreadable at '{spec_path}': {exc}",
-            ) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail="Invalid printer YAML file.") from exc
 
     def _build_default_virtual_printer_cfg(spec: PrinterSpec) -> str:
         bx = max(120.0, float(spec.bed.size_mm[0]))
@@ -2239,7 +2203,7 @@ def create_app() -> FastAPI:
             elif key == "serval":
                 adapters.append(ServalAdapter(shaper_type=shaper_override or "zv"))
             elif key == "marlin":
-                adapters.append(MarlinAdapter())
+                adapters.append(MarlinAdapter(shaper_type=shaper_override or "zv"))
             elif key in ("rrf", "reprapfirmware"):
                 adapters.append(RepRapFirmwareAdapter(shaper_type=shaper_override or "mzv"))
             else:
@@ -2256,123 +2220,31 @@ def create_app() -> FastAPI:
             )
         return adapters
 
-    def _replay_bundle_from_fw_entry(
-        entry: Any,
-        plant_3d: Any,
-        *,
-        spec: PrinterSpec,
-        gcode_text: str,
-        sample_dt_ms: float = 2.0,
-    ) -> Any:
-        import numpy as np
-        from printsim.sil.replay_bundle import (
-            ReplayTimeline,
-            build_replay_bundle,
-        )
-
-        sim_res = entry.sim_result
-        traj = entry.plan_result.trajectory_3d
-        t_orig = np.asarray(sim_res.t_s, dtype=np.float64)
-        if len(t_orig) < 2:
-            t_grid = np.array([0.0], dtype=np.float64)
-        else:
-            dt_s = max(float(sample_dt_ms) * 1e-3, 5e-4)
-            n_grid = max(2, int(np.floor((t_orig[-1] - t_orig[0]) / dt_s)) + 1)
-            t_grid = np.linspace(float(t_orig[0]), float(t_orig[-1]), min(n_grid, 4000))
-
-        x_cmd = np.interp(t_grid, traj.t_s, traj.x_mm)
-        y_cmd = np.interp(t_grid, traj.t_s, traj.y_mm)
-        z_cmd = np.interp(t_grid, traj.t_s, traj.z_mm)
-        x_act = np.interp(t_grid, t_orig, sim_res.x_load_mm)
-        y_act = np.interp(t_grid, t_orig, sim_res.y_load_mm)
-        z_act = np.interp(t_grid, t_orig, sim_res.z_load_mm)
-        err_um = np.hypot(
-            np.interp(t_grid, t_orig, sim_res.x_err_um),
-            np.interp(t_grid, t_orig, sim_res.y_err_um),
-        )
-
-        dt_g = np.maximum(np.gradient(t_grid), 1e-4) if len(t_grid) > 1 else np.ones(1)
-        vx = np.gradient(x_cmd) / dt_g if len(t_grid) > 1 else np.zeros(1)
-        vy = np.gradient(y_cmd) / dt_g if len(t_grid) > 1 else np.zeros(1)
-        ax = np.gradient(vx) / dt_g if len(t_grid) > 1 else np.zeros(1)
-        ay = np.gradient(vy) / dt_g if len(t_grid) > 1 else np.zeros(1)
-        v_xy = np.hypot(vx, vy)
-        a_xy_m_s2 = np.hypot(ax, ay) * 1e-3
-
-        base_p = plant_3d.base_plant
-        f_drive_n = float(base_p.m_y_kg) * a_xy_m_s2
-        kt = max(float(base_p.kt_peak_nm_per_a), 1e-3)
-        r_p = max(float(base_p.pulley_radius_m), 1e-4)
-        iq_a = np.clip((f_drive_n * r_p) / kt, 0.0, float(base_p.i_peak_max_a))
-        v_bus_v = np.maximum(0.0, float(base_p.v_bus_usable_v) - 0.12 * iq_a)
-        belt_min_t_n = np.maximum(0.0, 45.0 - 0.5 * f_drive_n)
-        flow_mm3_s = np.where(v_xy > 1.0, v_xy * 0.45 * 0.20, 0.0)
-        bead_err_pct = np.clip((err_um / 450.0) * 100.0, -50.0, 50.0)
-
-        n = len(t_grid)
-        gcode_lines = [ln for ln in gcode_text.splitlines() if ln.strip()]
-        n_lines = max(1, len(gcode_lines))
-        gcode_line_arr = np.clip(
-            np.floor(np.linspace(1, n_lines, n)).astype(np.int32), 1, n_lines
-        )
-        move_idx_arr = np.arange(n, dtype=np.int32)
-        wire_cmd_idx_arr = np.arange(n, dtype=np.int32)
-
-        tl = ReplayTimeline.from_feature_strings(
-            t_s=t_grid,
-            gcode_line=gcode_line_arr,
-            feature_type=["outer_wall"] * n,
-            move_idx=move_idx_arr,
-            wire_cmd_idx=wire_cmd_idx_arr,
-            pos_cmd_mm=np.column_stack([x_cmd, y_cmd, z_cmd]),
-            pos_actual_mm=np.column_stack([x_act, y_act, z_act]),
-            err_um=err_um,
-            iq_a=iq_a,
-            v_bus_v=v_bus_v,
-            belt_min_t_n=belt_min_t_n,
-            flow_mm3_s=flow_mm3_s,
-            bead_err_pct=bead_err_pct,
-        )
-        return build_replay_bundle(
-            tl,
-            label=entry.adapter_name,
-            spec=spec,
-            gcode_text=gcode_text,
-            extra_metadata={
-                "firmware_family": entry.firmware_family,
-                "shaper_applied": entry.shaper_applied,
-                "execution_mode": entry.execution_mode,
-                "rms_xy_err_um": round(float(entry.rms_xy_err_um), 3),
-            },
-        )
-
     @api.post("/api/sil/virtual-printer")
     def post_sil_virtual_printer(req: VirtualPrinterRequest) -> dict[str, Any]:
         """Boot a live VirtualMCU + unmodified klippy.py session and run G-code calibration."""
-        from printsim.sil.kalico_bridge import resolve_kalico_repo
         from printsim.sil.klippy_batch import is_klippy_batch_available
         from printsim.sil.virtual_mcu import LiveKlippySession
         from printsim.sil.virtual_peripherals import VirtualPrinterPlant
 
         spec = _resolve_sil_spec(req.spec_yaml, req.spec_path)
-        kalico_resolved = resolve_kalico_repo(req.kalico_repo)
+        kalico_resolved = _trusted_kalico_repo(req.kalico_repo)
         if not is_klippy_batch_available(kalico_resolved):
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Kalico checkout not found or incomplete at '{kalico_resolved}'. "
-                    "Set KALICO_REPO or pass kalico_repo."
+                    "Set KALICO_REPO before starting printsim serve."
                 ),
             )
 
+        if spec.architecture == "delta":
+            raise HTTPException(status_code=422, detail="Virtual MCU sessions do not support Delta kinematics")
         cfg_text = (
             req.printer_cfg_text
             if req.printer_cfg_text is not None and req.printer_cfg_text.strip()
             else _build_default_virtual_printer_cfg(spec)
         )
-        if "{serial}" not in cfg_text:
-            cfg_text = cfg_text.replace("serial:", "serial: {serial} # replaced ")
-
         try:
             plant = VirtualPrinterPlant.from_printer_spec(spec)
             with LiveKlippySession(
@@ -2414,14 +2286,16 @@ def create_app() -> FastAPI:
     def post_sil_compare_firmwares(req: CompareFirmwaresRequest) -> dict[str, Any]:
         """Run unified multi-firmware A/B SIL comparison across Kalico, Klipper, Serval, Marlin, and RRF."""
         from printsim.sil.firmware_adapter import (
+            AdapterRunConfig,
             SlicerConfig,
             run_firmware_ab_benchmark,
         )
 
         spec = _resolve_sil_spec(req.spec_yaml, req.spec_path)
+        trusted_repo = str(_trusted_kalico_repo(req.kalico_repo))
         adapters = _build_firmware_adapter_list(
             req.firmwares,
-            kalico_repo=req.kalico_repo,
+            kalico_repo=trusted_repo,
             shaper_override=req.shaper_type_override,
         )
         try:
@@ -2431,13 +2305,16 @@ def create_app() -> FastAPI:
                 benchmark_name=req.benchmark_name,  # type: ignore[arg-type]
                 center_xy_mm=(0.5 * bx, 0.5 * by),
                 enable_kalico_postprocess=bool(req.enable_kalico_postprocess),
-                kalico_repo=req.kalico_repo,
+                kalico_repo=trusted_repo,
             )
             report = run_firmware_ab_benchmark(
                 spec,
                 adapters,
                 slicer_config=slicer_cfg,
                 gcode_text=req.gcode_text if req.gcode_text and req.gcode_text.strip() else None,
+                adapter_config=AdapterRunConfig(
+                    use_live_binary=req.use_live_binary, allow_live_fallback=req.allow_live_fallback,
+                ),
                 baseline_name=req.baseline_name or None,
                 include_bed_fea=bool(req.include_bed_fea),
             )
@@ -2472,6 +2349,7 @@ def create_app() -> FastAPI:
             )
 
         spec = _resolve_sil_spec(req.spec_yaml, req.spec_path)
+        trusted_repo = str(_trusted_kalico_repo(req.kalico_repo))
         try:
             params = PlantParams.from_printer_spec(spec)
             wire_summary: dict[str, Any] | None = None
@@ -2480,7 +2358,7 @@ def create_app() -> FastAPI:
                 dr_y = float(req.damping_ratio) if req.damping_ratio is not None else float(params.zeta_y)
                 result, wire_res = run_live_klippy_virtual_print_3d(
                     spec,
-                    kalico_repo=req.kalico_repo,
+                    kalico_repo=trusted_repo,
                     layers=int(req.layers),
                     layer_height_mm=float(req.layer_height_mm),
                     line_width_mm=float(req.line_width_mm),
@@ -2497,12 +2375,15 @@ def create_app() -> FastAPI:
                     pa_model=str(req.pa_mode),
                     cpap_lookahead=bool(req.use_cpap_lookahead),
                     plant_mode=str(req.plant_mode),
+                    enable_foc_host_table_ff=req.enable_foc_host_table_ff,
                 )
                 wire_summary = {
                     "sim_duration_s": round(float(wire_res.sim_duration_s), 4),
                     "missed_steps": int(wire_res.missed_steps),
                     "peak_iq_a": round(float(wire_res.peak_iq_a), 3),
                     "peak_vq_v": round(float(wire_res.peak_vq_v), 2),
+                    "feedforward_source": wire_res.extra.get("feedforward_source", "not_requested"),
+                    "wire_passed": wire_res.passed,
                     "wire_commands": int(sum(wire_res.command_counts.values())),
                 }
             else:
@@ -2549,11 +2430,14 @@ def create_app() -> FastAPI:
         from printsim.sil.plant_3d import Plant3DParams
         from printsim.sil.replay_bundle import (
             SILReplayBundle,
+            build_firmware_replay,
             diff_replay_bundles,
             verify_replay_bundle,
         )
 
         try:
+            if (req.bundle_a is None) != (req.bundle_b is None):
+                raise HTTPException(status_code=422, detail="Provide both replay bundles or neither.")
             if req.bundle_a is not None and req.bundle_b is not None:
                 bundle_a = SILReplayBundle.from_dict(req.bundle_a)
                 bundle_b = SILReplayBundle.from_dict(req.bundle_b)
@@ -2576,14 +2460,14 @@ def create_app() -> FastAPI:
                     slicer_config=slicer_cfg,
                     gcode_text=req.gcode_text if req.gcode_text and req.gcode_text.strip() else None,
                 )
-                bundle_a = _replay_bundle_from_fw_entry(
+                bundle_a = build_firmware_replay(
                     report.entries[0],
                     plant_3d,
                     spec=spec,
                     gcode_text=report.slicer_result.raw_gcode,
                     sample_dt_ms=float(req.sample_dt_ms),
                 )
-                bundle_b = _replay_bundle_from_fw_entry(
+                bundle_b = build_firmware_replay(
                     report.entries[1],
                     plant_3d,
                     spec=spec,
@@ -2730,6 +2614,7 @@ def create_app() -> FastAPI:
                 bed_mesh_n=req.bed_mesh_n,
                 include_advanced_analysis=req.include_advanced_analysis,
                 accel_override_mm_s2=req.accel_override_mm_s2,
+                position_ref=req.position_ref,
                 bundle_spec=req.bundle_spec,
                 bundle_gcode=req.bundle_gcode,
             )
@@ -2741,11 +2626,15 @@ def create_app() -> FastAPI:
     def post_export_kalico(req: ExportKalicoRequest) -> dict[str, Any]:
         from printsim.engine.kalico_calibrator import export_kalico_state_shape_config
 
-        spec = _resolve_spec(req.spec, req.yaml_text)
+        if req.spec is None and not req.yaml_text and req.spec_path:
+            spec = _resolve_sil_spec(None, req.spec_path)
+        else:
+            spec = _resolve_spec(req.spec, req.yaml_text)
         try:
             exp = export_kalico_state_shape_config(
                 spec,
                 shaper_profile=req.shaper_profile,
+                planner_profile=req.planner_profile,
                 include_z_sweep=req.include_z_sweep,
                 blend_time_s=req.blend_time_s,
             )

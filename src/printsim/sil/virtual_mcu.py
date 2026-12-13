@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import collections
 import configparser
+import contextlib
 import dataclasses
 import errno
 import json
@@ -593,6 +594,80 @@ class _McuLoadCellProbeState:
 
 
 @dataclasses.dataclass
+class _VirtualTable:
+    """One motor's integer interpolation, mode gate and underrun response."""
+
+    valid: int = 0
+    previous: int | None = None
+    learned: int = 0
+    mismatch: int = 0
+    fault: bool = False
+    output: tuple[int, int] = (0, 0)
+    ramp_from: tuple[int, int] = (0, 0)
+    remaining: int = 0
+
+    def step(self, sync, motor, target, mode):
+        q = sync.ff_queues[motor]
+        dt = sync.rest_ticks
+        t = sync.next_tick_clock - dt + dt // 2
+        self.valid = min(2, self.valid + 1) if mode == 3 else 0
+        if self.valid < 2:
+            q.clear()
+            self.previous = None
+            self.output = (0, 0)
+            self.remaining = 0
+            return self.output
+        delta = 0 if self.previous is None else ((target - self.previous + (1 << 31)) % (1 << 32)) - (1 << 31)
+        self.previous = target
+        while len(q) >= 2 and q[1][0] <= t:
+            q.popleft()
+        hit = None
+        if q and q[0][0] <= t:
+            t0, v, iq = q[0]
+            off = t - t0
+            if len(q) > 1 and q[1][0] - t0 <= sync.ff_gap_ticks * dt:
+                end, v1, iq1 = q[1]
+                frac = (off << 16) // (end - t0)
+                hit = (v + (((v1 - v) * frac + 32768) >> 16),
+                       iq + (((iq1 - iq) * frac + 32768) >> 16))
+            elif off <= dt:
+                hit = v, iq
+            elif len(q) == 1 and off > sync.ff_gap_ticks * dt:
+                q.clear()
+        if hit is not None and not self.fault:
+            v, iq = hit
+            pol = sync.ff_table_polarity[motor]
+            if abs(delta) >= sync.ff_min_delta and v:
+                sign = 1 if delta * v > 0 else -1
+                if pol == 0:
+                    self.learned = self.learned + sign if sign * self.learned > 0 else sign
+                    if abs(self.learned) >= 4:
+                        pol = sync.ff_table_polarity[motor] = 1 if sign > 0 else 2
+                else:
+                    self.mismatch = self.mismatch + 1 if (pol == 1) != (sign > 0) else 0
+                    self.fault = bool(sync.ff_guard_ticks and self.mismatch >= sync.ff_guard_ticks)
+            self.remaining = 0
+            if pol and not self.fault:
+                sync.ff_table_applied[motor] += 1
+                sign = 1 if pol == 1 else -1
+                self.output = sign * v, sign * iq
+            else:
+                self.output = (0, 0)
+        elif self.fault:
+            self.output = (0, 0)
+        elif any(self.output):
+            if not self.remaining:
+                self.ramp_from = self.output
+                self.remaining = 6
+                sync.ff_table_underruns[motor] += 1
+            self.remaining -= 1
+            self.output = tuple(int(v * self.remaining / 6) for v in self.ramp_from)
+        self.output = tuple(max(-limit, min(limit, value)) for limit, value in
+                            zip((sync.ff_max_vel, sync.ff_max_torque), self.output))
+        return self.output
+
+
+@dataclasses.dataclass
 class _McuTmc4671SyncState:
     oid: int
     leader_spi_oid: int
@@ -611,6 +686,7 @@ class _McuTmc4671SyncState:
     cycle_count: int = 0
     overrun_count: int = 0
     paused_count: int = 0
+    pause_ticks: int = 0
     eq_frozen_count: int = 0
     last_leader_value: int = 0
     last_follower_value: int = 0
@@ -622,6 +698,14 @@ class _McuTmc4671SyncState:
     ff_table_applied: list[int] = dataclasses.field(default_factory=lambda: [0, 0])
     ff_table_underruns: list[int] = dataclasses.field(default_factory=lambda: [0, 0])
     ff_table_rejected: list[int] = dataclasses.field(default_factory=lambda: [0, 0])
+    ff_max_vel: int = 0
+    ff_max_torque: int = 0
+    ff_gap_ticks: int = 1
+    ff_guard_ticks: int = 0
+    ff_min_delta: int = 1
+    ff_polarity_cfg: int = 0
+    dual_seen: bool = False
+    tables: list[_VirtualTable] = dataclasses.field(default_factory=lambda: [_VirtualTable(), _VirtualTable()])
     ff_queues: list[collections.deque[tuple[int, int, int]]] = dataclasses.field(
         default_factory=lambda: [collections.deque(), collections.deque()]
     )
@@ -789,7 +873,14 @@ class VirtualMCU:
         """Create a raw POSIX PTY + ``/tmp/klipper_host_*`` symlink and start I/O loop."""
         if self._io_thread is not None:
             return self.serial_path
-        master_fd, slave_fd = pty.openpty()
+        self._master_fd, self._slave_fd = pty.openpty()
+        try:
+            return self._configure_pty(self._master_fd, self._slave_fd, symlink_dir)
+        except BaseException:
+            self.stop()
+            raise
+
+    def _configure_pty(self, master_fd: int, slave_fd: int, symlink_dir: str | pathlib.Path) -> str:
         tty.setraw(slave_fd)
         # Disable echo & canonical processing on both ends
         attrs = termios.tcgetattr(slave_fd)
@@ -811,14 +902,10 @@ class VirtualMCU:
         tag = f"klipper_host_printsim_{os.getpid()}_{uuid.uuid4().hex[:8]}"
         symlink_path = str(pathlib.Path(symlink_dir) / tag)
         try:
-            if os.path.lexists(symlink_path):
-                os.unlink(symlink_path)
             os.symlink(slave_path, symlink_path)
         except OSError:
             symlink_path = slave_path
 
-        self._master_fd = master_fd
-        self._slave_fd = slave_fd
         self._slave_path = slave_path
         self._symlink_path = symlink_path
         self._wall_origin_s = time.monotonic()
@@ -874,7 +961,8 @@ class VirtualMCU:
         """Stop background I/O thread and release PTY / socket resources."""
         self._stop_event.set()
         if self._io_thread is not None:
-            self._io_thread.join(timeout=2.0)
+            if self._io_thread.ident is not None:
+                self._io_thread.join(timeout=2.0)
             self._io_thread = None
         for fd_attr in ("_master_fd", "_slave_fd"):
             fd = getattr(self, fd_attr)
@@ -886,7 +974,7 @@ class VirtualMCU:
                 setattr(self, fd_attr, None)
         if self._symlink_path and self._symlink_path != self._slave_path:
             try:
-                if os.path.islink(self._symlink_path):
+                if os.readlink(self._symlink_path) == self._slave_path:
                     os.unlink(self._symlink_path)
             except OSError:
                 pass
@@ -1174,6 +1262,9 @@ class VirtualMCU:
         while cur < target_clock:
             nxt = min(target_clock, cur + step_ticks)
             # Clamp to earliest due endstop / trsync / analog_in event if closer
+            for sync in self.tmc4671_syncs.values():
+                if sync.active and cur < sync.next_tick_clock < nxt:
+                    nxt = sync.next_tick_clock
             for e in active_endstops:
                 if e.homing and cur < e.next_poll_clock < nxt:
                     nxt = e.next_poll_clock
@@ -1410,6 +1501,11 @@ class VirtualMCU:
                     sync.next_tick_clock += max(1, sync.rest_ticks)
                     if sync.paused:
                         sync.paused_count += 1
+                        sync.pause_ticks += 1
+                        for table in sync.tables:
+                            table.previous = None
+                        if sync.pause_ticks * sync.rest_ticks >= self.seconds_to_ticks(0.05):
+                            sync.paused = False
                         continue
                     sync.cycle_count += 1
                     ldr_spi = self.spis.get(sync.leader_spi_oid)
@@ -1424,38 +1520,24 @@ class VirtualMCU:
                         if (flw_spi and flw_spi.cs_pin)
                         else None
                     )
-                    if ldr_drv is not None:
-                        # Match src/tmc4671_sync.c: both position_equalizer (1) and torque_mirror (0)
-                        # report PID_TORQUE_FLUX_TARGET (0x64) in last_leader/follower_value.
-                        sync.last_leader_value = ldr_drv.read_reg(0x64)
-                        ldr_mode = ldr_drv.read_reg(0x63) & 0xFF
-                        if sync.sync_mode == 1 and ldr_mode == 3 and flw_drv is not None:
-                            ldr_pos_tgt = ldr_drv.read_reg(0x68)
-                            flw_tgt = (ldr_pos_tgt + sync.pos_offset + sync.trim_counts) & 0xFFFFFFFF
-                            flw_drv.write_reg(0x68, flw_tgt)
-                    if flw_drv is not None:
-                        sync.last_follower_value = flw_drv.read_reg(0x64)
-                    # Drain due host FF table entries
-                    dual_seen = bool(sync.ff_queues[1] or sync.ff_table_applied[1] > 0)
-                    for m_idx in (0, 1):
-                        q = sync.ff_queues[m_idx]
-                        while q and q[0][0] <= cur:
-                            _, vel_ff, tq_ff = q.popleft()
-                            sync.last_vel_ff = vel_ff
-                            sync.last_torque_ff = tq_ff
-                            sync.ff_table_applied[m_idx] += 1
-                            if sync.ff_table_polarity[m_idx] == 0 and (vel_ff != 0 or tq_ff != 0):
-                                sync.ff_table_polarity[m_idx] = 1
-                            tf_off = ((tq_ff & 0xFFFF) << 16)
-                            if m_idx == 0 and ldr_drv is not None:
-                                ldr_drv.write_reg(0x67, vel_ff & 0xFFFFFFFF)
-                                ldr_drv.write_reg(0x65, tf_off)
-                                if not dual_seen and sync.sync_mode == 1 and flw_drv is not None:
-                                    flw_drv.write_reg(0x67, vel_ff & 0xFFFFFFFF)
-                                    flw_drv.write_reg(0x65, tf_off)
-                            elif m_idx == 1 and flw_drv is not None:
-                                flw_drv.write_reg(0x67, vel_ff & 0xFFFFFFFF)
-                                flw_drv.write_reg(0x65, tf_off)
+                    drivers = (ldr_drv, flw_drv)
+                    targets = [d.read_reg(0x68) if d else 0 for d in drivers]
+                    sync.last_leader_value, sync.last_follower_value = (
+                        d.read_reg(0x64) if d else 0 for d in drivers
+                    )
+                    modes = [d.read_reg(0x63) & 255 if d else 0 for d in drivers]
+                    for motor, drv in enumerate(drivers):
+                        src = motor if sync.sync_mode == 2 else 0
+                        if motor == 1 and sync.sync_mode == 1 and not sync.dual_seen:
+                            vel, torque = sync.tables[0].output
+                        else:
+                            vel, torque = sync.tables[motor].step(sync, motor, targets[src], modes[src])
+                        if drv is not None and sync.ff_table_enable[motor]:
+                            drv.write_reg(0x67, vel & 0xffffffff)
+                            drv.write_reg(0x65, (torque & 0xffff) << 16)
+                    sync.last_vel_ff, sync.last_torque_ff = sync.tables[0].output
+                    if sync.sync_mode == 1 and sync.tables[0].valid == 2 and flw_drv:
+                        flw_drv.write_reg(0x68, (targets[0] + sync.pos_offset + sync.trim_counts) & 0xffffffff)
 
             # 10. Periodic MCU stats (every 5.0 s virtual time)
             stats_period = self.seconds_to_ticks(5.0)
@@ -1506,6 +1588,26 @@ class VirtualMCU:
                 self._trsync_do_trigger(lcp.trsync_oid, lcp.trigger_reason, cur_clock)
 
     # -- Command Dispatcher --------------------------------------------------
+
+    def _reset_tables(self, sync: _McuTmc4671SyncState, *, start: bool = False) -> None:
+        sync.tables = [_VirtualTable(), _VirtualTable()]
+        sync.ff_table_polarity = [sync.ff_polarity_cfg] * 2
+        # Firmware flushes entries at stop and reconfiguration, retaining
+        # the completed run's counters until the next SYNC_START.
+        if start:
+            sync.ff_table_applied = [0, 0]
+            sync.ff_table_underruns = [0, 0]
+            sync.ff_table_rejected = [0, 0]
+        sync.dual_seen = False
+        sync.last_vel_ff = sync.last_torque_ff = 0
+        for q, oid in zip(sync.ff_queues, (sync.leader_spi_oid, sync.follower_spi_oid)):
+            q.clear()
+            spi = self.spis.get(oid)
+            if spi and spi.cs_pin:
+                drv = self.plant.lookup_pin(self.plant.tmc4671_by_cs_pin, self.name, spi.cs_pin)
+                if drv:
+                    drv.write_reg(0x65, 0)
+                    drv.write_reg(0x67, 0)
 
     def _dispatch_command(self, name: str, p: dict[str, Any]) -> None:
         self.command_counts[name] += 1
@@ -1860,11 +1962,12 @@ class VirtualMCU:
             return
         if name in ("spi_set_sw_bus", "config_spi_shutdown"):
             return
-        if name in ("spi_transfer", "spi_send"):
+        if name in ("spi_transfer", "spi_send", "spi_transfer_tmc4671"):
             oid = int(p["oid"])
-            tx = bytes(p["data"])
+            tx = (bytes([int(p["reg"]) & 127, 0, 0, 0, 0])
+                  if name == "spi_transfer_tmc4671" else bytes(p["data"]))
             rx = self._route_spi(oid, tx)
-            if name == "spi_transfer":
+            if name != "spi_send":
                 self._send_response("spi_transfer_response", oid=oid, response=rx)
             return
 
@@ -2143,8 +2246,13 @@ class VirtualMCU:
                 sync.eq_deadband = int(p["eq_deadband"])
                 sync.max_trim = int(p["max_trim"])
             return
+        if name == "tmc4671_sync_config_ff":
+            sync = self.tmc4671_syncs.get(int(p["oid"]))
+            if sync:
+                sync.ff_max_vel = max(0, int(p["max_vel"]))
+                sync.ff_max_torque = min(32767, int(p["max_torque_lsb"]))
+            return
         if name in (
-            "tmc4671_sync_config_ff",
             "tmc4671_sync_config_fw",
             "tmc4671_sync_config_recoil",
             "tmc4671_sync_config_guard",
@@ -2156,19 +2264,31 @@ class VirtualMCU:
                 en = 1 if int(p["enable"]) else 0
                 pol = int(p["polarity"])
                 sync.ff_table_enable = [en, en]
-                sync.ff_table_polarity = [pol, pol]
+                sync.ff_polarity_cfg = pol
+                sync.ff_gap_ticks = max(1, int(p["max_gap_ticks"]))
+                sync.ff_guard_ticks = int(p["guard_ticks"])
+                sync.ff_min_delta = max(1, int(p["min_delta"]))
+                self._reset_tables(sync)
             return
         if name == "tmc4671_sync_queue_ff":
             sync = self.tmc4671_syncs.get(int(p["oid"]))
             if sync is not None:
                 m = int(p["motor"])
-                if m in (0, 1):
-                    clk64 = self.clock32_to_clock64(int(p["clock"]))
-                    sync.ff_queues[m].append((clk64, int(p["vel"]), int(p["torque"])))
+                if m not in (0, 1) or (m and sync.sync_mode == 0):
+                    sync.ff_table_rejected[0] += 1
+                    return
+                clk64 = self.clock32_to_clock64(int(p["clock"]))
+                q = sync.ff_queues[m]
+                if len(q) >= 31 or (q and clk64 <= q[-1][0]):
+                    sync.ff_table_rejected[m] += 1
+                    return
+                q.append((clk64, int(p["vel"]), int(p["torque"])))
+                sync.dual_seen |= m == 1
             return
         if name == "tmc4671_sync_start":
             sync = self.tmc4671_syncs.get(int(p["oid"]))
             if sync is not None:
+                self._reset_tables(sync, start=True)
                 sync.active = True
                 sync.paused = False
                 sync.cycle_count = 0
@@ -2185,13 +2305,13 @@ class VirtualMCU:
             if sync is not None:
                 sync.active = False
                 sync.paused = False
-                sync.ff_queues[0].clear()
-                sync.ff_queues[1].clear()
+                self._reset_tables(sync)
             return
         if name == "tmc4671_sync_pause":
             sync = self.tmc4671_syncs.get(int(p["oid"]))
             if sync is not None:
                 sync.paused = True
+                sync.pause_ticks = 0
             return
         if name == "tmc4671_sync_resume":
             sync = self.tmc4671_syncs.get(int(p["oid"]))
@@ -2213,8 +2333,9 @@ class VirtualMCU:
                 last_leader_value=sync.last_leader_value & 0xFFFFFFFF,
                 last_follower_value=sync.last_follower_value & 0xFFFFFFFF,
                 trim_counts=sync.trim_counts,
-                max_isr_cycles=1200,
-                last_isr_cycles=850,
+                # Python emulation cannot measure H723 cycles.
+                max_isr_cycles=0,
+                last_isr_cycles=0,
                 last_vel_ff=sync.last_vel_ff,
                 last_torque_ff=sync.last_torque_ff,
             )
@@ -2232,7 +2353,7 @@ class VirtualMCU:
                 enable=sync.ff_table_enable[motor],
                 queued=min(255, len(sync.ff_queues[motor])),
                 polarity=sync.ff_table_polarity[motor],
-                fault=0,
+                fault=int(sync.tables[motor].fault),
                 applied=sync.ff_table_applied[motor] & 0xFFFFFFFF,
                 underruns=sync.ff_table_underruns[motor] & 0xFFFFFFFF,
                 rejected=sync.ff_table_rejected[motor] & 0xFFFFFFFF,
@@ -2292,7 +2413,13 @@ def bind_plant_from_printer_cfg(
 
     if parser.has_section("printer") and parser.has_option("printer", "kinematics"):
         kin = parser.get("printer", "kinematics").strip().lower()
-        plant.kinematics = "cartesian" if "cartesian" in kin else "corexy"
+        # Thermal-only configurations intentionally omit all motion axes.
+        if kin == "none":
+            plant.kinematics = "none"
+        elif kin in {"cartesian", "limited_cartesian", "corexy", "limited_corexy"}:
+            plant.kinematics = kin.removeprefix("limited_")
+        else:
+            raise ValueError(f"Unsupported virtual MCU kinematics {kin!r}")
 
     init_pos = dict(initial_positions_mm or {})
 
@@ -2386,6 +2513,8 @@ def bind_plant_from_printer_cfg(
 
     # 3. Probe / BLTouch
     if parser.has_section("probe") and parser.has_option("probe", "pin"):
+        if probe_kind not in ("probe_tap", "probe_beacon"):
+            raise ValueError("Use probe_tap or probe_beacon for [probe], or configure [bltouch] separately")
         _, p_pin, p_inv = _parse_pin_spec(parser.get("probe", "pin"))
         if p_pin:
             plant.register_endstop(
@@ -2662,19 +2791,25 @@ class LiveCcoreMcuHandle:
         self.name = str(name)
         self.pty_path = pathlib.Path(pty_path)
         self._closed = False
-        c2m_r, c2m_w = os.pipe()
-        m2c_r, m2c_w = os.pipe()
-        self._ctrl_w_fd = c2m_w
-        self._ctrl_r_fd = m2c_r
-        cmd = [
-            str(binary_path),
-            "--virtual-clock=realtime",
-            "--pty",
-            str(self.pty_path),
-            "--control-fd",
-            f"{c2m_r},{m2c_w}",
-        ]
-        try:
+        if os.path.lexists(self.pty_path):
+            raise FileExistsError(self.pty_path)
+        # The session cannot register this handle until construction returns.
+        # Keep both pipe pairs owned even if the second pipe or Popen fails.
+        with contextlib.ExitStack() as host, contextlib.ExitStack() as child:
+            c2m_r, self._ctrl_w_fd = os.pipe()
+            child.callback(os.close, c2m_r)
+            host.callback(os.close, self._ctrl_w_fd)
+            self._ctrl_r_fd, m2c_w = os.pipe()
+            host.callback(os.close, self._ctrl_r_fd)
+            child.callback(os.close, m2c_w)
+            cmd = [
+                str(binary_path),
+                "--virtual-clock=realtime",
+                "--pty",
+                str(self.pty_path),
+                "--control-fd",
+                f"{c2m_r},{m2c_w}",
+            ]
             self.proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
@@ -2682,23 +2817,24 @@ class LiveCcoreMcuHandle:
                 stderr=subprocess.PIPE,
                 pass_fds=(c2m_r, m2c_w),
             )
-        finally:
-            os.close(c2m_r)
-            os.close(m2c_w)
+            host.pop_all()
+        try:
+            self._wait_for_start()
+        except BaseException:
+            self.stop()
+            raise
 
+    def _wait_for_start(self) -> None:
         pong = self.ctrl_cmd("PING", timeout_s=5.0)
         if pong != "OK PONG":
-            self.stop()
             raise RuntimeError(f"[{self.name}] kalico.elf PING failed: {pong!r}")
         deadline = time.monotonic() + 5.0
         while not self.pty_path.exists() and time.monotonic() < deadline:
             if self.proc.poll() is not None:
                 err = self.proc.stderr.read().decode("utf-8", errors="replace") if self.proc.stderr else ""
-                self.stop()
                 raise RuntimeError(f"[{self.name}] kalico.elf exited early: {err}")
             time.sleep(0.02)
         if not self.pty_path.exists():
-            self.stop()
             raise TimeoutError(f"[{self.name}] Timed out waiting for PTY symlink {self.pty_path}")
 
     def ctrl_cmd(self, cmd: str, *, timeout_s: float = 5.0) -> str:
@@ -2757,9 +2893,48 @@ class LiveCcoreMcuHandle:
             except OSError:
                 pass
         try:
-            self.pty_path.unlink(missing_ok=True)
+            if self.pty_path.is_symlink():
+                self.pty_path.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def _virtual_mcu_names(cfg: str) -> list[str]:
+    """Require explicit, per-board virtual ports before starting any live resources."""
+    # Mirror Klippy's initial hash-comment pass. Includes and SAVE_CONFIG are
+    # separate config sources which would bypass validation of the supplied text.
+    lines = cfg.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if any(line.lstrip().startswith("#*#") for line in lines):
+        raise ValueError("Remove the SAVE_CONFIG block before starting a virtual printer")
+    text = "\n".join(line.partition("#")[0] for line in lines)
+    if re.search(r"(?im)^\s*\[\s*include\b|!!include\b", text):
+        raise ValueError("Inline all includes before starting a virtual printer")
+    parser = configparser.RawConfigParser(inline_comment_prefixes=(";", "#"))
+    try:
+        parser.read_string(text)
+    except configparser.Error as exc:
+        raise ValueError("Invalid virtual printer configuration") from exc
+    if parser.defaults() or not parser.has_section("mcu"):
+        raise ValueError("A virtual printer needs an explicit [mcu] and no [DEFAULT] options")
+    extra_names = []
+    for section in parser.sections():
+        options = parser[section]
+        if "canbus_uuid" in options or "canbus_interface" in options:
+            raise ValueError("CAN bus connections are unavailable in virtual sessions")
+        if not re.match(r"(?i)^mcu(?:\s|$)", section.strip()):
+            if "serial" in options:
+                raise ValueError("Only virtual MCU serial connections are supported")
+            continue
+        match = re.fullmatch(r"mcu(?: ([A-Za-z0-9_]+))?", section)
+        if not match or match[1] == "mcu":
+            raise ValueError(f"Unsupported virtual MCU section [{section}]")
+        name = match[1]
+        placeholder = f"{{serial_{name}}}" if name else "{serial}"
+        if options.get("serial") != placeholder:
+            raise ValueError(f"Use serial: {placeholder} in [{section}] for a virtual connection")
+        if name:
+            extra_names.append(name)
+    return extra_names
 
 
 class LiveKlippySession:
@@ -2798,6 +2973,8 @@ class LiveKlippySession:
         self.initial_positions_mm = initial_positions_mm
         self.ready_timeout_s = float(ready_timeout_s)
         self.c_core_mcus: set[str] = {str(m) for m in (c_core_mcus or ())}
+        if self.c_core_mcus and self.time_scale != 1.0:
+            raise ValueError("Compiled PTY boards use wall time and require time_scale=1")
 
         self.mcu: VirtualMCU | None = None
         self.mcus: dict[str, VirtualMCU] = {}
@@ -2812,7 +2989,32 @@ class LiveKlippySession:
         self._tty_drain_thread: threading.Thread | None = None
         self._input_tty_path: pathlib.Path | None = None
 
+    @property
+    def provenance(self) -> dict[str, dict[str, str]]:
+        """Identify the feedback boundary of every board in this live session."""
+        return {
+            name: {
+                "commands": "klippy_pty",
+                "offsets": "compiled_tim6" if compiled else "python_table_model",
+                "feedback": "simulated_registers" if compiled else "virtual_printer_plant",
+                "counters": "host_compiled_firmware" if compiled else "python_events",
+                "isr_timing": "unmeasured",
+                "geometry": "printer_cfg" if self.auto_bind_cfg else "supplied_plant",
+            }
+            for compiled, boards in ((False, self.mcus), (True, self.c_core_handles))
+            for name in boards
+        }
+
     def start(self) -> "LiveKlippySession":
+        if self._tmpdir is not None:
+            raise RuntimeError("Virtual printer session already started")
+        try:
+            return self._start(_virtual_mcu_names(self.raw_cfg_text))
+        except BaseException:
+            self.close()
+            raise
+
+    def _start(self, extra_names: list[str]) -> "LiveKlippySession":
         _ensure_kalico_c_helper_compiled(self.kalico_repo)
         if self.auto_bind_cfg:
             bind_plant_from_printer_cfg(
@@ -2858,10 +3060,7 @@ class LiveKlippySession:
 
         rendered_cfg = self.raw_cfg_text.replace("{serial}", serial_path)
         # Auto-spawn secondary VirtualMCUs or compiled C-core kalico.elf binaries
-        for match in re.finditer(r"\{serial_([A-Za-z0-9_]+)\}", rendered_cfg):
-            extra_name = match.group(1)
-            if extra_name in self.mcus or extra_name in self.c_core_handles:
-                continue
+        for extra_name in extra_names:
             if extra_name in self.c_core_mcus:
                 assert c_core_binary is not None
                 pty_link = pathlib.Path(
@@ -2881,8 +3080,8 @@ class LiveKlippySession:
                     name=extra_name,
                     advance_physics=False,
                 )
-                extra_serial = extra_mcu.start_pty()
                 self.mcus[extra_name] = extra_mcu
+                extra_serial = extra_mcu.start_pty()
             rendered_cfg = rendered_cfg.replace(f"{{serial_{extra_name}}}", extra_serial)
         self.cfg_path.write_text(rendered_cfg, encoding="utf-8")
 
@@ -2971,7 +3170,6 @@ class LiveKlippySession:
             self._tty_drain_thread.start()
         except Exception as exc:
             log_tail = self.read_log_tail(60)
-            self.close()
             raise RuntimeError(
                 f"LiveKlippySession failed to start ({exc}):\n{log_tail}"
             ) from exc
@@ -3013,7 +3211,8 @@ class LiveKlippySession:
     def close(self) -> None:
         self._tty_drain_stop.set()
         if self._tty_drain_thread is not None:
-            self._tty_drain_thread.join(timeout=1.0)
+            if self._tty_drain_thread.ident is not None:
+                self._tty_drain_thread.join(timeout=1.0)
             self._tty_drain_thread = None
         if self.api is not None:
             self.api.close()

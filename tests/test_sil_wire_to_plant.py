@@ -26,6 +26,7 @@ from printsim.sil.wire_to_plant import (
     WirePlantConfig,
     _compute_polyline_contour_error_um,
     _simplify_polyline_xy,
+    _tick_velocity_mm_s,
     parse_printer_cfg_wire_mapping,
     reconstruct_wire_signals,
     replay_klippy_batch_to_plant,
@@ -272,7 +273,11 @@ def test_corexy_ab_kinematic_recovery_and_sync_audit():
         config=WirePlantConfig(dt_plant_s=1.0 / 10_000.0, max_ab_sync_skew_ms=2.0),
     )
 
-    assert res_sync.passed
+    # Instantaneous 200 mm/s reversals are valid wire data, but the
+    # requested current exceeds the drive limit at the sharp corners.
+    assert res_sync.extra["command_valid"]
+    assert not res_sync.passed
+    assert not res_sync.extra["electrically_feasible"]
     assert res_sync.plant_mode == "foc_2d_coupled"
     assert res_sync.corexy_sync.sync_ok
     assert res_sync.corexy_sync.ab_max_time_skew_ms < 0.2
@@ -436,10 +441,10 @@ def test_tmc4671_sync_queue_ff_knot_extraction_and_foc_plant_replay():
     for k in range(25):
         clk = t0 + k * int(0.002 * clock_hz)
         # Belt A (oid 10) positive torque FF, Belt B (oid 11) negative torque FF -> constructive on +Y
-        ff_cmds.append(WireCommand("tmc4671_sync_queue_ff", {"oid": 10, "motor": 0, "clock": clk, "vel": 200_000, "torque": 400}))
-        ff_cmds.append(WireCommand("tmc4671_sync_queue_ff", {"oid": 10, "motor": 1, "clock": clk, "vel": 200_000, "torque": 400}))
-        ff_cmds.append(WireCommand("tmc4671_sync_queue_ff", {"oid": 11, "motor": 0, "clock": clk, "vel": -200_000, "torque": -400}))
-        ff_cmds.append(WireCommand("tmc4671_sync_queue_ff", {"oid": 11, "motor": 1, "clock": clk, "vel": -200_000, "torque": -400}))
+        ff_cmds.append(WireCommand("tmc4671_sync_queue_ff", {"oid": 10, "motor": 0, "clock": clk, "vel": 300, "torque": 400}))
+        ff_cmds.append(WireCommand("tmc4671_sync_queue_ff", {"oid": 10, "motor": 1, "clock": clk, "vel": 300, "torque": 400}))
+        ff_cmds.append(WireCommand("tmc4671_sync_queue_ff", {"oid": 11, "motor": 0, "clock": clk, "vel": -300, "torque": -400}))
+        ff_cmds.append(WireCommand("tmc4671_sync_queue_ff", {"oid": 11, "motor": 1, "clock": clk, "vel": -300, "torque": -400}))
 
     mapping = WireMappingConfig(
         clock_freq_hz=clock_hz,
@@ -448,7 +453,6 @@ def test_tmc4671_sync_queue_ff_knot_extraction_and_foc_plant_replay():
             0: StepperOidConfig(oid=0, role="stepper_x", step_distance_mm=step_mm),
             1: StepperOidConfig(oid=1, role="stepper_y", step_distance_mm=step_mm),
         },
-        vel_per_mm_s=1000.0,
         ma_per_lsb=1.272,
     )
     res = replay_wire_commands_to_plant(
@@ -974,3 +978,87 @@ def test_contour_error_many_corners_no_vertex_drop():
     assert float(np.max(err_offset)) > 1.0
 
 
+
+
+@pytest.mark.parametrize("same_oid, mode2", [(False, False), (True, False), (True, True)])
+def test_board_local_ff_rpm_and_independent_mode(same_oid, mode2):
+    from printsim.sil.wire_to_plant import _interpolate_ff_knots_to_axes
+
+    mapping = WireMappingConfig(mcu_clock_freq_hz={"a": 480_000_000, "b": 100_000_000})
+    cmds = []
+    if mode2:
+        cmds.append(WireCommand("config_tmc4671_sync", {"oid": 10, "sync_mode": 2}, mcu="a"))
+    for index in range(2):
+        mcu = "a" if mode2 or not index else "b"
+        for milliseconds in (100, 101):
+            cmds.append(WireCommand(
+                "tmc4671_sync_queue_ff",
+                dict(oid=10 if same_oid else 10 + index, motor=index if mode2 else 0,
+                     clock=milliseconds * (mapping.mcu_clock_freq_hz[mcu] // 1000),
+                     vel=600, torque=400 if index == 0 else -400), mcu=mcu,
+            ))
+    bundle = reconstruct_wire_signals(cmds, mapping)
+    x, xf, y, yf = _interpolate_ff_knots_to_axes(bundle, mapping)
+    assert bundle.tmc_ff_summary.peak_vel_mm_s == pytest.approx(400)
+    assert np.max(abs(x)) < 1e-9
+    assert np.max(y) == pytest.approx(0.5088)
+    assert np.array_equal(x, xf) and np.array_equal(y, yf)
+    if same_oid and not mode2:
+        mapping.ff_oid_belt_a = 10
+        with pytest.raises(ValueError, match="Ambiguous"):
+            _interpolate_ff_knots_to_axes(bundle, mapping)
+
+
+def test_peripheral_only_multiple_clock_wraps():
+    hz = 480_000_000
+    times = [8.9, 9.0, 13.0, 17.0, 18.0]
+    cmds = [WireCommand("queue_pwm_out", dict(oid=5, clock=int(t * hz) % 2**32,
+                        value=255 * (i % 2)), mcu="fan") for i, t in enumerate(times)]
+    mapping = WireMappingConfig(pwm_outputs={("fan", 5): PwmOidConfig(5, "cpap")})
+    bundle = reconstruct_wire_signals(cmds, mapping, dt_s=0.001, trim_idle=False)
+    assert [e.t_s for e in bundle.pwm_by_role["cpap"].events] == pytest.approx(times)
+
+
+def test_wire_motor_current_voltage_slew_and_rotor_count():
+    import dataclasses
+
+    cmds = [WireCommand(name, data) for oid in [0, 1] for name, data in [
+        ("reset_step_clock", dict(oid=oid, clock=480000)),
+        ("set_next_step_dir", dict(oid=oid, dir=1)),
+        ("queue_step", dict(oid=oid, count=1200, interval=12000, add=0)),
+    ]]
+    base = PlantParams(name="sensitivity", adc_noise_rms_a=0.0)
+    ref = replay_wire_commands_to_plant(cmds, params=base)
+    for change in (dict(l_phase_h=0.016), dict(motors_per_belt=1), dict(v_bus_usable_v=5.0)):
+        result = replay_wire_commands_to_plant(cmds, params=dataclasses.replace(base, **change))
+        assert not np.array_equal(result.x_act_mm, ref.x_act_mm)
+        assert result.peak_iq_a <= base.i_peak_max_a
+    assert result.extra["command_valid"] and not result.passed
+    assert result.extra["peak_applied_vq_v"] <= 5 < result.peak_vq_v
+    assert result.extra["voltage_limited_motor_ticks"] > 0
+
+
+def test_only_one_corexy_motor_sees_diagonal_reversal():
+    from printsim.sil.plant import drive_motor_pair
+
+    def axis():
+        currents = yield 2.0, 0.0, 0.0, 0.0
+        assert currents[0] < 2.0
+        currents = yield -2.0, 0.0, 0.0, 0.0
+        assert currents[0] < 0.0
+
+    _, _, diag = drive_motor_pair(PlantParams(name="diagonal"), axis(), axis(), corexy=True)
+    _, _, cart = drive_motor_pair(PlantParams(name="cartesian"), axis(), axis(), corexy=False)
+    assert diag["peak_requested_iq_a"] == 4
+    assert diag["current_limited_motor_ticks"] == 2
+    assert not diag["electrically_feasible"] and cart["electrically_feasible"]
+
+
+def test_held_velocity_integrates_compressed_steps_through_reversal():
+    # Uneven pulse intervals within each controller tick, a hold and reversal.
+    dt = 1.0 / 25_000
+    pos = np.interp(np.arange(5) * dt, np.array([0, 10, 17, 40, 80, 95, 120, 160]) * 1e-6,
+                    [0, 0.01, 0.02, 0.03, 0.03, 0.02, 0.01, 0.0])
+    speed = _tick_velocity_mm_s(pos, dt)
+    np.testing.assert_allclose(speed, [750, 0, -500, -250, 0], atol=1e-10)
+    np.testing.assert_allclose(pos[0] + np.cumsum(speed[:-1]) * dt, pos[1:], atol=1e-12)

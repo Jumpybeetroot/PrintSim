@@ -27,12 +27,8 @@ from __future__ import annotations
 import configparser
 import dataclasses
 import importlib.util
-import json
 import math
-import os
 import pathlib
-import subprocess
-import tempfile
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -40,17 +36,14 @@ import numpy as np
 
 from .klippy_batch import (
     DEFAULT_BATCH_GCODE,
-    _ensure_kalico_c_helper_compiled,
-    _resolve_kalico_python,
-    build_stm32h723_mcu_dict,
-    is_klippy_batch_available,
+    run_klippy_batch,
 )
-from .plant import FaultConfig, PlantParams, simulate_2d_coupled_plant
+from .plant import FaultConfig, PlantParams, _axis_steps, drive_motor_pair
 
 CLOCK_HZ_DEFAULT = 480_000_000
 PWM_MAX_DEFAULT = 255
 MA_PER_LSB_DEFAULT = 1.272  # TMC4671 3.5 A / 2750 LSB (src/tmc4671_sync.c)
-VEL_REG_PER_MM_S_DEFAULT = 1000.0
+VEL_REG_PER_MM_S_DEFAULT = 60.0 / 40.0  # rpm per mm/s at 40 mm/rev
 
 
 # ---------------------------------------------------------------------------
@@ -115,9 +108,14 @@ class WireMappingConfig:
     default_e_step_distance_mm: float = 22.67895 / (200.0 * 16.0)
     # TMC4671 FF knot scaling
     vel_per_mm_s: float = VEL_REG_PER_MM_S_DEFAULT
+    filament_diameter_mm: float = 1.75
     ma_per_lsb: float = MA_PER_LSB_DEFAULT
     ff_oid_belt_a: int | None = None
     ff_oid_belt_b: int | None = None
+    ff_mcu_belt_a: str | None = None
+    ff_mcu_belt_b: str | None = None
+    ff_sync_mode: dict[str, int] = dataclasses.field(default_factory=dict)
+    ff_vel_scale: dict[str, float] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -279,6 +277,7 @@ class TmcFfKnot:
     vel_mm_s: float
     iq_ff_a: float
     mcu: str = "mcu"
+    sync_mode: int = 1
 
 
 @dataclasses.dataclass
@@ -291,12 +290,14 @@ class TmcFfSummary:
     monotonic: bool
     peak_vel_mm_s: float
     peak_iq_ff_a: float
+    engines: list[tuple[str, int, int]] = dataclasses.field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "knot_count": self.knot_count,
             "motors_present": list(self.motors_present),
             "oids_present": list(self.oids_present),
+            "engines": [{"mcu": m, "oid": oid, "sync_mode": mode} for m, oid, mode in self.engines],
             "monotonic": self.monotonic,
             "peak_vel_mm_s": round(self.peak_vel_mm_s, 3),
             "peak_iq_ff_a": round(self.peak_iq_ff_a, 4),
@@ -786,6 +787,22 @@ def parse_printer_cfg_wire_mapping(
                 mcu=s_mcu,
             )
 
+    for section in parser.sections():
+        if section.split()[0] != "tmc4671_sync":
+            continue
+        leader = parser.get(section, "leader", fallback="stepper_x")
+        mode = parser.get(section, "sync_mode", fallback="position_equalizer")
+        board = _parse_pin_spec(parser.get(leader, "step_pin", fallback=""))[0]
+        mapping.ff_sync_mode[board] = {"torque_mirror": 0, "position_equalizer": 1, "feedforward": 2}[mode]
+        if leader == "stepper_x" or mode == "feedforward":
+            mapping.ff_mcu_belt_a = board
+        if leader == "stepper_y" or mode == "feedforward":
+            mapping.ff_mcu_belt_b = board
+        rotation = parser.getfloat(leader, "rotation_distance", fallback=40.0)
+        ratio = parser.getfloat(section, "ff_vel_pole_ratio", fallback=1.0)
+        mapping.ff_vel_scale[board] = 60.0 * ratio / rotation
+
+    mapping.filament_diameter_mm = parser.getfloat("extruder", "filament_diameter", fallback=1.75)
     # Heater PWM pin
     if parser.has_section("extruder") and parser.has_option("extruder", "heater_pin"):
         h_mcu, h_pin, h_invert = _parse_pin_spec(parser.get("extruder", "heater_pin"))
@@ -1101,6 +1118,7 @@ def reconstruct_wire_signals(
     steppers: dict[tuple[str, int], _StepperAccumulator] = {}
     pwm_cfgs: dict[tuple[str, int], PwmOidConfig] = {}
     pwm_events_raw: dict[tuple[str, int], list[tuple[int, float, str]]] = {}
+    sync_modes: dict[tuple[str, int], int] = {}
     ff_knots_raw: list[tuple[str, int, int, int, int, int]] = []
 
     def _mcu_clock_hz(mcu_name: str) -> float:
@@ -1125,8 +1143,12 @@ def reconstruct_wire_signals(
             m_name, oid_val = str(pcfg_in.mcu or "mcu"), int(key)
         pwm_cfgs[(m_name, oid_val)] = dataclasses.replace(pcfg_in, oid=oid_val, mcu=m_name)
 
-    # Per-MCU 64-bit clock reference for 32-bit wraparound unwrapping
+    # Per-MCU 64-bit motion-flush clock reference for 32-bit wraparound unwrapping,
+    # plus per-(MCU, oid) monotonic peripheral clock references so lookahead-head
+    # fan/pin commands (e.g. M106 queued > 4.47 s ahead of stepper flush) never
+    # poison `mcu_clock_refs[mcu]` or trigger spurious +2^32 stepper wrap cascades.
     mcu_clock_refs: dict[str, int] = {}
+    oid_clock_refs: dict[tuple[str, int], int] = {}
 
     def _unwrap_global(mcu_name: str, raw_clk: int) -> int:
         ref = mcu_clock_refs.get(mcu_name)
@@ -1137,6 +1159,25 @@ def reconstruct_wire_signals(
         val = _unwrap_clock32(raw_clk, ref)
         if val > ref:
             mcu_clock_refs[mcu_name] = val
+        return val
+
+    def _unwrap_peripheral(mcu_name: str, oid_val: int, raw_clk: int) -> int:
+        raw32 = int(raw_clk) & 0xFFFFFFFF
+        ref_mot = mcu_clock_refs.get(mcu_name)
+        previous = oid_clock_refs.get((mcu_name, oid_val))
+        if ref_mot is None:
+            val = raw32 if previous is None else _unwrap_clock32(raw32, previous)
+        else:
+            # Asymmetric window [-2^30, +3*2^30) (~[-2.24s, +6.71s] at 480 MHz)
+            # anchored strictly to the monotonic motion-flush clock:
+            # - tolerates CPAP pre-spool / out-of-order fan events behind motion flush
+            # - allows lookahead-head M106 up to 6.7 s ahead without wrapping backward
+            # - NEVER mutates mcu_clock_refs[mcu] so steppers never cascade-wrap.
+            diff = (raw32 - (ref_mot & 0xFFFFFFFF)) & 0xFFFFFFFF
+            if diff >= 0xC0000000:
+                diff -= 0x100000000
+            val = ref_mot + diff
+        oid_clock_refs[(mcu_name, oid_val)] = max(val, previous if previous is not None else val)
         return val
 
     def _lookup_step_pin_binding(mcu_name: str, canon_pin: str | None) -> StepperOidConfig | None:
@@ -1408,7 +1449,7 @@ def reconstruct_wire_signals(
             if oid < 0:
                 continue
             pcfg = _get_or_create_pwm(mcu, oid)
-            clk64 = _unwrap_global(mcu, int(p.get("clock", 0)))
+            clk64 = _unwrap_peripheral(mcu, oid, int(p.get("clock", 0)))
             val = int(p.get("value", 0))
             raw_duty = max(0.0, min(1.0, float(val) / max(float(pcfg.pwm_max), 1.0)))
             duty = (1.0 - raw_duty) if pcfg.invert else raw_duty
@@ -1434,7 +1475,7 @@ def reconstruct_wire_signals(
             if oid < 0:
                 continue
             pcfg = _get_or_create_pwm(mcu, oid)
-            clk64 = _unwrap_global(mcu, int(p.get("clock", 0)))
+            clk64 = _unwrap_peripheral(mcu, oid, int(p.get("clock", 0)))
             on_ticks = int(p.get("on_ticks", 0))
             if pcfg.cycle_ticks > 0:
                 raw_duty = max(0.0, min(1.0, float(on_ticks) / float(pcfg.cycle_ticks)))
@@ -1448,7 +1489,7 @@ def reconstruct_wire_signals(
             if oid < 0:
                 continue
             pcfg = _get_or_create_pwm(mcu, oid)
-            clk64 = _unwrap_global(mcu, int(p.get("clock", 0)))
+            clk64 = _unwrap_peripheral(mcu, oid, int(p.get("clock", 0)))
             raw_duty = 1.0 if int(p.get("value", 0)) else 0.0
             duty = (1.0 - raw_duty) if pcfg.invert else raw_duty
             pwm_events_raw.setdefault((mcu, oid), []).append((clk64, duty, cname))
@@ -1463,10 +1504,12 @@ def reconstruct_wire_signals(
             duty = (1.0 - raw_duty) if pcfg.invert else raw_duty
             pwm_events_raw.setdefault((mcu, oid), []).append((clk64, duty, cname))
 
+        elif cname == "config_tmc4671_sync":
+            sync_modes[mcu, int(p["oid"])] = int(p["sync_mode"])
         elif cname == "tmc4671_sync_queue_ff":
             oid = int(p.get("oid", 0))
             motor = int(p.get("motor", 0))
-            clk64 = _unwrap_global(mcu, int(p.get("clock", 0)))
+            clk64 = _unwrap_peripheral(mcu, oid, int(p.get("clock", 0)))
             vel = int(p.get("vel", 0))
             torque = int(p.get("torque", 0))
             ff_knots_raw.append((mcu, oid, motor, clk64, vel, torque))
@@ -1787,15 +1830,14 @@ def reconstruct_wire_signals(
     ff_monotonic = True
     for mcu_name, oid, motor, clk64, vel_reg, trq_lsb in ff_knots_raw:
         key = (mcu_name, oid, motor)
-        if key in last_clk_per_key and clk64 < last_clk_per_key[key]:
+        if key in last_clk_per_key and clk64 <= last_clk_per_key[key]:
             ff_monotonic = False
         last_clk_per_key[key] = clk64
         m_hz = _mcu_clock_hz(mcu_name)
-        t_knot = (
-            (float(clk64) - float(t_origin_ticks)) * inv_clock_s
-            if m_hz == clock_hz
-            else float(clk64) / m_hz - t_origin_s
-        )
+        # Subtract the origin in integer cross-products. At a shared
+        # boundary, rounding one board's timestamp a few ulps differently
+        # otherwise drops that board's entire contribution to interpolation.
+        t_knot = (clk64 * int(clock_hz) - t_origin_ticks * int(m_hz)) / (int(clock_hz) * int(m_hz))
         ff_knots.append(
             TmcFfKnot(
                 oid=oid,
@@ -1804,7 +1846,8 @@ def reconstruct_wire_signals(
                 t_s=t_knot,
                 vel_reg=vel_reg,
                 torque_lsb=trq_lsb,
-                vel_mm_s=float(vel_reg) / max(cfg_map.vel_per_mm_s, 1e-9),
+                vel_mm_s=float(vel_reg) / cfg_map.ff_vel_scale.get(mcu_name, cfg_map.vel_per_mm_s),
+                sync_mode=sync_modes.get((mcu_name, oid), cfg_map.ff_sync_mode.get(mcu_name, 1)),
                 iq_ff_a=(float(trq_lsb) * cfg_map.ma_per_lsb) / 1000.0,
                 mcu=mcu_name,
             )
@@ -1812,6 +1855,7 @@ def reconstruct_wire_signals(
 
     tmc_ff_summary = TmcFfSummary(
         knot_count=len(ff_knots),
+        engines=sorted({(k.mcu, k.oid, k.sync_mode) for k in ff_knots}),
         motors_present=sorted({k.motor for k in ff_knots}),
         oids_present=sorted({k.oid for k in ff_knots}),
         monotonic=ff_monotonic,
@@ -1966,6 +2010,7 @@ def _compute_polyline_contour_error_um(
 def _interpolate_ff_knots_to_axes(
     bundle: DecodedWireBundle,
     mapping: WireMappingConfig,
+    field: str = "iq_ff_a",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Interpolate extracted `tmc4671_sync_queue_ff` knots into `(iq_x_r, iq_x_f, iq_y_r, iq_y_f)` [A]."""
     t = bundle.t_s
@@ -1979,37 +2024,54 @@ def _interpolate_ff_knots_to_axes(
             return zeros.copy()
         ks = sorted(knots, key=lambda k: k.t_s)
         kt = np.array([k.t_s for k in ks], dtype=np.float64)
-        ki = np.array([k.iq_ff_a for k in ks], dtype=np.float64)
+        ki = np.array([getattr(k, field) for k in ks], dtype=np.float64)
         return np.interp(t, kt, ki, left=0.0, right=0.0)
 
-    oids = sorted({k.oid for k in bundle.ff_knots})
-    oid_a = mapping.ff_oid_belt_a if mapping.ff_oid_belt_a is not None else oids[0]
-    oid_b = mapping.ff_oid_belt_b if mapping.ff_oid_belt_b is not None else (oids[1] if len(oids) >= 2 else None)
+    groups: dict[tuple[str, int], list[TmcFfKnot]] = {}
+    for knot in bundle.ff_knots:
+        groups.setdefault((knot.mcu, knot.oid), []).append(knot)
+    if len(groups) > 2:
+        raise ValueError("Expected at most two XY sync engines")
+    if any(group[0].sync_mode == 2 for group in groups.values()):
+        if len(groups) != 1:
+            raise ValueError("Independent feedforward uses one engine for A and B")
+        group = next(iter(groups.values()))
+        a = _interp_group([k for k in group if k.motor == 0])
+        b = _interp_group([k for k in group if k.motor == 1])
+        ar, af, br, bf = a, a.copy(), b, b.copy()
+    else:
+        # Explicit bindings win. Without a config use stable board order,
+        # then local OID for old single-board captures.
+        remaining = sorted(groups)
+        bindings = [(mapping.ff_mcu_belt_a, mapping.ff_oid_belt_a),
+                    (mapping.ff_mcu_belt_b, mapping.ff_oid_belt_b)]
+        selected: list[list[TmcFfKnot]] = [[], []]
+        for idx, (board, oid) in enumerate(bindings):
+            if board is None and oid is None:
+                continue
+            keys = [key for key in remaining if (board is None or key[0] == board)
+                    and (oid is None or key[1] == oid)]
+            if len(keys) > 1:
+                raise ValueError("Ambiguous feedforward binding, specify both MCU and OID")
+            if keys:
+                selected[idx] = groups[keys[0]]
+                remaining.remove(keys[0])
+        for idx, binding in enumerate(bindings):
+            if remaining and binding == (None, None):
+                selected[idx] = groups[remaining.pop(0)]
+        if remaining:
+            raise ValueError(f"Unmapped feedforward engines: {remaining}")
 
-    is_corexy = "corexy" in mapping.kinematics.lower()
+        def pair(group: list[TmcFfKnot]) -> tuple[np.ndarray, np.ndarray]:
+            rear = _interp_group([k for k in group if k.motor == 0])
+            front = [k for k in group if k.motor == 1]
+            return rear, _interp_group(front) if front else rear.copy()
 
-    if oid_b is not None and oid_b != oid_a:
-        a_r = _interp_group([k for k in bundle.ff_knots if k.oid == oid_a and k.motor == 0])
-        a_f_knots = [k for k in bundle.ff_knots if k.oid == oid_a and k.motor == 1]
-        a_f = _interp_group(a_f_knots) if a_f_knots else a_r.copy()
-        b_r = _interp_group([k for k in bundle.ff_knots if k.oid == oid_b and k.motor == 0])
-        b_f_knots = [k for k in bundle.ff_knots if k.oid == oid_b and k.motor == 1]
-        b_f = _interp_group(b_f_knots) if b_f_knots else b_r.copy()
-        if is_corexy:
-            return 0.5 * (a_r + b_r), 0.5 * (a_f + b_f), 0.5 * (a_r - b_r), 0.5 * (a_f - b_f)
-        return a_r, a_f, b_r, b_f
-
-    # Single sync OID: motor 0 = rear/leader, motor 1 = front/follower on active axis
-    r_sig = _interp_group([k for k in bundle.ff_knots if k.oid == oid_a and k.motor == 0])
-    f_knots = [k for k in bundle.ff_knots if k.oid == oid_a and k.motor == 1]
-    f_sig = _interp_group(f_knots) if f_knots else r_sig.copy()
-    x_span = bundle.corexy_sync.x_span_mm
-    y_span = bundle.corexy_sync.y_span_mm
-    if x_span > 1e-6 and y_span <= 1e-6:
-        return r_sig, f_sig, zeros.copy(), zeros.copy()
-    if y_span > 1e-6 and x_span <= 1e-6:
-        return zeros.copy(), zeros.copy(), r_sig, f_sig
-    return 0.5 * r_sig, 0.5 * f_sig, 0.5 * r_sig, 0.5 * f_sig
+        ar, af = pair(selected[0])
+        br, bf = pair(selected[1])
+    if "corexy" in mapping.kinematics.lower():
+        return (ar + br) / 2, (af + bf) / 2, (ar - br) / 2, (af - bf) / 2
+    return ar, af, br, bf
 
 
 def _simulate_thermal_and_cpap_from_wire(
@@ -2174,6 +2236,58 @@ def make_open_loop_stepper_plant_callback(
     return _callback
 
 
+def _motion_metrics(
+    t_s: np.ndarray, x_cmd: np.ndarray, y_cmd: np.ndarray,
+    x_act: np.ndarray, y_act: np.ndarray, e_vel_mm_s: np.ndarray | None,
+    cfg: WirePlantConfig, extra: dict[str, Any],
+) -> dict[str, Any]:
+    """Compute every position-dependent report field from one plant run."""
+    # Viscoelastic melt-zone extrusion bead-width audit from real decoded E wire steps
+    extra.update(
+        _compute_viscoelastic_bead_audit(
+            t_s, x_act, y_act, e_vel_mm_s, tau_melt_s=cfg.melt_lag_tau_s
+        )
+    )
+
+    # Tracking lag (time-aligned) and geometric contour error (shortest path distance)
+    ex_um = (x_act - x_cmd) * 1000.0
+    ey_um = (y_act - y_cmd) * 1000.0
+    tracking_lag_um = np.hypot(ex_um, ey_um)
+    contour_err_um = _compute_polyline_contour_error_um(
+        x_act, y_act, x_cmd, y_cmd, tol_mm=cfg.contour_simplify_tol_mm
+    )
+
+    peak_lag_um = float(np.max(tracking_lag_um)) if len(tracking_lag_um) > 0 else 0.0
+    rms_lag_um = float(np.sqrt(np.mean(tracking_lag_um ** 2))) if len(tracking_lag_um) > 0 else 0.0
+    peak_lag_x_um = float(np.max(np.abs(ex_um))) if len(ex_um) > 0 else 0.0
+    peak_lag_y_um = float(np.max(np.abs(ey_um))) if len(ey_um) > 0 else 0.0
+    max_contour_um = float(np.max(contour_err_um)) if len(contour_err_um) > 0 else 0.0
+    rms_contour_um = float(np.sqrt(np.mean(contour_err_um ** 2))) if len(contour_err_um) > 0 else 0.0
+    p95_contour_um = float(np.percentile(contour_err_um, 95)) if len(contour_err_um) > 0 else 0.0
+
+    return dict(
+        max_contour_err_um=max_contour_um,
+        rms_contour_err_um=rms_contour_um,
+        p95_contour_err_um=p95_contour_um,
+        peak_tracking_lag_um=peak_lag_um,
+        rms_tracking_lag_um=rms_lag_um,
+        peak_tracking_lag_x_um=peak_lag_x_um,
+        peak_tracking_lag_y_um=peak_lag_y_um,
+        contour_err_um=contour_err_um,
+        tracking_lag_um=tracking_lag_um,
+    )
+
+
+def _tick_velocity_mm_s(positions_mm: np.ndarray, dt_s: float) -> np.ndarray:
+    """Mean speed over the upcoming held drive interval, then zero at rest.
+
+    A controller tick can span several compressed step intervals. Holding the
+    instantaneous slope of just the first one aliases compression jitter into
+    current demand. Integrate the reconstructed displacement over the tick.
+    """
+    return np.diff(positions_mm, append=positions_mm[-1:]) / dt_s
+
+
 def replay_wire_commands_to_plant(
     commands: Sequence[WireCommand | dict[str, Any] | str],
     params: PlantParams | None = None,
@@ -2306,82 +2420,80 @@ def replay_wire_commands_to_plant(
             cross_y_from_x = sigma_xy * ax_cmd_si
             cross_x_from_y = sigma_xy * ay_cmd_si
 
-        sim_x = simulate_2d_coupled_plant(
+        corexy = "corexy" in cfg_map.kinematics.lower()
+        if bundle.ff_knots:
+            vx, vxf, vy, vyf = _interpolate_ff_knots_to_axes(bundle, cfg_map, "vel_mm_s")
+        else:
+            vx = _tick_velocity_mm_s(bundle.x_cmd_mm, dt)
+            vxf = _tick_velocity_mm_s(bundle.x_cmd_front_mm, dt)
+            vy = _tick_velocity_mm_s(bundle.y_cmd_mm, dt)
+            vyf = _tick_velocity_mm_s(bundle.y_cmd_front_mm, dt)
+        extra["velocity_reference"] = "wire_rpm" if bundle.ff_knots else "step_tick_average"
+        extra["offset_source"] = "queued_knots_pre_isr" if bundle.ff_knots else "none"
+        extra["feedback_source"] = "modeled_encoder_and_current"
+        x_steps = _axis_steps(
             sim_params,
             t_s,
             t_s,
             bundle.x_cmd_mm,
-            bundle.vx_cmd_mm_s,
+            vx,
             iq_x_r,
             bundle.x_cmd_front_mm,
-            bundle.vx_cmd_front_mm_s,
+            vxf,
             iq_x_f,
             axis="x",
             faults=faults,
             seed=seed,
             include_frame_mode=cfg.include_frame_mode,
             freq_scale_series=fscale_x,
+            corexy=corexy,
             cross_accel_m_s2=cross_x_from_y,
         )
-        sim_y = simulate_2d_coupled_plant(
+        y_steps = _axis_steps(
             sim_params,
             t_s,
             t_s,
             bundle.y_cmd_mm,
-            bundle.vy_cmd_mm_s,
+            vy,
             iq_y_r,
             bundle.y_cmd_front_mm,
-            bundle.vy_cmd_front_mm_s,
+            vyf,
             iq_y_f,
             axis="y",
             faults=faults,
             seed=seed + 1,
             include_frame_mode=cfg.include_frame_mode,
             freq_scale_series=fscale_y,
+            corexy=corexy,
             cross_accel_m_s2=cross_y_from_x,
         )
+        sim_x, sim_y, electrical = drive_motor_pair(sim_params, x_steps, y_steps, corexy=corexy)
+        extra.update(electrical)
         x_act = sim_x.x_load_mm
         y_act = sim_y.y_load_mm
-        peak_iq = float(max(sim_x.peak_iq_a, sim_y.peak_iq_a))
-        peak_vq = float(max(sim_x.peak_vq_v, sim_y.peak_vq_v))
+        peak_iq = electrical["peak_motor_iq_a"]
+        peak_vq = electrical["peak_requested_vq_v"]
         extra["peak_frame_mode_um"] = float(max(sim_x.peak_frame_mode_um, sim_y.peak_frame_mode_um))
         extra["spatial_fea_stiffness_active"] = bool(fscale_x is not None and fscale_y is not None)
         extra["corexy_cross_coupling_active"] = bool(cross_y_from_x is not None)
 
-    # Viscoelastic melt-zone extrusion bead-width audit from real decoded E wire steps
-    extra.update(
-        _compute_viscoelastic_bead_audit(
-            t_s, x_act, y_act, bundle.e_vel_mm_s, tau_melt_s=cfg.melt_lag_tau_s
-        )
-    )
-
-    # Tracking lag (time-aligned) and geometric contour error (shortest path distance)
-    ex_um = (x_act - x_cmd) * 1000.0
-    ey_um = (y_act - y_cmd) * 1000.0
-    tracking_lag_um = np.hypot(ex_um, ey_um)
-    contour_err_um = _compute_polyline_contour_error_um(
-        x_act, y_act, x_cmd, y_cmd, tol_mm=cfg.contour_simplify_tol_mm
-    )
-
-    peak_lag_um = float(np.max(tracking_lag_um)) if len(tracking_lag_um) > 0 else 0.0
-    rms_lag_um = float(np.sqrt(np.mean(tracking_lag_um ** 2))) if len(tracking_lag_um) > 0 else 0.0
-    peak_lag_x_um = float(np.max(np.abs(ex_um))) if len(ex_um) > 0 else 0.0
-    peak_lag_y_um = float(np.max(np.abs(ey_um))) if len(ey_um) > 0 else 0.0
-    max_contour_um = float(np.max(contour_err_um)) if len(contour_err_um) > 0 else 0.0
-    rms_contour_um = float(np.sqrt(np.mean(contour_err_um ** 2))) if len(contour_err_um) > 0 else 0.0
-    p95_contour_um = float(np.percentile(contour_err_um, 95)) if len(contour_err_um) > 0 else 0.0
-
+    motion = _motion_metrics(t_s, x_cmd, y_cmd, x_act, y_act, bundle.e_vel_mm_s, cfg, extra)
     thermal_cpap, t_th, h_duty, t_blk, c_cmd, c_eff = _simulate_thermal_and_cpap_from_wire(
         bundle, cfg
     )
 
-    passed = (
+    command_valid = (
         bundle.step_timing.passed
         and bundle.corexy_sync.sync_ok
         and bundle.tmc_ff_summary.monotonic
+    )
+    extra["command_valid"] = command_valid
+    passed = (
+        command_valid
+        and extra.get("electrically_feasible", True)
         and missed_steps == 0
-        and math.isfinite(max_contour_um)
-        and math.isfinite(peak_lag_um)
+        and math.isfinite(motion["max_contour_err_um"])
+        and math.isfinite(motion["peak_tracking_lag_um"])
     )
 
     return WireToPlantResult(
@@ -2389,13 +2501,7 @@ def replay_wire_commands_to_plant(
         plant_mode=resolved_plant_mode,
         clock_freq_hz=bundle.clock_freq_hz,
         sim_duration_s=float(t_s[-1]) if len(t_s) > 0 else 0.0,
-        max_contour_err_um=max_contour_um,
-        rms_contour_err_um=rms_contour_um,
-        p95_contour_err_um=p95_contour_um,
-        peak_tracking_lag_um=peak_lag_um,
-        rms_tracking_lag_um=rms_lag_um,
-        peak_tracking_lag_x_um=peak_lag_x_um,
-        peak_tracking_lag_y_um=peak_lag_y_um,
+        **motion,
         peak_iq_a=peak_iq,
         peak_vq_v=peak_vq,
         missed_steps=missed_steps,
@@ -2410,8 +2516,6 @@ def replay_wire_commands_to_plant(
         y_cmd_mm=y_cmd,
         x_act_mm=x_act,
         y_act_mm=y_act,
-        contour_err_um=contour_err_um,
-        tracking_lag_um=tracking_lag_um,
         t_thermal_s=t_th,
         heater_duty=h_duty,
         t_block_c=t_blk,
@@ -2551,110 +2655,26 @@ def replay_klippy_batch_to_plant(
     clock_freq_hz: int = CLOCK_HZ_DEFAULT,
     timeout_s: float = 30.0,
     extra_mcus: Sequence[str] = (),
+    mcu_clock_freq_hz: dict[str, int] | None = None,
     seed: int = 42,
 ) -> WireToPlantResult:
     """Boot real Kalico `klippy.py` in batch mode, decode its binary wire dump, and replay into the plant."""
     root = pathlib.Path(kalico_repo).expanduser().resolve()
-    if not is_klippy_batch_available(root):
-        raise FileNotFoundError(f"Kalico klippy.py not found under {root}")
+    all_commands: list[WireCommand] = []
 
-    _ensure_kalico_c_helper_compiled(root)
-    py_exe = _resolve_kalico_python(root)
-    dict_obj = build_stm32h723_mcu_dict(clock_freq_hz=clock_freq_hz)
-    pwm_max = int(dict_obj.get("config", {}).get("PWM_MAX", PWM_MAX_DEFAULT))
-    dict_bytes = json.dumps(dict_obj, separators=(",", ":")).encode("utf-8")
+    def read_dump(name: str, dictionary: bytes, path: pathlib.Path) -> None:
+        all_commands.extend(decode_wire_commands_from_dump(root, dictionary, path, mcu=name))
 
-    mapping = parse_printer_cfg_wire_mapping(
-        cfg_text,
-        clock_freq_hz=clock_freq_hz,
-        pwm_max=pwm_max,
+    batch = run_klippy_batch(
+        root, cfg_text, gcode_text, clock_freq_hz=clock_freq_hz,
+        timeout_s=timeout_s, extra_mcus=extra_mcus, mcu_clock_freq_hz=mcu_clock_freq_hz,
+        on_wire_dump=read_dump,
     )
-
-    normalized_extra: list[str] = []
-    for raw_name in extra_mcus:
-        name = str(raw_name).strip()
-        if name and name != "mcu" and name not in normalized_extra:
-            normalized_extra.append(name)
-
-    with tempfile.TemporaryDirectory(prefix="printsim_wire_to_plant_") as tmp:
-        tmp_dir = pathlib.Path(tmp)
-        cfg_path = tmp_dir / "printer.cfg"
-        gcode_path = tmp_dir / "test.gcode"
-        dict_path = tmp_dir / "stm32h723.dict"
-        out_path = tmp_dir / "mcu_dump.bin"
-        log_path = tmp_dir / "klippy.log"
-
-        cfg_path.write_text(cfg_text, encoding="utf-8")
-        gcode_path.write_text(gcode_text, encoding="utf-8")
-        dict_path.write_bytes(dict_bytes)
-
-        env = os.environ.copy()
-        existing_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{root}:{existing_pp}" if existing_pp else str(root)
-
-        cmd = [
-            str(py_exe),
-            "-m",
-            "klippy",
-            str(cfg_path),
-            "-i",
-            str(gcode_path),
-            "-o",
-            str(out_path),
-            "-d",
-            str(dict_path),
-        ]
-        for mcu_name in normalized_extra:
-            cmd.extend(["-d", f"{mcu_name}={dict_path}"])
-        cmd.extend(["-l", str(log_path)])
-
-        proc = subprocess.run(
-            cmd,
-            cwd=str(root),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
-
-        log_text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
-        if proc.stderr:
-            log_text = (log_text + "\n--- STDERR ---\n" + proc.stderr).strip()
-        log_lines = log_text.splitlines()
-        error_lines = [
-            ln
-            for ln in log_lines
-            if any(
-                tok in ln
-                for tok in (
-                    "Config error",
-                    "Unhandled exception",
-                    "Transition to shutdown state",
-                    "Traceback (most recent call last)",
-                )
-            )
-            or ("MCU '" in ln and "shutdown" in ln)
-        ]
-        shutdown_detected = any("shutdown" in ln.lower() for ln in error_lines)
-
-        dump_entries: list[tuple[str, pathlib.Path]] = [("mcu", out_path)] + [
-            (mcu_name, tmp_dir / f"{out_path.name}-{mcu_name}") for mcu_name in normalized_extra
-        ]
-        all_commands: list[WireCommand] = []
-        for mcu_name, dp in dump_entries:
-            if dp.is_file() and dp.stat().st_size > 0:
-                all_commands.extend(
-                    decode_wire_commands_from_dump(root, dict_bytes, dp, mcu=mcu_name)
-                )
-
-    batch_ok = (
-        proc.returncode == 0
-        and not shutdown_detected
-        and len(error_lines) == 0
-        and len(all_commands) > 0
-    )
-
+    mapping = parse_printer_cfg_wire_mapping(cfg_text, clock_freq_hz=batch.clock_freq_hz)
+    mapping.mcu_clock_freq_hz = batch.mcu_clock_freq_hz
+    config = dataclasses.replace(config or WirePlantConfig(),
+                                 filament_diameter_mm=mapping.filament_diameter_mm)
+    batch_ok = batch.passed
     res = replay_wire_commands_to_plant(
         all_commands,
         params=params,
@@ -2665,10 +2685,12 @@ def replay_klippy_batch_to_plant(
         plant_mode=plant_mode,
         seed=seed,
     )
+    res.extra["filament_diameter_mm"] = mapping.filament_diameter_mm
+    res.extra["wire_sha256"] = batch.wire_sha256
     res.klippy_batch_passed = batch_ok
     res.passed = bool(res.passed and batch_ok)
     if not batch_ok:
-        res.extra["klippy_return_code"] = proc.returncode
-        res.extra["klippy_error_lines"] = error_lines
-        res.extra["klippy_log_tail"] = "\n".join(log_lines[-30:])
+        res.extra["klippy_return_code"] = batch.return_code
+        res.extra["klippy_error_lines"] = batch.error_lines
+        res.extra["klippy_log_tail"] = batch.log_tail
     return res

@@ -44,7 +44,7 @@ def _safe_is_file(path: pathlib.Path) -> bool:
     not _safe_is_file(KALICO_REPO / "klippy" / "extras" / "tmc4671_iq_logger.py"),
     reason="Requires the local Kalico IQ logger",
 )
-def test_iq_logger_collects_signed_currents_and_queued_endpoints_at_its_default_rate():
+def test_iq_logger_collects_signed_currents_and_live_motion_at_its_default_rate():
     from printsim.schema import PrinterSpec
     from printsim.sil.kalico_bridge import load_kalico_bundle
     from printsim.sil.plant import PlantParams
@@ -58,7 +58,10 @@ def test_iq_logger_collects_signed_currents_and_queued_endpoints_at_its_default_
     assert capture["sample_rate_hz"] == 50.0
     assert capture["matched_polls"] == capture["polls"] == 65
     assert capture["motor_samples"] == 130
-    assert capture["cruise_samples"] == 0  # position reads see the queued endpoints of these two long moves
+    assert capture["motion_source"] == "compiled_trapq"
+    assert capture["positive_cruise_samples"] >= 29
+    assert capture["negative_cruise_samples"] >= 29
+    assert capture["cruise_samples"] == capture["positive_cruise_samples"] + capture["negative_cruise_samples"]
     assert scenario.metrics["offline_analyzer_passed"]
     assert scenario.metrics["motion_source"] == "synchronized_planned_trajectory"
     assert 500.0 < scenario.metrics["sample_rate_hz"] <= 1000.0  # resolve planted 250 Hz cogging

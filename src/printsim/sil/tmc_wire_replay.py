@@ -938,6 +938,9 @@ class _FakeGCodeCmd:
         self._params = dict(params or {})
         self.messages: list[str] = []
 
+    def get(self, name: str, default: Any = None) -> Any:
+        return self._params.get(name, default)
+
     def get_int(self, name: str, default: int = 0, minval: int | None = None, maxval: int | None = None) -> int:
         val = int(self._params.get(name, default))
         if minval is not None and val < minval:
@@ -1065,6 +1068,10 @@ class _FakeCurrentHelper:
 
 
 class _FakeTmcDriver:
+    # Protocol harness begins after the separate driver commissioning phase.
+    init_done = True
+    alignment_done = True
+
     def __init__(self, mcu: _WireMCU, spi_oid: int, current_scale: float = 1.272, run_current: float = 0.0):
         self._spi_oid = int(spi_oid)
         self.mcu_tmc = _FakeMcuTmc(mcu, limit_lsb=int(round(run_current * 1000.0 / current_scale)))

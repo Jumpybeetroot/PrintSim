@@ -12,14 +12,16 @@ reactor/event-loop execution, `limited_corexy` kinematics, `input_shaper`
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import importlib.util
+import re
 import json
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 
@@ -79,6 +81,7 @@ _CORE_COMMANDS: list[str] = [
     "tmc4671_sync_resume oid=%c",
     "tmc4671_sync_status oid=%c",
     "tmc4671_sync_ff_table_status oid=%c motor=%c",
+    "spi_transfer_tmc4671 oid=%c reg=%c",
 ]
 
 _CORE_RESPONSES: list[str] = [
@@ -157,13 +160,84 @@ def _resolve_kalico_python(kalico_repo: pathlib.Path) -> pathlib.Path:
         kalico_repo / "venv" / "bin" / "python",
         pathlib.Path(sys.executable),
     ]
-    for cand in candidates:
+    failures = []
+    for cand in dict.fromkeys(candidates):
         try:
-            if cand.is_file():
+            if not cand.is_file():
+                continue
+            probe = subprocess.run(
+                [str(cand), "-c", "import cffi, greenlet, jinja2, serial, can, numpy"],
+                cwd=kalico_repo, capture_output=True, text=True, timeout=10, check=False,
+            )
+            if probe.returncode == 0:
                 return cand
-        except OSError:
+            failures.append(f"{cand}: {probe.stderr.strip().splitlines()[-1:]}")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            failures.append(f"{cand}: {exc}")
+    raise RuntimeError("No usable Kalico Python interpreter. " + "; ".join(failures))
+
+
+def resolve_batch_mcus(
+    cfg_text: str,
+    extra_mcus: Sequence[str] = (),
+    clock_freq_hz: int = 480_000_000,
+    mcu_clock_freq_hz: dict[str, int] | None = None,
+) -> dict[str, int]:
+    """Resolve one synthetic H723 dictionary clock per active board, primary first."""
+    names = ["mcu"]
+    for raw in cfg_text.splitlines():
+        line = re.split(r"[#;]", raw, 1)[0].strip()
+        section = re.fullmatch(r"\[mcu\s+([^\]]+)\]", line)
+        if not section:
             continue
-    return pathlib.Path(sys.executable)
+        name = section[1].strip()
+        if not re.fullmatch(r"[\w.-]+", name) or name in names:
+            raise ValueError(f"Invalid or duplicate MCU section: {name!r}")
+        names.append(name)
+    overrides = mcu_clock_freq_hz or {}
+    missing = (set(extra_mcus) | set(overrides)) - set(names)
+    if missing:
+        raise ValueError(f"No active MCU config section for {sorted(missing)!r}")
+    clocks = {name: int(overrides.get(name, clock_freq_hz)) for name in names}
+    if any(hz <= 0 for hz in clocks.values()):
+        raise ValueError("All MCU clocks must be positive")
+    return clocks
+
+
+def batch_geometry_kwargs(spec: Any) -> dict[str, float | int]:
+    """Map the modeled geometry to a belt-driven XY file-output fixture."""
+    if spec.architecture not in ("corexy", "cartesian_bedslinger", "box_cartesian") or any(
+        spec.uses_linear_motor(a) for a in ("x", "y")
+    ):
+        raise ValueError(f"Kalico batch fixture requires belt-driven CoreXY or Cartesian kinematics, got {spec.architecture!r}")
+    k = spec.kinematics
+    belt = spec.gantry.belt
+    return {
+        "cartesian": spec.architecture != "corexy",
+        "rotation_distance_mm": belt.pulley_teeth * belt.pitch_mm,
+        "xy_microsteps": 16,  # Fixture setting, not a PrinterSpec field.
+        "xy_full_steps_per_rotation": k.xy_stepper.steps_per_rev,
+        "z_full_steps_per_rotation": k.z_stepper.steps_per_rev,
+        "filament_diameter_mm": spec.toolhead.extruder.filament_diameter_mm,
+        "nozzle_diameter_mm": spec.toolhead.hotend.nozzle_diameter_mm,
+        "max_z_velocity_mm_s": k.max_z_velocity_mm_s,
+        "max_z_accel_mm_s2": k.max_z_accel_mm_s2,
+    }
+
+
+def batch_cfg_for_spec(spec: Any, params: Any) -> str:
+    k = spec.kinematics
+    bx, by, bz = k.build_volume_mm
+    return generate_dual_ouroboros_batch_cfg(
+        **batch_geometry_kwargs(spec),
+        bed_x_mm=bx, bed_y_mm=by, bed_z_mm=bz,
+        f_x_hz=params.f_x_hz, f_y_hz=params.f_y_hz,
+        max_x_accel_mm_s2=k.max_accel_mm_s2, max_y_accel_mm_s2=k.max_accel_mm_s2,
+        max_velocity_mm_s=k.max_velocity_mm_s,
+        square_corner_velocity_mm_s=k.square_corner_velocity_mm_s,
+        max_jerk_mm_s3=k.max_jerk_mm_s3, scurve_enabled=k.max_jerk_mm_s3 > 0.0,
+        corner_spline_tolerance_mm=k.corner_spline_tolerance_mm,
+    )
 
 
 _CHELPER_ALL_SOURCES: tuple[str, ...] = (
@@ -276,6 +350,15 @@ def generate_dual_ouroboros_batch_cfg(
     bed_x_mm: float = 300.0,
     bed_y_mm: float = 300.0,
     bed_z_mm: float = 250.0,
+    cartesian: bool = False,
+    rotation_distance_mm: float = 40.0,
+    xy_microsteps: int = 16,
+    xy_full_steps_per_rotation: int = 200,
+    z_full_steps_per_rotation: int = 200,
+    max_z_velocity_mm_s: float = 30.0,
+    max_z_accel_mm_s2: float = 500.0,
+    nozzle_diameter_mm: float = 0.4,
+    filament_diameter_mm: float = 1.75,
     shaper_type_x: str = "smooth_mzv",
     shaper_type_y: str = "smooth_convex_kv",
     pa_model: str = "recipr",
@@ -350,14 +433,14 @@ def generate_dual_ouroboros_batch_cfg(
         "serial: /dev/ttyACM0",
         "",
         "[printer]",
-        "kinematics: limited_corexy",
+        "kinematics: limited_cartesian" if cartesian else "kinematics: limited_corexy",
         f"max_velocity: {max_velocity_mm_s:.1f}",
         f"max_accel: {max(max_x_accel_mm_s2, max_y_accel_mm_s2):.1f}",
         f"max_x_accel: {max_x_accel_mm_s2:.1f}",
         f"max_y_accel: {max_y_accel_mm_s2:.1f}",
         f"scale_xy_accel: {'true' if scale_xy_accel else 'false'}",
-        "max_z_velocity: 30",
-        "max_z_accel: 500",
+        f"max_z_velocity: {max_z_velocity_mm_s:g}",
+        f"max_z_accel: {max_z_accel_mm_s2:g}",
         f"square_corner_velocity: {square_corner_velocity_mm_s:.3f}",
     ]
     if accel_envelope != "diamond":
@@ -396,8 +479,9 @@ def generate_dual_ouroboros_batch_cfg(
         "step_pin: PA0",
         "dir_pin: PA1",
         "enable_pin: !PA2",
-        "microsteps: 16",
-        "rotation_distance: 40",
+        f"microsteps: {xy_microsteps}",
+        f"full_steps_per_rotation: {xy_full_steps_per_rotation}",
+        f"rotation_distance: {rotation_distance_mm:.12g}",
         "endstop_pin: ^PA3",
         "position_endstop: 0",
         f"position_max: {bed_x_mm:.1f}",
@@ -407,8 +491,9 @@ def generate_dual_ouroboros_batch_cfg(
         "step_pin: PB0",
         "dir_pin: PB1",
         "enable_pin: !PB2",
-        "microsteps: 16",
-        "rotation_distance: 40",
+        f"microsteps: {xy_microsteps}",
+        f"full_steps_per_rotation: {xy_full_steps_per_rotation}",
+        f"rotation_distance: {rotation_distance_mm:.12g}",
         "endstop_pin: ^PB3",
         "position_endstop: 0",
         f"position_max: {bed_y_mm:.1f}",
@@ -419,6 +504,7 @@ def generate_dual_ouroboros_batch_cfg(
         "dir_pin: PC1",
         "enable_pin: !PC2",
         "microsteps: 16",
+        f"full_steps_per_rotation: {z_full_steps_per_rotation}",
         "rotation_distance: 8",
         "endstop_pin: ^PC3",
         "position_endstop: 0.0",
@@ -433,8 +519,8 @@ def generate_dual_ouroboros_batch_cfg(
         "enable_pin: !PE2",
         "microsteps: 16",
         "rotation_distance: 22.67895",
-        "nozzle_diameter: 0.400",
-        "filament_diameter: 1.750",
+        f"nozzle_diameter: {nozzle_diameter_mm:.6f}",
+        f"filament_diameter: {filament_diameter_mm:.6f}",
         "max_extrude_only_velocity: 150.0",
         "max_extrude_only_accel: 10000.0",
         "max_extrude_cross_section: 50.0",
@@ -493,23 +579,27 @@ def generate_dual_ouroboros_batch_cfg(
         lines.append(f"melt_zone_peak_flow: {float(melt_zone_peak_flow_mm3_s):.3f}")
     if melt_zone_capacity_mm3 > 0.0:
         lines.append(f"melt_zone_capacity_mm3: {float(melt_zone_capacity_mm3):.3f}")
-    freq_key_x = "smoother_freq_x" if shaper_type_x.startswith("smooth_") else "shaper_freq_x"
-    freq_key_y = "smoother_freq_y" if shaper_type_y.startswith("smooth_") else "shaper_freq_y"
-    lines.extend([
-        "",
-        "[input_shaper]",
-        f"shaper_type_x: {shaper_type_x}",
-        f"{freq_key_x}: {f_x_hz:.2f}",
-        f"shaper_type_y: {shaper_type_y}",
-        f"{freq_key_y}: {f_y_hz:.2f}",
-    ])
-    if damping_ratio_x is not None:
-        lines.append(f"damping_ratio_x: {float(damping_ratio_x):.4f}")
-    if damping_ratio_y is not None:
-        lines.append(f"damping_ratio_y: {float(damping_ratio_y):.4f}")
-    if input_shaper_blend_time_s > 0.0:
-        lines.append(f"blend_time: {float(input_shaper_blend_time_s):.4f}")
-    lines.append("")
+    if shaper_type_x == shaper_type_y == "none":
+        enable_belt_map = enable_shape_aware_shaping = shaper_pre_expand = False
+        lines.append("")
+    else:
+        freq_key_x = "smoother_freq_x" if shaper_type_x.startswith("smooth_") else "shaper_freq_x"
+        freq_key_y = "smoother_freq_y" if shaper_type_y.startswith("smooth_") else "shaper_freq_y"
+        lines.extend([
+            "",
+            "[input_shaper]",
+            f"shaper_type_x: {shaper_type_x}",
+            f"{freq_key_x}: {f_x_hz:.2f}",
+            f"shaper_type_y: {shaper_type_y}",
+            f"{freq_key_y}: {f_y_hz:.2f}",
+        ])
+        if damping_ratio_x is not None:
+            lines.append(f"damping_ratio_x: {float(damping_ratio_x):.4f}")
+        if damping_ratio_y is not None:
+            lines.append(f"damping_ratio_y: {float(damping_ratio_y):.4f}")
+        if input_shaper_blend_time_s > 0.0:
+            lines.append(f"blend_time: {float(input_shaper_blend_time_s):.4f}")
+        lines.append("")
 
     if enable_gcode_arcs or arc_tolerance_mm > 0.0 or shaper_pre_expand:
         lines.extend([
@@ -665,6 +755,11 @@ class KlippyBatchResult:
     shutdown_detected: bool
     error_lines: list[str]
     log_tail: str
+    mcu_clock_freq_hz: dict[str, int] = dataclasses.field(default_factory=dict)
+    steps_by_mcu: dict[str, dict[int, int]] = dataclasses.field(default_factory=dict)
+    wire_sha256: dict[str, str] = dataclasses.field(default_factory=dict)
+    dictionary_sha256: dict[str, str] = dataclasses.field(default_factory=dict)
+    python_executable: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -740,6 +835,8 @@ def run_klippy_batch(
     clock_freq_hz: int = 480_000_000,
     timeout_s: float = 30.0,
     extra_mcus: Sequence[str] = (),
+    mcu_clock_freq_hz: dict[str, int] | None = None,
+    on_wire_dump: Callable[[str, bytes, pathlib.Path], None] | None = None,
 ) -> KlippyBatchResult:
     """Boot Kalico's real `klippy` host in batch mode and decode the MCU wire dump.
 
@@ -757,14 +854,13 @@ def run_klippy_batch(
 
     _ensure_kalico_c_helper_compiled(root)
     py_exe = _resolve_kalico_python(root)
-    dict_obj = build_stm32h723_mcu_dict(clock_freq_hz=clock_freq_hz)
-    dict_bytes = json.dumps(dict_obj, separators=(",", ":")).encode("utf-8")
-
-    normalized_extra_mcus: list[str] = []
-    for raw_name in extra_mcus:
-        name = str(raw_name).strip()
-        if name and name != "mcu" and name not in normalized_extra_mcus:
-            normalized_extra_mcus.append(name)
+    clocks = resolve_batch_mcus(cfg_text, extra_mcus, clock_freq_hz, mcu_clock_freq_hz)
+    dictionaries = {
+        mcu: json.dumps(build_stm32h723_mcu_dict(hz), separators=(",", ":")).encode()
+        for mcu, hz in clocks.items()
+    }
+    steps_by_mcu: dict[str, dict[int, int]] = {}
+    wire_hashes: dict[str, str] = {}
 
     with tempfile.TemporaryDirectory(prefix="printsim_klippy_batch_") as tmp:
         tmp_dir = pathlib.Path(tmp)
@@ -776,7 +872,7 @@ def run_klippy_batch(
 
         cfg_path.write_text(cfg_text, encoding="utf-8")
         gcode_path.write_text(gcode_text, encoding="utf-8")
-        dict_path.write_bytes(dict_bytes)
+        dict_path.write_bytes(dictionaries["mcu"])
 
         env = os.environ.copy()
         existing_pp = env.get("PYTHONPATH", "")
@@ -794,8 +890,11 @@ def run_klippy_batch(
             "-d",
             str(dict_path),
         ]
-        for mcu_name in normalized_extra_mcus:
-            cmd.extend(["-d", f"{mcu_name}={dict_path}"])
+        for name, data in dictionaries.items():
+            if name != "mcu":
+                extra_path = tmp_dir / f"{name}.dict"
+                extra_path.write_bytes(data)
+                cmd.extend(["-d", f"{name}={extra_path}"])
         cmd.extend(["-l", str(log_path)])
 
         proc = subprocess.run(
@@ -821,6 +920,8 @@ def run_klippy_batch(
                 tok in ln
                 for tok in (
                     "Config error",
+                    "Move out of range:",
+                    "Must home axis first:",
                     "Unhandled exception",
                     "Transition to shutdown state",
                     "Traceback (most recent call last)",
@@ -830,16 +931,17 @@ def run_klippy_batch(
         ]
         shutdown_detected = any("shutdown" in ln.lower() for ln in error_lines)
 
-        dump_paths = [out_path] + [
-            tmp_dir / f"{out_path.name}-{mcu_name}" for mcu_name in normalized_extra_mcus
-        ]
+        dump_paths = {
+            name: out_path if name == "mcu" else tmp_dir / f"{out_path.name}-{name}"
+            for name in clocks
+        }
         total_packets = 0
         command_counts: dict[str, int] = {}
         steps_by_oid: dict[int, int] = {}
         fan_pwm_events = 0
         tmc_sync_packets = 0
 
-        for dp in dump_paths:
+        for name, dp in dump_paths.items():
             if dp.is_file() and dp.stat().st_size > 0:
                 (
                     dp_packets,
@@ -847,16 +949,25 @@ def run_klippy_batch(
                     dp_steps_by_oid,
                     dp_fan_pwm,
                     dp_tmc_sync,
-                ) = _decode_wire_dump(root, dict_bytes, dp)
+                ) = _decode_wire_dump(root, dictionaries[name], dp)
+                if on_wire_dump is not None:
+                    on_wire_dump(name, dictionaries[name], dp)
+                wire_hashes[name] = hashlib.sha256(dp.read_bytes()).hexdigest()
+                steps_by_mcu[name] = dp_steps_by_oid
+                if dp_cmd_counts.get("finalize_config", 0) != 1:
+                    error_lines.append(f"{name}: missing or repeated finalize_config")
                 total_packets += dp_packets
                 for cmd_name, cnt in dp_cmd_counts.items():
                     command_counts[cmd_name] = command_counts.get(cmd_name, 0) + cnt
-                for oid, cnt in dp_steps_by_oid.items():
-                    steps_by_oid[oid] = steps_by_oid.get(oid, 0) + cnt
+                if name == "mcu":
+                    # OIDs are board-local. Keep the legacy single-board view primary only.
+                    steps_by_oid = dp_steps_by_oid
                 fan_pwm_events += dp_fan_pwm
                 tmc_sync_packets += dp_tmc_sync
 
-        total_steps = sum(steps_by_oid.values())
+            else:
+                error_lines.append(f"{name}: no wire dump")
+        total_steps = sum(sum(items.values()) for items in steps_by_mcu.values())
         queue_step_packets = command_counts.get("queue_step", 0) + command_counts.get(
             "queue_step_hp", 0
         )
@@ -871,7 +982,12 @@ def run_klippy_batch(
         return KlippyBatchResult(
             passed=passed,
             return_code=proc.returncode,
-            clock_freq_hz=clock_freq_hz,
+            clock_freq_hz=clocks["mcu"],
+            mcu_clock_freq_hz=clocks,
+            steps_by_mcu=steps_by_mcu,
+            wire_sha256=wire_hashes,
+            dictionary_sha256={k: hashlib.sha256(v).hexdigest() for k, v in dictionaries.items()},
+            python_executable=str(py_exe),
             total_packets=total_packets,
             command_counts=command_counts,
             steps_by_oid=steps_by_oid,

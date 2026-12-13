@@ -996,6 +996,7 @@ def dispatch_api_request(
                 bed_mesh_n=int(payload.get("bed_mesh_n", 8)),
                 include_advanced_analysis=bool(payload.get("include_advanced_analysis", True)),
                 accel_override_mm_s2=payload.get("accel_override_mm_s2"),
+                position_ref=str(payload.get("position_ref", "gantry")),
                 bundle_spec=bool(payload.get("bundle_spec", False)),
                 bundle_gcode=bool(payload.get("bundle_gcode", False)),
             )
@@ -1008,6 +1009,7 @@ def dispatch_api_request(
             exp = export_kalico_state_shape_config(
                 spec,
                 shaper_profile=str(payload.get("shaper_profile", "auto")),
+                planner_profile=str(payload.get("planner_profile", "c2_spline")),
                 include_z_sweep=bool(payload.get("include_z_sweep", False)),
                 blend_time_s=float(payload.get("blend_time_s", 0.020)),
             )

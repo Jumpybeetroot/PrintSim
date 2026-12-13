@@ -86,8 +86,8 @@ KNOT_FLAG_CRC_MASK: int = 0xFF00
 TMC4671_REG_MOTION_MODE: int = 0x63
 TMC4671_REG_TORQUE_FLUX_OFFSET: int = 0x65
 TMC4671_REG_VELOCITY_OFFSET: int = 0x67
-TMC4671_REG_POSITION_ACTUAL: int = 0x68
-TMC4671_REG_POSITION_TARGET: int = 0x6B
+TMC4671_REG_POSITION_ACTUAL: int = 0x6B
+TMC4671_REG_POSITION_TARGET: int = 0x68
 
 # foci-trace USB bulk telemetry frame:
 #   magic (u16=0xF0C1), motor_id (u8), version (u8=1),
@@ -2205,8 +2205,8 @@ def compare_c_vs_foci_parity(
     tmc_regs_identical = (
         TMC4671_REG_TORQUE_FLUX_OFFSET == 0x65
         and TMC4671_REG_VELOCITY_OFFSET == 0x67
-        and TMC4671_REG_POSITION_ACTUAL == 0x68
-        and TMC4671_REG_POSITION_TARGET == 0x6B
+        and TMC4671_REG_POSITION_ACTUAL == 0x6B
+        and TMC4671_REG_POSITION_TARGET == 0x68
         and TMC4671_REG_MOTION_MODE == 0x63
     )
     wire_contract_ok = (
