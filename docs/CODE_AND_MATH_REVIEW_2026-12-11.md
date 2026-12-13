@@ -398,3 +398,9 @@ The corrected runs passed all 13 gates. Hole accuracy worsened at both accelerat
 The timing table was refreshed with `scripts/ci_shard.py --update` using the parallel run and the additional MCU test duration. All six shard tests passed. The codebase map was refreshed with `scripts/gen_codebase_map.py`.
 
 The first repair run found that a thermal-only MCU was rejected and that a shared CPU took 26.19 ms on the 25 ms belt check. The thermal configuration now has an explicit no-motion path. The belt check passed alone. Parallel workers use the repository’s shared timing budgets for this test and the live PID wait. The standalone limits remain 25 ms and 60 seconds. The public site, Linux CI and physical hardware were outside this local verification.
+
+### December 13 verification
+
+The Studio build passed 64 tests. The installed wheel passed `scripts/check_installed_studio.py` outside the checkout. The physics contract check passed 3,187 checks with the existing two waivers and two skips. The measured shaper comparison passed at the 0.3 percentage point regression limit.
+
+The live session safety tests, CI shard checks and workflow tests passed together (35 tests). Another 97 tests passed across the firmware API, simulation integrity, replay, export, adapter, Serval and WASM suites. Three real-time checks previously passed and then failed on repeated macOS runs. Reproduce with a compatible local Kalico checkout and `uv run pytest tests/test_sil_virtual_mcu.py -k 'dual_ouroboros_3mcu or control_mpc_power_law or ccore_mode2' -v --tb=short`. Investigate the X homing timeout, PID temperature drop below 3 °C and feed-forward underruns before drawing conclusions from those scenarios. The local PrintDB parity gate separately reported eight unpromoted records in the sibling checkout.
