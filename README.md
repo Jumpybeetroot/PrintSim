@@ -9,6 +9,7 @@
 
 ### What You Can Try in Your Browser (Zero Install)
 
+- **Find your printer’s limits in Guided mode.** Choose a kit, optionally import Klipper `printer.cfg`, and edit any parts you changed. Select your filament and goal, then choose **See my limits**. Enter a target acceleration or print speed to see how much headroom you have or how far you fall short.
 - **Compare CAD-Backed Printer Kits**: Switch between **Voron 2.4r2 / Trident / 0.2**, **Monolith AWD/2WD** (printed, laser-cut 5052/6061/7075 sheet metal, or LDO CNC), **Siboor CNC**, **LDO Rev D**, and **VzBoT 330 AWD** builds backed by Craig–Bampton superelements condensed from `.STEP` assemblies.
 - **Full Monolith Gantry Options**: Compare 2WD vs. AWD, 6 mm vs. 9/10 mm belts, Voron 2.4 vs. Trident mounts, Full Travel vs. No Protrusion layouts, and printed / hybrid / SLM / CNC Z-joints — all **177 CAD-baked Monolith variants** load on demand in both the browser Studio and local server.
 - **Interactive 3D FEA, Modal & Motion Amplification**: Inspect static deflection, stress heatmaps, X/Y resonance mode shapes, motion amplification, and soft-body umbilical/CPAP hose routing in Three.js as you swap extrusions, rails, brackets, panel spacers/gaskets, belts, motors, toolheads, extruders, probes, and toolhead boards.

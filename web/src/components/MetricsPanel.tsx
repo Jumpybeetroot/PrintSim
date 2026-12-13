@@ -136,6 +136,7 @@ interface Props {
   ) => void;
   onCancelBeltSim?: () => void;
   beltPlayback?: BeltPlaybackStore;
+  overviewFocusNonce?: number;
   beltTabFocusNonce?: number;
   shaperTabFocusNonce?: number;
   toolheadRelPos?: [number, number, number];
@@ -146,10 +147,10 @@ interface Props {
   studioMode?: StudioMode;
   /** Hardware catalog for automatic Guided Mode quick-fix actions. */
   catalog?: CatalogResponse | null;
-  /** Selected Guided Mode optimization goal (Step 1). */
+  /** Selected goal from Guided setup. */
   guidedGoal?: WizardGoal;
   upgradeInputsCurrent?: boolean;
-  /** Jump the left-hand Guided Wizard directly to a specific step (1..4). */
+  /** Jump the left-hand Guided Wizard directly to a specific step (0 for setup, 1..4 for hardware). */
   onJumpToGuidedStep?: (stepIdx: number) => void;
   /** Current YAML text for SIL Virtual Bench runs */
   specYaml?: string;
@@ -2634,6 +2635,7 @@ const MetricsPanelInner: React.FC<Props> = ({
   onRunBeltSim,
   onCancelBeltSim,
   beltPlayback,
+  overviewFocusNonce = 0,
   beltTabFocusNonce = 0,
   shaperTabFocusNonce = 0,
   toolheadRelPos,
@@ -2669,6 +2671,17 @@ const MetricsPanelInner: React.FC<Props> = ({
   }, [detailLevel, rightTab, showBeltsTab]);
 
   useEffect(() => {
+    if (!overviewFocusNonce) return;
+    setRightTab("overview");
+    const frame = requestAnimationFrame(() => {
+      const title = document.querySelector<HTMLElement>(".gw-goal-headline");
+      title?.closest(".sidebar-scroll")?.scrollTo({ top: 0 });
+      title?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [overviewFocusNonce]);
+
+  useEffect(() => {
     if (beltTabFocusNonce > 0 && showBeltsTab) {
       setRightTab("belts");
     }
@@ -2686,7 +2699,7 @@ const MetricsPanelInner: React.FC<Props> = ({
   const [showInfoNotes, setShowInfoNotes] = useState<boolean>(false);
   const [metricGuideOpen, setMetricGuideOpen] = useState<boolean>(false);
 
-  const { skipped } = useUpgradePreferences();
+  const { skipped, targets } = useUpgradePreferences();
   const standardProblems = useMemo(() => {
     if (!sim || studioMode !== "standard") return [];
     return buildGuidedProblems(sim, sim.spec, catalog, "accel");
@@ -2697,7 +2710,8 @@ const MetricsPanelInner: React.FC<Props> = ({
   const guidedHeroProblemId = useMemo(() => {
     if (!sim || studioMode !== "guided") return null;
     const probs = buildGuidedProblems(sim, sim.spec, catalog, guidedGoal);
-    const fixProb = remainingUpgradeProblems(probs, skipped).find(hasUpgradeSuggestion);
+    const fixProb = remainingUpgradeProblems(probs, skipped).find((p) =>
+      (probs[0]?.severity !== "critical" || p.id === probs[0].id) && hasUpgradeSuggestion(p));
     return fixProb?.id ?? null;
   }, [sim, studioMode, catalog, guidedGoal, skipped]);
 
@@ -3191,7 +3205,17 @@ const MetricsPanelInner: React.FC<Props> = ({
     : sim.sensitivity?.top_stiffen_targets?.[0]
       ? `#1 ${sim.sensitivity.top_stiffen_targets[0].label ?? sim.sensitivity.top_stiffen_targets[0].id}`
       : undefined;
-  const thermalPrintAccordionBadge = `${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s · ${vp.total_time_s.toFixed(0)}s print`;
+  const flowText = Number.isFinite(th.max_volumetric_flow_mm3_s) ? th.max_volumetric_flow_mm3_s.toFixed(1) : "—";
+  const customFlow = studioMode === "guided" && guidedGoal === "flow";
+  const layerHeight = customFlow ? Number(targets.layer_height_mm) : 0.2;
+  const lineWidth = customFlow ? Number(targets.line_width_mm) : 0.4;
+  const flowSpeed = customFlow
+    ? th.max_volumetric_flow_mm3_s / (layerHeight * lineWidth)
+    : th.max_linear_speed_02x04_mm_s;
+  const validFlowSpeed = flowText !== "—" && layerHeight > 0 && lineWidth > 0 && Number.isFinite(flowSpeed);
+  const speedText = validFlowSpeed ? flowSpeed.toFixed(0) : "—";
+  const lineSize = validFlowSpeed ? `${layerHeight}×${lineWidth} mm` : "check line size";
+  const thermalPrintAccordionBadge = `${flowText} mm³/s · ${vp.total_time_s.toFixed(0)}s print`;
 
   return (
     <aside className="sidebar right">
@@ -3503,7 +3527,7 @@ const MetricsPanelInner: React.FC<Props> = ({
                 </div>
               ) : null}
 
-              <div className="score-hero">
+              <div className={studioMode === "guided" ? "score-hero gw-secondary-score" : "score-hero"}>
                 <div>
                   <div className="score-hero-eyebrow-row">
                     <span className="score-hero-eyebrow">Composite Engineering Score</span>
@@ -3787,8 +3811,8 @@ const MetricsPanelInner: React.FC<Props> = ({
                   className={`kpi-box${kpiDeltaClass("flow")}`}
                   title={
                     ml
-                      ? `Motor Travel Max Speed (${Math.round(ml.motor_max_velocity_mm_s)} mm/s): ${travelDrive} limited by ${travelLimit}.\nPrint Flow Speed (${th.max_linear_speed_02x04_mm_s.toFixed(0)} mm/s @ 0.2×0.4 mm, ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s): hotend melt-zone volumetric flow limit (${th.filament_id.toUpperCase()}).${motorSpeedExceeded ? `\n⚠ Configured max_velocity (${Math.round(ml.configured_max_velocity_mm_s)} mm/s) exceeds the ${travelDrive} ceiling.` : ""}`
-                      : `Hotend melt-zone flow: ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s (${th.max_linear_speed_02x04_mm_s.toFixed(0)} mm/s @ 0.2×0.4 mm, ${th.filament_id.toUpperCase()})`
+                      ? `Motor Travel Max Speed (${Math.round(ml.motor_max_velocity_mm_s)} mm/s): ${travelDrive} limited by ${travelLimit}.\nPrint Flow Speed (${speedText} mm/s @ ${lineSize}, ${flowText} mm³/s): hotend melt-zone volumetric flow limit (${th.filament_id.toUpperCase()}).${motorSpeedExceeded ? `\n⚠ Configured max_velocity (${Math.round(ml.configured_max_velocity_mm_s)} mm/s) exceeds the ${travelDrive} ceiling.` : ""}`
+                      : `Hotend melt-zone flow: ${flowText} mm³/s (${speedText} mm/s @ ${lineSize}, ${th.filament_id.toUpperCase()})`
                   }
                 >
                   <div className="kpi-head-row">
@@ -3818,13 +3842,13 @@ const MetricsPanelInner: React.FC<Props> = ({
                         <div className="kpi-speed-col">
                           <span className="kpi-speed-tag">Print Flow</span>
                           <span className="kpi-speed-num" style={{ color: "var(--accent)" }}>
-                            {th.max_linear_speed_02x04_mm_s.toFixed(0)}
+                            {speedText}
                             <span className="kpi-speed-unit"> mm/s</span>
                           </span>
                         </div>
                       </div>
                       <span className="kpi-sub">
-                        {th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s · {th.filament_id.toUpperCase()}
+                        {flowText} mm³/s · {th.filament_id.toUpperCase()}
                         {motorSpeedExceeded && (
                           <span className="tag-warn">
                             {" "}
@@ -3833,17 +3857,17 @@ const MetricsPanelInner: React.FC<Props> = ({
                         )}
                       </span>
                       {detailLevel !== "engineer" && (
-                        <span className="kpi-plain-hint">Melt limit @ 0.2 mm layer</span>
+                        <span className="kpi-plain-hint">Melt limit · {lineSize}</span>
                       )}
                     </>
                   ) : (
                     <>
-                      <span className="kpi-value">{th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s</span>
+                      <span className="kpi-value">{flowText} mm³/s</span>
                       <span className="kpi-sub">
-                        {th.filament_id.toUpperCase()} · {th.max_linear_speed_02x04_mm_s.toFixed(0)} mm/s
+                        {th.filament_id.toUpperCase()} · {speedText} mm/s
                       </span>
                       {detailLevel !== "engineer" && (
-                        <span className="kpi-plain-hint">Melt limit @ 0.2 mm layer</span>
+                        <span className="kpi-plain-hint">Melt limit · {lineSize}</span>
                       )}
                     </>
                   )}

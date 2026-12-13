@@ -30,6 +30,7 @@ const chooserLabels: Record<GuidedProblem["category"], string> = {
 };
 
 interface ChooserProps {
+  optional?: boolean;
   problem: GuidedProblem;
   sim: SimulationResponse;
   spec: PrinterSpecData;
@@ -173,7 +174,7 @@ export function SingleUpgradePreview({ sim, bom, goal, preview, failed, target, 
 }
 
 export function ProblemUpgradeChooser({
-  problem, sim, spec, catalog, bom, baseline, goal, inputsCurrent, onPreviewSpec, onApplySpec,
+  problem, sim, spec, catalog, bom, baseline, goal, inputsCurrent, onPreviewSpec, onApplySpec, optional = false,
 }: ChooserProps) {
   const selectId = useId();
   const { setSkipped, targets, setTargets } = useUpgradePreferences();
@@ -297,7 +298,8 @@ export function ProblemUpgradeChooser({
     }
   };
 
-  const label = hotendSuggestion ? "Upgrade the hotend" : problem.category === "belt" && spec.architecture !== "corexy"
+  const goalMet = optional || (problem.severity !== "critical" && target && targetMargin(sim, target).meets);
+  const label = goalMet ? "Optional comparisons" : hotendSuggestion ? "Upgrade the hotend" : problem.category === "belt" && spec.architecture !== "corexy"
     ? "Tune the belt drive" : chooserLabels[problem.category];
   const skip = (button: HTMLButtonElement, option?: typeof fix) => {
     const region = button.closest("[data-upgrade-region]");
@@ -376,7 +378,7 @@ export function ProblemUpgradeChooser({
             } : null);
           }}
         >
-          <option value="">{pinned ? "Choose another upgrade…" : "Choose an upgrade…"}</option>
+          <option value="">{pinned ? "Choose another upgrade…" : goalMet ? "Compare alternatives…" : "Choose an upgrade…"}</option>
           {problem.fixes.map((item) => <option key={item.id} value={item.id} disabled={item.id === pinned?.selection.fixId}>
             {item.label}
           </option>)}

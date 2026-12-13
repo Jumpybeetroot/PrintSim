@@ -6,6 +6,7 @@ import {
   PrinterSpecData,
   ViewMode,
 } from "../types";
+import type { WizardGoal } from "./guidedDiagnostics";
 import type { MotionAmpViewLevel } from "../viewport/motionAmplification";
 import { isValidPrinterSpec } from "./shareSpec";
 import { readSkippedUpgrades, type SkippedUpgrade } from "./skippedUpgrades";
@@ -48,6 +49,7 @@ export interface StudioPersistedSettings {
   optObjective: OptObjective;
   skippedUpgrades?: SkippedUpgrade[];
   upgradeTargets?: UpgradeTargetInputs;
+  guidedGoal?: WizardGoal;
   gcodeText?: string;
   /**
    * The comparison baseline (usually the stock printer) the session was measured against, so a
@@ -222,6 +224,8 @@ export function sanitizePersistedSettings(raw: unknown): StudioPersistedSettings
     optObjective,
     skippedUpgrades: readSkippedUpgrades(raw.skippedUpgrades),
     upgradeTargets: readUpgradeTargets(raw.upgradeTargets),
+    guidedGoal: raw.guidedGoal === "quality" || raw.guidedGoal === "flow" ||
+      raw.guidedGoal === "stiffness" || raw.guidedGoal === "budget" ? raw.guidedGoal : "accel",
     gcodeText,
     baseline: sanitizeBaseline(raw.baseline),
   };

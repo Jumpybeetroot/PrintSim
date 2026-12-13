@@ -85,6 +85,7 @@ import { inferAutoXBeamMaterial } from "../utils/beamMaterials";
 import { achievableAccelMmS2, shaperResonanceHz } from "../utils/simMetrics";
 import { clearModelOverrideGroup } from "./ModelOverrideControl";
 import { GantryNumberControl } from "./GantryNumberControl";
+import { GuidedGoalControls } from "./GuidedGoalControls";
 import { UpgradeDialog } from "./UpgradeDialog";
 
 export interface GuidedWalkthroughModalProps {
@@ -94,11 +95,15 @@ export interface GuidedWalkthroughModalProps {
   selectedPreset: string;
   filamentId: string;
   goal: WizardGoal;
+  onGoalChange: (goal: WizardGoal) => void;
+  inputsCurrent: boolean;
+  onShowLimits: () => void;
+  onShowMachine: () => void;
   baselineLabel: string;
   hasEditsFromBaseline: boolean;
   loading: boolean;
   initialQuestionId?: WalkthroughQuestionId;
-  onSelectPreset?: (presetId: string) => void;
+  onSelectPreset?: (presetId: string) => Promise<boolean>;
   onOpenBaseMachineChooser: () => void;
   onOpenKlipperImport?: () => void;
   onFilamentChange: (id: string) => void;
@@ -135,6 +140,10 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
   selectedPreset,
   filamentId,
   goal,
+  onGoalChange,
+  inputsCurrent,
+  onShowLimits,
+  onShowMachine,
   baselineLabel,
   hasEditsFromBaseline,
   loading,
@@ -154,7 +163,7 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
   const [questionId, setQuestionId] = useState<WalkthroughQuestionId>(initialQuestionId);
   const [coolingFilter, setCoolingFilter] = useState<ToolheadCoolingFilter>("all");
   const [extruderFilter, setExtruderFilter] = useState<ToolheadExtruderFilter>("all");
-  const [lockedInSession, setLockedInSession] = useState<boolean>(false);
+  const [selecting, setSelecting] = useState(false);
 
   const motorSelectId = useId();
   const filamentSelectId = useId();
@@ -211,6 +220,9 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
     () => filterPresetsForFamily(catalog.presets ?? [], family),
     [catalog.presets, family]
   );
+
+  const modelSelected = familyPresets.some((p) => p.id === selectedPreset);
+  const needsModel = currentQ.id === "printer_model" && !modelSelected;
 
   const sizePresets: GuidedFrameSizePreset[] | null = isBoxFrame
     ? isFlyingGantry
@@ -297,7 +309,7 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
   const isLastSetupQuestion =
     currentQ.phase === "setup" && currentIdx === setupQuestions.length - 1;
   const shouldLockBaseline =
-    Boolean(onPinCurrentAsBaseline) && hasEditsFromBaseline && !lockedInSession;
+    Boolean(onPinCurrentAsBaseline) && hasEditsFromBaseline;
 
   const goToIndex = (nextIdx: number) => {
     const clamped = Math.max(0, Math.min(questions.length - 1, nextIdx));
@@ -306,14 +318,6 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
   };
 
   const handleAdvance = () => {
-    if (isLastSetupQuestion) {
-      if (shouldLockBaseline && onPinCurrentAsBaseline) {
-        onPinCurrentAsBaseline("My Current Machine");
-        setLockedInSession(true);
-      }
-      setQuestionId("simulate_next");
-      return;
-    }
     goToIndex(currentIdx + 1);
   };
 
@@ -399,7 +403,7 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
 
   const dialogTitle =
     currentQ.phase === "simulate"
-      ? "What Do You Want to Simulate?"
+      ? "Check your machine"
       : "Guided Printer Walkthrough";
 
   return (
@@ -409,17 +413,20 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
         <div className="gw-wt-progress-meta">
           <span className="badge-pill info">
             {currentQ.phase === "simulate"
-              ? "Ready to Simulate"
+              ? "Review"
               : `Question ${currentIdx + 1} of ${setupQuestions.length}`}
           </span>
-          <span className="gw-wt-progress-name">{currentQ.shortLabel}</span>
+          <span className="gw-wt-progress-name" aria-live="polite">
+            {currentQ.phase === "setup" ? currentQ.shortLabel : spec.name}
+          </span>
           {currentQ.phase === "setup" && (
             <button
               type="button"
               className="gw-escape-link"
+              disabled={selecting || needsModel}
               onClick={() => setQuestionId("simulate_next")}
             >
-              Skip to Simulate →
+              Review now →
             </button>
           )}
         </div>
@@ -434,7 +441,8 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
             <button
               key={q.id}
               type="button"
-              className={`gw-wt-crumb${idx === currentIdx ? " active" : ""}${idx < currentIdx ? " done" : ""}`}
+              className={`gw-wt-crumb${idx === currentIdx ? " active" : ""}`}
+              disabled={selecting || (needsModel && idx > currentIdx)}
               aria-current={idx === currentIdx ? "step" : undefined}
               onClick={() => setQuestionId(q.id)}
             >
@@ -445,7 +453,7 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
       </div>
 
       {/* Main Question Body */}
-      <div className="gw-wt-body">
+      <div className="gw-wt-body" key={currentQ.id}>
         <h3 className="gw-wt-prompt">{currentQ.prompt}</h3>
         <p className="gw-wt-helper">{currentQ.helper}</p>
 
@@ -464,14 +472,6 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
                     aria-pressed={active}
                     onClick={() => {
                       setFamily(fam.id);
-                      const matching = filterPresetsForFamily(catalog.presets ?? [], fam.id);
-                      if (
-                        onSelectPreset &&
-                        matching.length > 0 &&
-                        !matching.some((p) => p.id === selectedPreset)
-                      ) {
-                        onSelectPreset(matching[0].id);
-                      }
                       setQuestionId("printer_model");
                     }}
                   >
@@ -523,8 +523,15 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
                     type="button"
                     className={`gw-wt-card${active ? " active" : ""}`}
                     aria-pressed={active}
-                    onClick={() => {
-                      onSelectPreset?.(preset.id);
+                    disabled={selecting}
+                    onClick={async () => {
+                      if (active || !onSelectPreset) return;
+                      setSelecting(true);
+                      try {
+                        await onSelectPreset(preset.id);
+                      } finally {
+                        setSelecting(false);
+                      }
                     }}
                   >
                     <div className="gw-wt-card-head">
@@ -541,7 +548,7 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
               })}
             </div>
 
-            {sizePresets && (
+            {modelSelected && !selecting && sizePresets && (
               <div className="gw-wt-inline-group">
                 <span className="gw-wt-sub-label">Build size class</span>
                 <div className="gw-wt-pills" role="group" aria-label="Build size class">
@@ -1224,6 +1231,7 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
                   }
                 />
               </div>
+              <p className="gw-hint">Keep the current estimate if you haven’t measured tension. The frequency is a prediction.</p>
             </div>
 
             <div className="gw-wt-inline-group">
@@ -1803,15 +1811,19 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
           </>
         )}
 
-        {/* Q16: Grand Finale — What Do You Want to Simulate? */}
         {currentQ.id === "simulate_next" && (
           <>
+            <GuidedGoalControls goal={goal} onChange={onGoalChange} configuredAccel={spec.kinematics.max_accel_mm_s2} />
             <div className="gw-machine-summary">
               <div className="gw-machine-summary-head">
-                <span className="gw-machine-summary-title">Your Machine</span>
-                <span className="badge-pill ok">
-                  Baseline: {lockedInSession ? "My Current Machine" : baselineLabel || "Stock"}
-                </span>
+                <strong>{spec.name}</strong>
+                <span className="gw-hint">Compared with {baselineLabel || "Stock"}</span>
+                {shouldLockBaseline && (
+                  <button type="button" className="chip-btn" disabled={!inputsCurrent || selecting}
+                    onClick={() => onPinCurrentAsBaseline?.("My Current Machine")}>
+                    Use as comparison baseline
+                  </button>
+                )}
               </div>
               <ul className="gw-machine-list">
                 {machineSummary.map((item) => (
@@ -1823,42 +1835,45 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
               </ul>
             </div>
 
-            <div className="gw-wt-cards">
-              {compareCategories.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  className="gw-wt-card"
-                  disabled={!sim}
-                  onClick={() => onLaunchCompare(cat.id, false)}
-                >
-                  <div className="gw-wt-card-head">
-                    <span className="gw-wt-card-title">{cat.title}</span>
-                    <span className="badge-pill">{cat.optionCount}</span>
-                  </div>
-                  <span className="gw-wt-card-sub">{cat.subtitle}</span>
-                  <span className="gw-sim-card-cur">Now: {cat.currentSummary}</span>
-                </button>
-              ))}
-            </div>
+            <details className="sub-accordion">
+              <summary>Compare parts and print time</summary>
+              <div className="gw-wt-cards">
+                {compareCategories.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    className="gw-wt-card"
+                    disabled={!sim || !inputsCurrent || selecting}
+                    onClick={() => onLaunchCompare(cat.id, false)}
+                  >
+                    <div className="gw-wt-card-head">
+                      <span className="gw-wt-card-title">{cat.title}</span>
+                      <span className="badge-pill">{cat.optionCount}</span>
+                    </div>
+                    <span className="gw-wt-card-sub">{cat.subtitle}</span>
+                    <span className="gw-sim-card-cur">Now: {cat.currentSummary}</span>
+                  </button>
+                ))}
+              </div>
 
-            {compareCategories.length > 0 && (
-              <button
-                type="button"
-                className="btn gw-sim-print-btn"
-                disabled={!sim}
-                onClick={() =>
-                  onLaunchCompare(
-                    compareCategories.some((c) => c.id === "toolheads")
-                      ? "toolheads"
-                      : compareCategories[0].id,
-                    true
-                  )
-                }
-              >
-                Simulate &amp; Time Upgrades on a Real Print (G-code)…
-              </button>
-            )}
+              {compareCategories.length > 0 && (
+                <button
+                  type="button"
+                  className="btn gw-sim-print-btn"
+                  disabled={!sim || !inputsCurrent || selecting}
+                  onClick={() =>
+                    onLaunchCompare(
+                      compareCategories.some((c) => c.id === "toolheads")
+                        ? "toolheads"
+                        : compareCategories[0].id,
+                      true
+                    )
+                  }
+                >
+                  Simulate &amp; Time Upgrades on a Real Print (G-code)…
+                </button>
+              )}
+            </details>
           </>
         )}
       </div>
@@ -1878,7 +1893,7 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
           <span>
             Score <strong>{sim.scores.composite.toFixed(1)}</strong>
           </span>
-          {loading && <span className="badge-pill info">Updating…</span>}
+          {(loading || selecting) && <span className="badge-pill info">Updating…</span>}
         </div>
       )}
 
@@ -1887,28 +1902,31 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
         <button
           type="button"
           className="btn"
-          disabled={currentIdx === 0}
+          disabled={selecting || currentIdx === 0}
           onClick={() => goToIndex(currentIdx - 1)}
         >
           ← Back
         </button>
 
-        <button type="button" className="gw-escape-link" onClick={onClose}>
-          Exit to sidebar
-        </button>
-
         {currentQ.id === "simulate_next" ? (
-          <button type="button" className="btn primary" onClick={onClose}>
-            View My Machine in 3D
-          </button>
+          <>
+            <button type="button" className="btn" disabled={selecting || !inputsCurrent}
+              onClick={() => { onClose(); onShowMachine(); }}>
+              View in 3D
+            </button>
+            <button type="button" className="btn primary" disabled={selecting || !inputsCurrent}
+              onClick={() => { onClose(); onShowLimits(); }}>
+              See my limits
+            </button>
+          </>
         ) : (
-          <button type="button" className="btn primary" onClick={handleAdvance}>
-            {isLastSetupQuestion
-              ? shouldLockBaseline
-                ? "Lock In My Machine →"
-                : "Next: What to Simulate →"
-              : "Next →"}
-          </button>
+          <>
+            <button type="button" className="gw-escape-link" onClick={onClose}>Exit to sidebar</button>
+            <button type="button" className="btn primary" disabled={selecting || loading || needsModel}
+              onClick={handleAdvance}>
+              {needsModel ? "Choose a model" : isLastSetupQuestion ? "Review machine →" : "Next →"}
+            </button>
+          </>
         )}
       </footer>
     </UpgradeDialog>

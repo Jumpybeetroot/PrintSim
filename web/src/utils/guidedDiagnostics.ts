@@ -8,6 +8,7 @@ import {
   SimulationResponse,
   ToolheadPresetItem,
 } from "../types";
+import { performanceTarget, targetMargin, type UpgradeTargetInputs } from "./upgradeTargets";
 import { getBeltDefaults, shaperDisplayName } from "../constants/printerLabels";
 import {
   applyGantryHardwareKit,
@@ -807,10 +808,11 @@ export function buildGuidedProblems(
 
   // 8. Hotend volumetric flow limiting print speed
   const flowSpeed = Math.round(th.max_linear_speed_02x04_mm_s);
-  const flowIsLimiting =
+  const flowIsLimiting = Number.isFinite(th.max_volumetric_flow_mm3_s) && (
     goal === "flow" ||
     th.max_volumetric_flow_mm3_s < 24 ||
-    (ml?.speed_limiting_factor === "hotend_flow" && th.max_volumetric_flow_mm3_s < 30);
+    (ml?.speed_limiting_factor === "hotend_flow" && th.max_volumetric_flow_mm3_s < 30)
+  );
   if (th.target_exceeds_hotend_rating || th.target_temp_reachable === false || flowIsLimiting) {
     const installed = installedHotendId(spec, catalog);
     const fixes: GuidedFixAction[] = compatibleHotendPresets(spec, catalog)
@@ -1069,6 +1071,8 @@ export interface GuidedGoalHeadline {
   /** Short badge text summarizing the active limiter. */
   limiterTag: string;
   limiterTone: "bad" | "warn" | "info" | "ok";
+  targetCheck?: { text: string; meets: boolean | null };
+  nextCheck: string;
   /** Highest-priority ranked problem for this goal (if any). */
   topProblem: GuidedProblem | null;
   /** Highest-ranked upgrade suggestion, including an explanation when no part fits. */
@@ -1087,13 +1091,16 @@ export function buildGuidedGoalHeadline(
   catalog: CatalogResponse | null,
   goal: WizardGoal,
   bom: PrinterBOMResponse | null = null,
-  skipped: SkippedUpgrade[] = []
+  skipped: SkippedUpgrade[] = [],
+  targets?: UpgradeTargetInputs
 ): GuidedGoalHeadline | null {
   if (!sim || !spec) return null;
 
   const problems = buildGuidedProblems(sim, spec, catalog, goal);
   const topProblem = problems[0] ?? null;
-  const topFixProblem = remainingUpgradeProblems(problems, skipped).find(hasUpgradeSuggestion) ?? null;
+  const critical = topProblem?.severity === "critical";
+  const topFixProblem = remainingUpgradeProblems(problems, skipped)
+    .find((p) => (!critical || p.id === topProblem.id) && hasUpgradeSuggestion(p)) ?? null;
 
   const mod = sim.modal_fea;
   const lim = mod.limiting_modal_summary;
@@ -1145,11 +1152,26 @@ export function buildGuidedGoalHeadline(
   let limiterTag = "";
   let limiterTone: GuidedGoalHeadline["limiterTone"] = "warn";
 
+  // A target describes one capability. Never use a passing margin to mask a critical issue.
+  const target = targets && !critical && (goal === "flow" || goal === "accel")
+    ? performanceTarget(targets, goal === "flow") : null;
+  const margin = target && targetMargin(sim, target);
+  const targetCheck = target && margin ? {
+    text: `${target.goal === "flow" ? "Required flow" : "Target"} ${target.text} · ${margin.text}`,
+    meets: margin.meets,
+  } : undefined;
+  let nextCheck = "";
+
   // Critical collision always takes precedence regardless of goal
   if (topProblem?.id === "collision") {
     limiterHeadline = "Hardware clearance collision blocks this build";
     limiterDetail = topProblem.why;
     limiterTag = "Collision";
+    limiterTone = "bad";
+  } else if (critical && !(goal === "flow" && ["hotend_temperature_rating", "hotend_target_unreachable", "heat_creep"].includes(topProblem.id))) {
+    limiterHeadline = topProblem.title;
+    limiterDetail = `${topProblem.metric}. ${topProblem.why}`;
+    limiterTag = "Critical";
     limiterTone = "bad";
   } else if (goal === "flow") {
     if (th.target_exceeds_hotend_rating) {
@@ -1168,31 +1190,52 @@ export function buildGuidedGoalHeadline(
       limiterTag = "Heat Creep";
       limiterTone = "bad";
     } else {
-      const flowSpeed = Math.round(th.max_linear_speed_02x04_mm_s);
-      const motorSpeed = ml ? Math.round(ml.motor_max_velocity_mm_s) : null;
-      limiterHeadline = `Modeled hotend flow is ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s (${flowSpeed} mm/s)`;
-      limiterDetail = `At a 0.2 mm layer and 0.4 mm line width with ${th.filament_name}.`;
-      if (motorSpeed != null) {
-        limiterDetail += flowSpeed < motorSpeed
-          ? ` Hotend flow caps print speed below the ${motorSpeed} mm/s motor travel ceiling.`
-          : ` Hotend flow supports the ${motorSpeed} mm/s motor travel ceiling.`;
+      const height = Number(targets?.layer_height_mm ?? 0.2);
+      const width = Number(targets?.line_width_mm ?? 0.4);
+      const flow = th.max_volumetric_flow_mm3_s;
+      const flowSpeed = height > 0 && width > 0 ? Math.round(flow / (height * width)) : NaN;
+      const validSpeed = Number.isFinite(flowSpeed);
+      const capacityKnown = Number.isFinite(flow) && flow >= 0;
+      limiterHeadline = capacityKnown
+        ? `Modeled hotend flow is ${flow.toFixed(1)} mm³/s${validSpeed ? ` (${flowSpeed} mm/s)` : ""}`
+        : "Hotend flow estimate unavailable";
+      limiterDetail = validSpeed && capacityKnown
+        ? `${th.filament_name} · ${height} mm layer × ${width} mm line${target ? ` at ${targets?.speed_mm_s} mm/s` : ""}.`
+        : "Check the material, layer height and line width.";
+      const requestedSpeed = Number(targets?.speed_mm_s);
+      const configuredSpeed = spec.kinematics.max_velocity_mm_s;
+      const motorSpeed = ml?.motor_max_velocity_mm_s;
+      if (margin?.meets) {
+        nextCheck = configuredSpeed < requestedSpeed
+          ? `Flow is sufficient. Your configured speed is only ${configuredSpeed} mm/s.`
+          : motorSpeed != null && motorSpeed < requestedSpeed
+            ? `Flow is sufficient. Motor travel is limited to ${Math.round(motorSpeed)} mm/s.`
+            : "Your hotend meets this flow target. Check motion limits or compare time on a real print.";
+      } else if (margin?.meets === false) {
+        nextCheck = "Try a lower speed or thinner layers, then compare hotends if needed.";
+      } else if (validSpeed && capacityKnown) {
+        nextCheck = "Enter a print speed to check whether this hotend can keep up.";
       }
-      limiterTag = th.max_volumetric_flow_mm3_s < 24 ? "Hotend Flow" : "Flow Check";
-      limiterTone = th.max_volumetric_flow_mm3_s < 16 ? "bad" : th.max_volumetric_flow_mm3_s < 24 ? "warn" : "ok";
+      limiterTag = !capacityKnown ? "Unknown capacity" : margin?.meets ? "Flow target met"
+        : margin?.meets === false ? "Flow shortfall" : "Hotend flow";
+      limiterTone = margin?.meets ? "ok" : margin?.meets === false ? "warn" : "info";
     }
   } else if (goal === "stiffness") {
     const minStiff = Math.min(fea.toolhead_stiffness_x_n_per_mm, fea.toolhead_stiffness_y_n_per_mm);
     const flexAxis = fea.accel_deflection_y_um >= fea.accel_deflection_x_um ? "Y" : "X";
     limiterHeadline = `${flexAxis}-axis flex reaches ${flexUm.toFixed(1)} µm under accel (${Math.round(minStiff)} N/mm)`;
     limiterDetail = `Static gravity sag is ${fea.gravity_sag_toolhead_um.toFixed(1)} µm${sharePhrase ? ` · ${sharePhrase} on ${limAxis}` : ""}.`;
+    nextCheck = "Check the frame joints and beam settings against your build before comparing braces.";
     limiterTag = flexUm > 20 ? "High Flex" : "Stiffness Limit";
     limiterTone = flexUm > 25 ? "bad" : flexUm > 10 ? "warn" : "ok";
   } else if (goal === "quality") {
     limiterHeadline = `${limAxis} resonance at ${limEffHz.toFixed(1)} Hz sets corner ringing`;
     limiterDetail = `${limShaperName} shaper on ${limAxis}${otherEffHz != null ? ` (vs ${otherAxis} ${otherEffHz.toFixed(1)} Hz)` : ""} · inertial nozzle flex ${flexUm.toFixed(1)} µm${sharePhrase ? ` · ${sharePhrase}` : ""}.`;
+    nextCheck = `Compare the modeled ${limAxis}-axis frequency with a measured resonance test before changing the shaper.`;
     limiterTag = `${limAxis} ${Math.round(limEffHz)} Hz`;
     limiterTone = limEffHz < 45 ? "warn" : "info";
   } else if (goal === "budget") {
+    nextCheck = "Start with tuning options, then compare added cost against the predicted gain.";
     const costPerHz = curCost != null ? curCost / Math.max(1, limEffHz) : null;
     if (costPerHz != null && curCost != null) {
       limiterHeadline = `Best value: ${limAxis} limits build to ${Math.round(achievableAccel).toLocaleString()} mm/s² ($${costPerHz.toFixed(2)}/Hz)`;
@@ -1238,21 +1281,41 @@ export function buildGuidedGoalHeadline(
       limiterTone = "bad";
     } else {
       limiterHeadline = `${limAxis} shaper limits acceleration to ${roundedAccel.toLocaleString()} mm/s²`;
-      limiterDetail = `${limAxis} resonates at ${limEffHz.toFixed(1)} Hz (${limShaperName})${sharePhrase ? ` with ${sharePhrase}` : ""}${ml && ml.motor_max_accel_mm_s2 > achievableAccel * 1.4 ? ` — motor torque (${Math.round(ml.motor_max_accel_mm_s2).toLocaleString()} mm/s²) has ample headroom.` : "."}`;
+      limiterDetail = `Modeled ${limAxis}-axis resonance is ${limEffHz.toFixed(1)} Hz (${limShaperName})${sharePhrase ? ` with ${sharePhrase}` : ""}.`;
       limiterTag = `${limAxis} Shaper-Limited`;
       limiterTone = roundedAccel < 6500 ? "warn" : "info";
+    }
+  }
+
+  if (goal === "accel" && !critical) {
+    const configured = spec.kinematics.max_accel_mm_s2;
+    limiterDetail = `Configured ${configured.toLocaleString()} mm/s². ${limiterDetail}`;
+    if (margin?.meets && target) {
+      limiterTone = "ok";
+      limiterTag = "Model meets target";
+      nextCheck = configured < target.value
+        ? "The configured acceleration is below your target. Check the firmware limit first."
+        : "The modeled acceleration meets your target. Check print time before changing parts.";
+    } else {
+      if (margin?.meets === false) limiterTone = "warn";
+      nextCheck = accelLimFactor === "motor" ? "Check the drive current, voltage and motor model."
+        : accelLimFactor === "belt" ? "Check belt width and tension."
+        : `Check ${limAxis}-axis vibration and confirm the belt tension and toolhead mass.`;
     }
   }
 
   return {
     goal,
     goalLabel,
+    targetCheck,
+    nextCheck,
     limiterHeadline,
     limiterDetail,
     limiterTag,
     limiterTone,
     topProblem,
-    topFixProblem,
+    topFixProblem: goal === "flow" && !critical && !Number.isFinite(th.max_volumetric_flow_mm3_s)
+      ? null : topFixProblem,
     problems,
   };
 }

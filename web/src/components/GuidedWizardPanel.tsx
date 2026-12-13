@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { GuidedGoalControls } from "./GuidedGoalControls";
 import {
   ApplyPrinterSpec,
   BedMountType,
@@ -46,7 +47,6 @@ import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
 import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
 import { GuidedCompareModal } from "./GuidedCompareModal";
 import { GuidedWalkthroughModal } from "./GuidedWalkthroughModal";
-import type { WalkthroughQuestionId } from "../utils/guidedWalkthrough";
 import { hasUpgradeSuggestion, remainingUpgradeProblems } from "../utils/skippedUpgrades";
 import type { FixPreviewRunner } from "../utils/fixPreview";
 import { StudioMode } from "../utils/studioStorage";
@@ -132,7 +132,7 @@ export interface GuidedWizardPanelProps {
   baselineBom: PrinterBOMResponse | null;
   baselineLabel: string;
   selectedPreset: string;
-  onSelectPreset?: (presetId: string) => void;
+  onSelectPreset?: (presetId: string) => Promise<boolean>;
   filamentId: string;
   onFilamentChange: (id: string) => void;
   spec: PrinterSpecData | null;
@@ -140,6 +140,9 @@ export interface GuidedWizardPanelProps {
   onPreviewSpec?: FixPreviewRunner;
   onOpenBaseMachineChooser: () => void;
   onOpenKlipperImport?: () => void;
+  onShowLimits: () => void;
+  onShowMachine: () => void;
+  importedConfig?: boolean;
   onPinCurrentAsBaseline?: (customLabel?: string) => void;
   onOpenCompareDrawer: () => void;
   onOpenSavedBuilds: () => void;
@@ -159,21 +162,13 @@ export interface GuidedWizardPanelProps {
 }
 
 const WIZARD_STEPS = [
-  { id: 0, short: "1. Start", title: "Your Printer & Goal" },
-  { id: 1, short: "2. Frame", title: "Frame & Panels" },
-  { id: 2, short: "3. Motion", title: "Motion & Belts" },
-  { id: 3, short: "4. Head", title: "Toolhead & Hotend" },
-  { id: 4, short: "5. Bed", title: "Bed & Z-Axis" },
-  { id: 5, short: "6. Simulate", title: "Simulate & Compare" },
+  { id: 0, short: "Setup", title: "Your Printer & Goal" },
+  { id: 1, short: "Frame", title: "Frame & Panels" },
+  { id: 2, short: "Motion", title: "Motion & Belts" },
+  { id: 3, short: "Toolhead", title: "Toolhead & Hotend" },
+  { id: 4, short: "Bed & Z", title: "Bed & Z-Axis" },
+  { id: 5, short: "Compare", title: "Simulate & Compare" },
 ] as const;
-
-const GOAL_OPTIONS: Array<{ id: WizardGoal; label: string; hint: string }> = [
-  { id: "accel", label: "Higher Accel", hint: "Push input-shaper safe acceleration" },
-  { id: "quality", label: "Less Ringing", hint: "Cleaner corners & higher resonant frequencies" },
-  { id: "flow", label: "Higher Flow", hint: "Compare hotend flow for your filament" },
-  { id: "stiffness", label: "Stiffer Frame", hint: "Cut gantry & frame flex under load" },
-  { id: "budget", label: "Best Value", hint: "Maximize performance per dollar" },
-];
 
 const NOZZLE_SIZES = [0.25, 0.4, 0.5, 0.6, 0.8, 1.0];
 const BUS_VOLTAGE_PRESETS = [24, 36, 48, 56, 60];
@@ -238,6 +233,9 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   onPreviewSpec,
   onOpenBaseMachineChooser,
   onOpenKlipperImport,
+  onShowLimits,
+  onShowMachine,
+  importedConfig,
   onPinCurrentAsBaseline,
   onOpenCompareDrawer,
   onOpenSavedBuilds,
@@ -261,11 +259,8 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
     categoryId: GuidedCompareCategoryId;
     openPrint?: boolean;
   } | null>(null);
-  const [walkthrough, setWalkthrough] = useState<{
-    open: boolean;
-    initialQuestionId: WalkthroughQuestionId;
-  }>({ open: false, initialQuestionId: "printer_family" });
-  const autoOpenedRef = useRef(false);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const importNotice = useRef<HTMLParagraphElement>(null);
   const [chamberExpanded, setChamberExpanded] = useState<boolean>(false);
 
   const step = controlledStep ?? localStep;
@@ -275,32 +270,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
     else setLocalStep(resolved);
   };
 
-  // Auto-open the branching question walkthrough once per browser session on fresh Guided entry.
   useEffect(() => {
-    if (autoOpenedRef.current || !catalog || !spec || !sim || step !== 0) return;
-    autoOpenedRef.current = true;
-    try {
-      const key = "printsim_guided_walkthrough_seen_v1";
-      if (window.sessionStorage.getItem(key)) return;
-      window.sessionStorage.setItem(key, "1");
-      setWalkthrough({ open: true, initialQuestionId: "printer_family" });
-    } catch {
-      // Ignore storage failures in restricted browser environments.
-    }
-  }, [catalog, spec, sim, step]);
+    if (importedConfig && upgradeInputsCurrent) importNotice.current?.focus();
+  }, [importedConfig, upgradeInputsCurrent]);
 
-  const questionIdForStep = (stepIdx: number): WalkthroughQuestionId => {
-    if (stepIdx === 1) return "frame_profile";
-    if (stepIdx === 2) return spec?.architecture === "corexy" ? "gantry_drive" : "belts_and_tension";
-    if (stepIdx === 3) return "toolhead_choice";
-    if (stepIdx === 4) return "bed_and_z";
-    if (stepIdx === 5) return "simulate_next";
-    return "printer_family";
-  };
-
-  const openWalkthrough = (qId?: WalkthroughQuestionId) => {
-    setWalkthrough({ open: true, initialQuestionId: qId ?? questionIdForStep(step) });
-  };
   const goal = controlledGoal ?? localGoal;
   const setGoal = (next: WizardGoal) => {
     if (onGoalChange) onGoalChange(next);
@@ -501,10 +474,6 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   const activeCompareCategory = activeCompare
     ? compareCategories.find((c) => c.id === activeCompare.categoryId) ?? null
     : null;
-  const shouldOfferLockBaseline =
-    specChanges.length > 0 &&
-    Boolean(onPinCurrentAsBaseline) &&
-    /^stock\b/i.test(baselineLabel || "Stock");
 
   const openCategoryCompare = (categoryId: GuidedCompareCategoryId, openPrint = false) => {
     if (!canCompareLive) return;
@@ -524,13 +493,6 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
     );
   };
 
-  const handleFinishSetupStep = () => {
-    if (shouldOfferLockBaseline && onPinCurrentAsBaseline) {
-      onPinCurrentAsBaseline("My Current Machine");
-    }
-    setStep(5);
-  };
-
   const handleFitBedAndBuild = () => {
     const fw = Math.round(spec.frame.width_mm);
     const fd = Math.round(spec.frame.depth_mm);
@@ -547,13 +509,15 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
 
   return (
     <aside className="sidebar gw-sidebar">
-      {/* Compact Two-Phase Stepper Header */}
       <div className="gw-header">
         <div className="gw-header-top">
           <span className="gw-eyebrow">
-            {step < 5 ? "Step 1–5 · Your Machine" : "Step 6 · Simulate & Compare"}
+            Your machine
           </span>
           <div className="gw-header-badges">
+            {step === 0 && (
+              <button type="button" className="chip-btn" onClick={() => setStep(5)}>Compare parts</button>
+            )}
             {specChanges.length > 0 && onRevertSpecField && onResetAllToBaseline && (
               <ModifiedChangesPopover
                 changes={specChanges}
@@ -563,54 +527,44 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                 onJumpToChange={(c) => setStep(c.guidedStep)}
               />
             )}
-            <span className="badge-pill">
-              Step {step + 1} of {WIZARD_STEPS.length}
-            </span>
           </div>
         </div>
-        <button
-          type="button"
-          className="btn gw-launch-wt-btn"
-          aria-haspopup="dialog"
-          onClick={() => openWalkthrough()}
-        >
-          Interactive Question Walkthrough…
-        </button>
-        <nav className="gw-stepper" aria-label="Guided walkthrough steps">
-          {WIZARD_STEPS.map((s) => {
-            const isCurrent = s.id === step;
-            const isDone = s.id < step;
-            const sev = stepSeverity[s.id];
-            const showDot = sev === "critical" || sev === "high";
-            const modCount = stepChangeCounts[s.id] ?? 0;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                className={`gw-step-pill${isCurrent ? " active" : ""}${isDone ? " done" : ""}`}
-                aria-current={isCurrent ? "step" : undefined}
-                title={
-                  showDot
-                    ? `${s.title} — ${sev === "critical" ? "critical issue" : "top bottleneck"} detected${modCount > 0 ? ` · ${modCount} modified` : ""}`
-                    : modCount > 0
-                      ? `${s.title} · ${modCount} modified`
-                      : s.title
-                }
-                onClick={() => setStep(s.id)}
-              >
-                <span>{s.short}</span>
-                {showDot ? (
-                  <span
-                    className={`gw-step-dot ${sev === "critical" ? "bad" : "warn"}`}
-                    aria-hidden="true"
-                  />
-                ) : modCount > 0 ? (
-                  <span className="section-mod-dot" aria-hidden="true" />
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
+        {step !== 0 && (
+          <nav className="gw-stepper" aria-label="Machine settings">
+            {WIZARD_STEPS.map((s) => {
+              const isCurrent = s.id === step;
+              const sev = stepSeverity[s.id];
+              const showDot = sev === "critical" || sev === "high";
+              const modCount = stepChangeCounts[s.id] ?? 0;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`gw-step-pill${isCurrent ? " active" : ""}`}
+                  aria-current={isCurrent ? "step" : undefined}
+                  title={
+                    showDot
+                      ? `${s.title} — ${sev === "critical" ? "critical issue" : "top bottleneck"} detected${modCount > 0 ? ` · ${modCount} modified` : ""}`
+                      : modCount > 0
+                        ? `${s.title} · ${modCount} modified`
+                        : s.title
+                  }
+                  onClick={() => setStep(s.id)}
+                >
+                  <span>{s.short}</span>
+                  {showDot ? (
+                    <span
+                      className={`gw-step-dot ${sev === "critical" ? "bad" : "warn"}`}
+                      aria-hidden="true"
+                    />
+                  ) : modCount > 0 ? (
+                    <span className="section-mod-dot" aria-hidden="true" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </div>
 
       {/* Step Body */}
@@ -618,17 +572,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
         {/* STEP 1: START */}
         {step === 0 && (
           <div className="section-card">
-            <div className="section-title">
-              <span>1. Your Printer &amp; Goal</span>
-            </div>
-            <p className="gw-step-intro">
-              Use the <strong>Interactive Question Walkthrough</strong> above to narrow down your
-              printer one question at a time, or adjust settings directly below — then Step 6 lets
-              you simulate and compare toolheads, panels, hotends, belts, and more.
-            </p>
-
-            <div className="gw-q-block">
-              <div className="gw-q-prompt">Which printer is closest to yours?</div>
+            <div className="gw-setup-printer">
               <div className="gw-printer-box">
                 <div className="gw-printer-box-info">
                   <div className="gw-printer-name">
@@ -643,7 +587,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                   </div>
                 </div>
                 <button type="button" className="btn" onClick={onOpenBaseMachineChooser}>
-                  Change Printer…
+                  Change
                 </button>
               </div>
               {onOpenKlipperImport && (
@@ -655,10 +599,11 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                   Have Klipper? Import printer.cfg…
                 </button>
               )}
-              <p className="gw-hint">
-                Pick the closest base machine — we&apos;ll fine-tune your frame, panels, belts,
-                toolhead, and bed in the next steps.
-              </p>
+              {importedConfig && upgradeInputsCurrent && (
+                <p className="gw-import-summary" role="status" tabIndex={-1} ref={importNotice}>
+                  Klipper settings imported. Check the belt tension and toolhead mass, which the file does not include.
+                </p>
+              )}
             </div>
 
             <div className="gw-q-block">
@@ -679,34 +624,26 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
             </div>
 
             <div className="gw-q-block">
-              <label id="gw-goal-label" className="gw-q-prompt">
-                What do you care most about?
-              </label>
-              <div className="gw-goal-grid" role="group" aria-labelledby="gw-goal-label">
-                {GOAL_OPTIONS.map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    className={`gw-goal-chip${goal === g.id ? " active" : ""}`}
-                    aria-pressed={goal === g.id}
-                    title={g.hint}
-                    onClick={() => setGoal(g.id)}
-                  >
-                    <span className="gw-goal-chip-title">{g.label}</span>
-                    <span className="gw-goal-chip-sub">{g.hint}</span>
-                  </button>
-                ))}
-              </div>
+              <GuidedGoalControls goal={goal} onChange={setGoal} configuredAccel={spec.kinematics.max_accel_mm_s2} />
             </div>
 
             <div className="gw-q-block">
-              <button
-                type="button"
-                className="btn gw-skip-sim-btn"
-                onClick={() => setStep(5)}
-              >
-                This preset already matches my machine → Go to Simulate &amp; Compare
-              </button>
+              <div className="gw-q-prompt">What changed from the kit?</div>
+              <p className="gw-hint">
+                Stock printer? Go straight to your limits. Otherwise, edit only the parts you changed.
+              </p>
+              <div className="gw-seg-row">
+                {WIZARD_STEPS.slice(1, 5).map((section) => (
+                  <button type="button" className="btn" key={section.id} onClick={() => setStep(section.id)}>
+                    {section.title}
+                  </button>
+                ))}
+              </div>
+              <p className="gw-hint">
+                {goal === "flow"
+                  ? `Check the hotend and ${spec.toolhead.hotend.nozzle_diameter_mm} mm nozzle against your build. Flow depends on the filament and temperature.`
+                  : `Check the assumed belt tension (${spec.gantry.belt.pretension_n} N) and toolhead mass (${Math.round(spec.toolhead.total_mass_g)} g) against your build.`}
+              </p>
             </div>
           </div>
         )}
@@ -715,7 +652,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
         {step === 1 && (
           <div className="section-card">
             <div className="section-title">
-              <span>2. Frame, Panels &amp; Bench</span>
+              <span>Frame, Panels &amp; Bench</span>
             </div>
             <p className="gw-hint">
               Answer a few quick questions about your frame structure, panels, chamber, and feet so
@@ -1701,7 +1638,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
         {step === 2 && (
           <div className="section-card">
             <div className="section-title">
-              <span>3. Motion, Gantry &amp; Drive</span>
+              <span>Motion, Gantry &amp; Drive</span>
             </div>
             <p className="gw-hint">
               Tell us about your gantry kit, belts, X-beam, linear rails, motors, and input shaper.
@@ -2428,7 +2365,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
         {step === 3 && (
           <div className="section-card">
             <div className="section-title">
-              <span>4. Toolhead &amp; Hotend</span>
+              <span>Toolhead &amp; Hotend</span>
             </div>
             <p className="gw-hint">
               Tell us which toolhead, extruder, cooling, bed probe, and hotend are on your X-axis.
@@ -2817,11 +2754,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
         {step === 4 && (
           <div className="section-card">
             <div className="section-title">
-              <span>5. Bed &amp; Z-Axis</span>
+              <span>Bed &amp; Z-Axis</span>
             </div>
             <p className="gw-hint">
-              Final machine setup step: confirm your Z-axis hardware, build plate, and bed mounting
-              before we jump into simulations and comparisons.
+              Check your Z drive, build plate and bed mount. Keep the kit values for stock parts.
             </p>
 
             {/* Q1: Z-Axis */}
@@ -3013,15 +2949,6 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
               </div>
             </div>
 
-            {shouldOfferLockBaseline && (
-              <div className="gw-q-block">
-                <p className="gw-hint">
-                  Clicking <strong>Lock In &amp; Simulate →</strong> below pins this exact
-                  configuration as <strong>My Current Machine</strong> so Step 6 compares every
-                  toolhead, panel, and upgrade directly against your real printer.
-                </p>
-              </div>
-            )}
           </div>
         )}
 
@@ -3029,7 +2956,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
         {step === 5 && (
           <div className="section-card">
             <div className="section-title">
-              <span>6. What Do You Want to Simulate?</span>
+              <span>What Do You Want to Simulate?</span>
               {loading && <span className="badge-pill info">Updating…</span>}
             </div>
 
@@ -3037,7 +2964,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
             <div className="gw-machine-summary">
               <div className="gw-machine-summary-head">
                 <span className="gw-machine-summary-title">Your Current Machine</span>
-                <span className="badge-pill">Baseline: {baselineLabel || "Stock"}</span>
+                <span className="gw-hint">Compared with {baselineLabel || "Stock"}</span>
               </div>
               <ul className="gw-machine-list">
                 {machineSummary.map((item) => (
@@ -3046,7 +2973,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                       type="button"
                       className="gw-machine-row-btn"
                       onClick={() => setStep(item.step)}
-                      title={`Edit ${item.label} in Step ${item.step + 1}`}
+                      title={`Edit ${item.label}`}
                     >
                       <span className="gw-machine-row-label">{item.label}</span>
                       <span className="gw-machine-row-val">{item.value}</span>
@@ -3062,9 +2989,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                   <button
                     type="button"
                     className="chip-btn"
+                    disabled={!upgradeInputsCurrent}
                     onClick={() => onPinCurrentAsBaseline("My Current Machine")}
                   >
-                    Lock in as My Machine
+                    Use as comparison baseline
                   </button>
                 </div>
               )}
@@ -3237,7 +3165,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                   )}
                 </p>
                 <button type="button" className="gw-escape-link" onClick={() => setStep(0)}>
-                  Edit my machine from step 1
+                  Edit my printer and goal
                 </button>
               </div>
             </div>
@@ -3246,7 +3174,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
       </div>
 
       {/* Interactive Branching Question Walkthrough Popup */}
-      {walkthrough.open && (
+      {walkthroughOpen && (
         <GuidedWalkthroughModal
           catalog={catalog}
           spec={spec}
@@ -3257,21 +3185,24 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
           baselineLabel={baselineLabel}
           hasEditsFromBaseline={specChanges.length > 0}
           loading={loading}
-          initialQuestionId={walkthrough.initialQuestionId}
           onSelectPreset={onSelectPreset}
           onOpenBaseMachineChooser={onOpenBaseMachineChooser}
           onOpenKlipperImport={onOpenKlipperImport}
           onFilamentChange={onFilamentChange}
           onSpecChange={onSpecChange}
           onPinCurrentAsBaseline={onPinCurrentAsBaseline}
+          onGoalChange={setGoal}
+          inputsCurrent={upgradeInputsCurrent}
+          onShowLimits={onShowLimits}
+          onShowMachine={onShowMachine}
           onLaunchCompare={(categoryId, openPrint) => {
-            setWalkthrough((prev) => ({ ...prev, open: false }));
+            setWalkthroughOpen(false);
             setStep(5);
             if (canCompareLive) {
               setActiveCompare({ categoryId, openPrint });
             }
           }}
-          onClose={() => setWalkthrough((prev) => ({ ...prev, open: false }))}
+          onClose={() => setWalkthroughOpen(false)}
         />
       )}
 
@@ -3298,7 +3229,16 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
 
       {/* Sticky Wizard Footer */}
       <div className="gw-footer">
-        {step === WIZARD_STEPS.length - 1 ? (
+        {step === 0 ? (
+          <>
+            <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setWalkthroughOpen(true)}>
+              Detailed setup
+            </button>
+            <button type="button" className="btn primary" disabled={!upgradeInputsCurrent} onClick={onShowLimits}>
+              {loading ? "Updating…" : "See my limits"}
+            </button>
+          </>
+        ) : step === WIZARD_STEPS.length - 1 ? (
           <>
             <button type="button" className="btn primary" onClick={onOpenSavedBuilds}>
               Save build
@@ -3315,59 +3255,24 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
               {shareCopied ? "Copied ✓" : "Share link"}
             </button>
           </>
-        ) : step === 4 ? (
-          <>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setStep(3)}
-            >
-              ← Back
-            </button>
-            <button
-              type="button"
-              className="gw-escape-link"
-              onClick={() => (shouldOfferLockBaseline ? setStep(5) : onStudioModeChange("standard"))}
-              title={
-                shouldOfferLockBaseline
-                  ? "Skip pinning baseline and go straight to Simulate & Compare"
-                  : "Exit Guided Mode and open Standard Studio"
-              }
-            >
-              {shouldOfferLockBaseline ? "Keep Stock Baseline" : "Standard Studio"}
-            </button>
-            <button
-              type="button"
-              className="btn primary"
-              onClick={handleFinishSetupStep}
-            >
-              {shouldOfferLockBaseline ? "Lock In & Simulate →" : "Next: Simulate →"}
-            </button>
-          </>
         ) : (
           <>
             <button
               type="button"
               className="btn"
-              disabled={step === 0}
               onClick={() => setStep((s) => Math.max(0, s - 1))}
             >
               ← Back
             </button>
-            <button
-              type="button"
-              className="gw-escape-link"
-              onClick={() => onStudioModeChange("standard")}
-              title="Exit Guided Mode and open Standard Studio"
-            >
-              Standard Studio
-            </button>
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1))}
-            >
-              Next →
+            {step < 4 ? (
+              <button type="button" className="btn" onClick={() => setStep((s) => s + 1)}>
+                Next →
+              </button>
+            ) : (
+              <button type="button" className="btn" onClick={() => setStep(5)}>Compare</button>
+            )}
+            <button type="button" className="btn primary" disabled={!upgradeInputsCurrent} onClick={onShowLimits}>
+              See my limits
             </button>
           </>
         )}

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { PerformanceFields } from "./GuidedGoalControls";
 import { UpgradeDialog } from "./UpgradeDialog";
 import { UpgradePrintComparison, type UpgradePrintSession } from "./UpgradePrintComparison";
 import { compareUpgradePrint, upgradePrintBuild } from "../utils/upgradePrint";
@@ -144,16 +145,6 @@ export function UpgradeOptionsDialog({
     (onTargetsChange ?? setLocalTargets)(next);
   }
 
-  function inputField(key: keyof UpgradeTargetInputs, label: string, placeholder?: string) {
-    const value = inputs[key];
-    const invalid = value !== "" && (key === "max_added_cost_usd" ? budget === null : !(Number(value) > 0));
-    return <label>{label}
-      <input type="number" min="0" step={key === "max_added_cost_usd" ? "0.01" : "any"} value={value}
-        placeholder={placeholder} aria-invalid={invalid || undefined}
-        onChange={(event) => setTargets({ ...inputs, [key]: event.target.value })} />
-    </label>;
-  }
-
   function clearTargetAndBudget() {
     const defaults = createUpgradeTargets();
     setTargets(hotends
@@ -240,12 +231,12 @@ export function UpgradeOptionsDialog({
           </span>
         </summary>
         <div className="gw-target-fields">
-          {hotends ? <>
-            {inputField("speed_mm_s", "Print speed (mm/s)")}
-            {inputField("layer_height_mm", "Layer height (mm)")}
-            {inputField("line_width_mm", "Line width (mm)")}
-          </> : inputField("acceleration_mm_s2", "Acceleration target (mm/s²)")}
-          {inputField("max_added_cost_usd", "Maximum added cost ($)", "No limit")}
+          <PerformanceFields inputs={inputs} flow={hotends} onChange={setTargets} />
+          <label>Maximum added cost ($)
+            <input type="number" min="0" step="0.01" value={inputs.max_added_cost_usd} placeholder="No limit"
+              aria-invalid={(inputs.max_added_cost_usd !== "" && budget === null) || undefined}
+              onChange={(event) => setTargets({ ...inputs, max_added_cost_usd: event.target.value })} />
+          </label>
           <button type="button" className="chip-btn" onClick={clearTargetAndBudget}>Clear target and budget</button>
         </div>
         {((hotends ? inputs.speed_mm_s : inputs.acceleration_mm_s2) !== "" && !target) && <p>

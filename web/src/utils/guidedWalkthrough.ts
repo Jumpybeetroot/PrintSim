@@ -170,14 +170,14 @@ const QUESTION_META: Record<WalkthroughQuestionId, Omit<WalkthroughQuestionDef, 
   bed_and_z: {
     phase: "setup",
     shortLabel: "Bed & Z-Axis",
-    prompt: "How is your bed plate thick, heated, and mounted?",
+    prompt: "How thick is your bed, and how is it heated and mounted?",
     helper: "Plate thickness and kinematic vs. rigid mounts control thermal warp and Z stiffness.",
   },
   simulate_next: {
     phase: "simulate",
-    shortLabel: "Simulate",
-    prompt: "Your machine is set — what do you want to simulate?",
-    helper: "Compare different toolheads, panels, hotends, belts, or frame mods directly against your printer.",
+    shortLabel: "Review",
+    prompt: "Review your machine and goal",
+    helper: "Use the current estimates or go back to change a part. You can compare upgrades after checking your limits.",
   },
 };
 

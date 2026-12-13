@@ -8,7 +8,8 @@ export interface BaseMachineModalProps {
   open: boolean;
   presets: PresetItem[];
   selectedPreset: string;
-  onSelectPreset: (presetId: string) => void;
+  onSelectPreset: (presetId: string) => Promise<boolean>;
+  error?: string | null;
   onOpenKlipperImport?: () => void;
   onClose: () => void;
 }
@@ -80,10 +81,11 @@ interface PresetChoiceProps {
   preset: PresetItem;
   selected: boolean;
   current: boolean;
+  disabled: boolean;
   onChoose: (id: string) => void;
 }
 
-function PresetChoice({ preset, selected, current, onChoose }: PresetChoiceProps) {
+function PresetChoice({ preset, selected, current, disabled, onChoose }: PresetChoiceProps) {
   const tier = resolvePresetTier(preset);
   const kit = preset.base_kit && BASE_KIT_BADGE_LABELS[preset.base_kit];
   const motion = ARCH_LABELS[preset.architecture] ?? preset.architecture;
@@ -99,6 +101,7 @@ function PresetChoice({ preset, selected, current, onChoose }: PresetChoiceProps
           name="base-printer"
           value={preset.id}
           checked={selected}
+          disabled={disabled}
           onChange={() => onChoose(preset.id)}
         />
         <span className="base-kit-identity">
@@ -147,12 +150,14 @@ const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
   presets,
   selectedPreset,
   onSelectPreset,
+  error,
   onOpenKlipperImport,
   onClose,
 }) => {
   const [activeFamily, setActiveFamily] = useState<PrinterFamilyId>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [candidateId, setCandidateId] = useState(selectedPreset);
+  const [pending, setPending] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -212,13 +217,25 @@ const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
   }, [sortedPresets, activeFamily, searchQuery]);
 
   const candidate = filteredPresets.find((preset) => preset.id === candidateId);
+  const changingPrinter = candidate && candidate.id !== selectedPreset;
+  const choose = async (then: () => void) => {
+    if (!candidate || pending) return;
+    if (!changingPrinter) {
+      then();
+      return;
+    }
+    setPending(true);
+    const ok = await onSelectPreset(candidate.id);
+    setPending(false);
+    if (ok) then();
+  };
 
   return (
     <div
       className="modal-backdrop"
       role="presentation"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!pending && e.target === e.currentTarget) onClose();
       }}
     >
       <div
@@ -231,7 +248,7 @@ const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
-            onClose();
+            if (!pending) onClose();
           } else {
             trapDialogTabKey(e.nativeEvent, dialogRef.current);
           }
@@ -243,12 +260,13 @@ const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
               Choose Your Printer
             </h2>
             <p className="base-kit-subtitle">
-              Inspect a preset, then use its stock hardware as your comparison baseline.
+              Choose the closest model. You can change individual parts or import Klipper settings for this printer.
             </p>
           </div>
           <button
             type="button"
             className="btn modal-close-btn"
+            disabled={pending}
             aria-label="Close printer chooser"
             onClick={onClose}
           >
@@ -256,91 +274,94 @@ const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
           </button>
         </div>
 
-        <div className="base-kit-search-row">
-          <input
-            ref={searchRef}
-            type="search"
-            className="base-kit-search-input"
-            aria-label="Filter printers"
-            placeholder="Search by printer, hardware, or motion system"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </div>
+        <div className="base-kit-choices" aria-busy={pending}>
+          <div className="base-kit-search-row">
+            <input
+              ref={searchRef}
+              type="search"
+              disabled={pending}
+              className="base-kit-search-input"
+              aria-label="Filter printers"
+              placeholder="Search by printer, hardware, or motion system"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
 
-        <div className="base-kit-tabs" role="tablist" aria-label="Printer families" onKeyDown={onTabListKeyDown}>
-          {visibleFamilies.map((fam) => {
-            const count =
-              fam.id === "all"
-                ? sortedPresets.length
-                : sortedPresets.filter((p) => resolvePrinterFamily(p) === fam.id).length;
-            const isActive = fam.id === activeFamily;
-            return (
-              <button
-                key={fam.id}
-                type="button"
-                role="tab"
-                id={`base-family-${fam.id}`}
-                aria-controls="base-kit-presets"
-                aria-selected={isActive}
-                tabIndex={isActive ? 0 : -1}
-                className={`base-kit-tab${isActive ? " active" : ""}`}
-                onClick={() => setActiveFamily(fam.id)}
-              >
-                <span>{fam.label}</span>
-                <span className="badge-pill">{count}</span>
-              </button>
-            );
-          })}
-        </div>
+          <div className="base-kit-tabs" role="tablist" aria-label="Printer families" onKeyDown={onTabListKeyDown}>
+            {visibleFamilies.map((fam) => {
+              const count =
+                fam.id === "all"
+                  ? sortedPresets.length
+                  : sortedPresets.filter((p) => resolvePrinterFamily(p) === fam.id).length;
+              const isActive = fam.id === activeFamily;
+              return (
+                <button
+                  key={fam.id}
+                  type="button"
+                  role="tab"
+                  disabled={pending}
+                  id={`base-family-${fam.id}`}
+                  aria-controls="base-kit-presets"
+                  aria-selected={isActive}
+                  tabIndex={isActive ? 0 : -1}
+                  className={`base-kit-tab${isActive ? " active" : ""}`}
+                  onClick={() => setActiveFamily(fam.id)}
+                >
+                  <span>{fam.label}</span>
+                  <span className="badge-pill">{count}</span>
+                </button>
+              );
+            })}
+          </div>
 
-        <div
-          id="base-kit-presets"
-          className="base-kit-list"
-          role="tabpanel"
-          aria-labelledby={`base-family-${activeFamily}`}
-        >
-          {filteredPresets.length === 0 ? (
-            <div className="base-kit-empty" role="status">
-              No matching printers. Try clearing the search or choosing All Printers.
-            </div>
-          ) : (
-            <div role="radiogroup" aria-label="Printer presets">
-              {filteredPresets.map((preset) => (
-                <PresetChoice
-                  key={preset.id}
-                  preset={preset}
-                  selected={preset.id === candidateId}
-                  current={preset.id === selectedPreset}
-                  onChoose={setCandidateId}
-                />
-              ))}
-            </div>
-          )}
+          <div
+            id="base-kit-presets"
+            className="base-kit-list"
+            role="tabpanel"
+            aria-labelledby={`base-family-${activeFamily}`}
+          >
+            {filteredPresets.length === 0 ? (
+              <div className="base-kit-empty" role="status">
+                No matching printers. Try clearing the search or choosing All Printers.
+              </div>
+            ) : (
+              <div role="radiogroup" aria-label="Printer presets">
+                {filteredPresets.map((preset) => (
+                  <PresetChoice
+                    key={preset.id}
+                    preset={preset}
+                    selected={preset.id === candidateId}
+                    current={preset.id === selectedPreset}
+                    disabled={pending}
+                    onChoose={setCandidateId}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-
+        {pending && <div className="gw-hint" role="status">Loading {candidate?.short_name || candidate?.name}…</div>}
+        {!pending && error && <div role="alert" className="diag-item bad">{error}</div>}
         <div className="base-kit-footer">
           {onOpenKlipperImport && (
             <button
               type="button"
               className="btn"
-              onClick={onOpenKlipperImport}
+              disabled={!candidate || pending}
+              onClick={() => void choose(onOpenKlipperImport)}
               title="Import machine limits, steppers, and configured input shaper from a Klipper printer.cfg"
             >
-              Import printer.cfg
+              {changingPrinter ? "Use & import printer.cfg" : "Import printer.cfg"}
             </button>
           )}
           <div className="base-kit-footer-actions">
-            <button type="button" className="btn" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn" disabled={pending} onClick={onClose}>Cancel</button>
             <button
               type="button"
               className="btn primary"
-              disabled={!candidate}
-              onClick={() => {
-                if (!candidate) return;
-                onSelectPreset(candidate.id);
-                onClose();
-              }}
+              disabled={!candidate || pending}
+              onClick={() => void choose(onClose)}
             >
               Use this printer
             </button>

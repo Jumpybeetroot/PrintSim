@@ -86,16 +86,16 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
   onToggleToolheadPunchIn,
   onOpenCompareDrawer,
 }) => {
-  const { skipped } = useUpgradePreferences();
+  const { skipped, targets } = useUpgradePreferences();
   const headline = useMemo(
-    () => buildGuidedGoalHeadline(sim, sim.spec, catalog, goal, bom, skipped),
-    [sim, catalog, goal, bom, skipped]
+    () => buildGuidedGoalHeadline(sim, sim.spec, catalog, goal, bom, skipped, targets),
+    [sim, catalog, goal, bom, skipped, targets]
   );
 
   if (!headline) return null;
 
   const { topProblem, topFixProblem } = headline;
-  const inspectTarget = topFixProblem?.inspect ?? topProblem?.inspect;
+  const inspectTarget = topProblem?.inspect ?? topFixProblem?.inspect;
   const canInspect = Boolean(
     inspectTarget &&
       ((inspectTarget.kind === "modal_mode" && onInspectModalMode && inspectTarget.modeIdx != null) ||
@@ -119,14 +119,12 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const stepTarget = topFixProblem ?? topProblem;
-  const reason = (
-    <div className="gw-goal-reason">
-      <h3 className="gw-goal-headline">{headline.limiterHeadline}</h3>
-      <p className="gw-goal-detail">{headline.limiterDetail}</p>
-    </div>
-  );
-  const critical = topProblem?.severity === "critical";
+  const stepTarget = topProblem ?? topFixProblem;
+  if (!inputsCurrent) {
+    return <div className="section-card gw-goal-hero" role="status">
+      Waiting for a current simulation to check your limits.
+    </div>;
+  }
 
   return (
     <div className="section-card gw-goal-hero" data-guided-goal={goal} data-upgrade-region>
@@ -149,19 +147,21 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
         )}
       </div>
 
-      {critical && reason}
-      {topFixProblem && onApplySpec && (
-        <ProblemUpgradeChooser
-          key={topFixProblem.id} problem={topFixProblem} sim={sim} spec={sim.spec} bom={bom} goal={goal} catalog={catalog}
-          baseline={baseline}
-          inputsCurrent={inputsCurrent} onApplySpec={onApplySpec} onPreviewSpec={onPreviewSpec}
-        />
-      )}
-      {!critical && reason}
-      {skipped.length > 0 && !topFixProblem && <p className="gw-goal-detail">No more upgrade suggestions for this goal.</p>}
-      <SkippedUpgrades />
+      <div className="gw-goal-reason" role="status" aria-atomic="true">
+        <h3 className="gw-goal-headline" tabIndex={-1}>{headline.limiterHeadline}</h3>
+        <p className="gw-goal-detail">{headline.limiterDetail}</p>
+        {headline.targetCheck && (
+          <strong className="gw-target-verdict">{headline.targetCheck.text}</strong>
+        )}
+        {headline.nextCheck && <p className="gw-goal-detail">{headline.nextCheck}</p>}
+      </div>
 
       <div className="gw-goal-actions">
+        {onJumpToStep && (
+          <button type="button" className="chip-btn" onClick={() => onJumpToStep(0)}>
+            Edit goal
+          </button>
+        )}
         {canInspect && inspectTarget ? (
           <button
             type="button"
@@ -196,12 +196,22 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
             type="button"
             className="chip-btn"
             onClick={() => onJumpToStep(stepTarget.step)}
-            title={`Open Step ${stepTarget.step + 1} in the left wizard`}
+            title="Review these machine settings"
           >
             {stepTarget.stepLabel}
           </button>
         )}
       </div>
+      {topFixProblem && onApplySpec && (
+        <ProblemUpgradeChooser
+          key={topFixProblem.id} problem={topFixProblem} sim={sim} spec={sim.spec} bom={bom} goal={goal} catalog={catalog}
+          baseline={baseline}
+          optional={headline.targetCheck?.meets === true}
+          inputsCurrent={inputsCurrent} onApplySpec={onApplySpec} onPreviewSpec={onPreviewSpec}
+        />
+      )}
+      {skipped.length > 0 && !topFixProblem && <p className="gw-goal-detail">No more upgrade suggestions for this goal.</p>}
+      <SkippedUpgrades />
     </div>
   );
 };
@@ -267,7 +277,7 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
         </span>
         <span
           className="badge-pill info"
-          title="Problems are automatically ranked for your selected goal in Step 1"
+          title="Problems are ranked for the goal you chose in Setup"
         >
           Goal: {WIZARD_GOAL_LABELS[goal]}
         </span>

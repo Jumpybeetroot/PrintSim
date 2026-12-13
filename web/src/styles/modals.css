@@ -1376,6 +1376,14 @@
   line-height: 1.45;
 }
 
+.base-kit-choices {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+}
+
 .base-kit-search-row {
   display: flex;
   align-items: center;
@@ -1731,6 +1739,11 @@
   overflow-y: auto;
   padding-right: 2px;
   min-height: 0;
+}
+
+.klipper-import-body > * {
+  min-width: 0;
+  flex-shrink: 0;
 }
 
 .klipper-import-toolbar {

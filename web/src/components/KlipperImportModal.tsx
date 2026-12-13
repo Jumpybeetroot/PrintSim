@@ -137,10 +137,8 @@ export const KlipperImportModal: React.FC<KlipperImportModalProps> = ({
               Import Klipper printer.cfg
             </h2>
             <p className="base-kit-subtitle">
-              Extract machine settings onto{" "}
-              <strong>{baseSpec?.name ?? "current printer"}</strong> with explicit provenance tags.
-              Hardware fields absent from <code>printer.cfg</code> remain{" "}
-              <code>kit_default</code>.
+              Apply file settings to <strong>{baseSpec?.name ?? "your current printer"}</strong>.
+              Missing hardware details keep their current values.
             </p>
           </div>
           <button
@@ -206,12 +204,26 @@ export const KlipperImportModal: React.FC<KlipperImportModalProps> = ({
 
           {fileError && <div className="diag-item bad">{fileError}</div>}
 
+          {preview && (
+            <div className="gw-import-summary" role="status">
+              <strong>{changedCount} changed · {preview.omittedFields.length} missing from file</strong>
+              {preview.extractedFields.filter((field) => field.changed).map((field) => (
+                <div key={field.fieldPath}>{field.label} · {field.before} → {field.after}</div>
+              ))}
+              {preview.omittedFields.length > 0 && (
+                <p className="gw-hint">
+                  Check {preview.omittedFields.map((field) => field.label.toLowerCase()).join(", ")}.
+                </p>
+              )}
+            </div>
+          )}
+
           <div className="field-row">
             <label htmlFor="klipper-cfg-textarea">Klipper printer.cfg contents</label>
             <textarea
               id="klipper-cfg-textarea"
               className="klipper-cfg-textarea"
-              rows={7}
+              rows={preview ? 3 : 7}
               placeholder="Paste your Klipper printer.cfg here (including any #*# SAVE_CONFIG block)..."
               value={configText}
               onChange={(e) => setConfigText(e.target.value)}
@@ -220,7 +232,7 @@ export const KlipperImportModal: React.FC<KlipperImportModalProps> = ({
 
           <details className="sub-accordion">
             <summary>
-              <span>Optional: Measured SHAPER_CALIBRATE Console Output</span>
+              <span>Measured SHAPER_CALIBRATE output (optional)</span>
               <span className="sub-accordion-tag">
                 {preview?.measuredResonance.present ? "Measured loaded" : "Not provided"}
               </span>
@@ -253,7 +265,7 @@ export const KlipperImportModal: React.FC<KlipperImportModalProps> = ({
                   <div className="klipper-shaper-col" data-shaper-source="configured">
                     <div className="klipper-shaper-col-head">
                       <strong>Configured ([input_shaper])</strong>
-                      <span className="badge-pill info">config_imported</span>
+                      <span className="badge-pill info" data-source="config_imported">From file</span>
                       <span className="badge-pill warn">Not Measured</span>
                     </div>
                     {preview.configuredShaper.present ? (
@@ -345,7 +357,7 @@ export const KlipperImportModal: React.FC<KlipperImportModalProps> = ({
                       <thead>
                         <tr>
                           <th>Field</th>
-                          <th>Provenance</th>
+                          <th>Source</th>
                           <th>Before → After</th>
                         </tr>
                       </thead>
@@ -366,7 +378,7 @@ export const KlipperImportModal: React.FC<KlipperImportModalProps> = ({
                                   field.provenance === "config_imported" ? "info" : ""
                                 }`}
                               >
-                                {field.provenance}
+                                {field.provenance === "config_imported" ? "From file" : "Current build"}
                               </span>
                             </td>
                             <td className="adxl-fit-vals">
@@ -390,9 +402,9 @@ export const KlipperImportModal: React.FC<KlipperImportModalProps> = ({
               {preview.omittedFields.length > 0 && (
                 <details className="sub-accordion" open>
                   <summary>
-                    <span>Omitted Fields (Kept from Base Preset)</span>
-                    <span className="sub-accordion-tag">
-                      {preview.omittedFields.length} kit_default
+                    <span>Missing from file</span>
+                    <span className="sub-accordion-tag" data-source="kit_default">
+                      {preview.omittedFields.length} to check
                     </span>
                   </summary>
                   <div className="klipper-omitted-list">
@@ -400,7 +412,7 @@ export const KlipperImportModal: React.FC<KlipperImportModalProps> = ({
                       <div key={om.fieldPath} className="klipper-omitted-row">
                         <div className="klipper-omitted-head">
                           <strong>{om.label}</strong>
-                          <span className="badge-pill">{om.fallbackProvenance}</span>
+                          <span className="badge-pill">{om.fieldPath === "measured_resonance" ? "No measurement" : "Current build"}</span>
                         </div>
                         <div className="klipper-omitted-reason">{om.reason}</div>
                       </div>
@@ -414,8 +426,7 @@ export const KlipperImportModal: React.FC<KlipperImportModalProps> = ({
 
         <div className="base-kit-footer">
           <span className="base-kit-tip">
-            Applying updates only <code>config_imported</code> fields on{" "}
-            {baseSpec?.name ?? "your current printer"}.
+            {baseSpec?.name ?? "Your current printer"} · Only settings from the file will change.
           </span>
           <div className="klipper-footer-actions">
             <button type="button" className="btn" onClick={onClose}>

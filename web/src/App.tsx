@@ -982,8 +982,8 @@ function describeSpecDiff(
 export default function App() {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<string>("ldo_voron_trident_revd_300");
-  const [baseMachineModalOpen, setBaseMachineModalOpen] = useState<boolean>(false);
-  const [klipperImportOpen, setKlipperImportOpen] = useState<boolean>(false);
+  const [setupDialog, setSetupDialog] = useState<"printer" | "import" | null>(null);
+  const [overviewFocusNonce, setOverviewFocusNonce] = useState(0);
   const [filamentId, setFilamentId] = useState<string>("pla");
   const [spec, setSpec] = useState<PrinterSpecData | null>(null);
   const [yamlText, setYamlText] = useState<string>("");
@@ -1100,7 +1100,7 @@ export default function App() {
     loadStudioModePreference()
   );
   const [guidedStep, setGuidedStep] = useState<number>(0);
-  const [guidedGoal, setGuidedGoal] = useState<WizardGoal>("accel");
+  const [guidedGoal, setGuidedGoal] = useState<WizardGoal>(initialAutoSaved?.guidedGoal ?? "accel");
   const [settingsSearchOpen, setSettingsSearchOpen] = useState<boolean>(false);
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState<boolean>(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState<boolean>(false);
@@ -1336,6 +1336,7 @@ export default function App() {
         spec,
         skippedUpgrades,
         upgradeTargets,
+        guidedGoal,
         selectedPreset,
         filamentId,
         toolheadRelPos,
@@ -2059,6 +2060,7 @@ export default function App() {
       setSelectedPreset(settings.selectedPreset);
       setSkippedUpgrades(settings.skippedUpgrades ?? []);
       setUpgradeTargets(settings.upgradeTargets ?? createUpgradeTargets());
+      setGuidedGoal(settings.guidedGoal ?? "accel");
       setFilamentId(settings.filamentId);
       setToolheadRelPos(settings.toolheadRelPos);
       setPanelMeshN(settings.panelMeshN);
@@ -2137,29 +2139,48 @@ export default function App() {
     [clearSpecHashIfPresent, fetchSimAndBom, runSimulate]
   );
 
+  // Keep the current machine intact until the replacement has actually solved.
+  const presetRequest = useRef(0);
   const loadPreset = useCallback(
     async (presetId: string) => {
-      if (!presetId) return;
-      setSelectedPreset(presetId);
-      saveBaseMachineChosenPreference(true);
-      setActiveSavedBuildId(null);
-      setOptMessage(null);
-      clearSpecHashIfPresent();
-      clearDeepVerify();
-      const res = await fetch(`/api/presets/${presetId}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      setSpec(data.spec);
-      setSkippedUpgrades([]);
-      setUpgradeTargets(createUpgradeTargets());
-      setYamlText(data.yaml_text);
-      await runSimulate({ spec: data.spec }, gcodeTextRef.current, undefined, {
-        isBaselineReset: true,
-        baselineName: data.spec?.name,
-      });
+      if (!presetId) return false;
+      const request = ++presetRequest.current;
+      const previousSolve = simReqIdRef.current;
+      try {
+        const res = await fetch(`/api/presets/${presetId}`);
+        if (!res.ok) throw new Error("Could not load this printer. Choose another model or retry.");
+        const data = await res.json();
+        if (request !== presetRequest.current || previousSolve !== simReqIdRef.current) return false;
+        const ok = await runSimulate({ spec: data.spec }, gcodeTextRef.current, undefined, {
+          isBaselineReset: true,
+          baselineName: data.spec?.name,
+        });
+        if (!ok) return false;
+        setSelectedPreset(presetId);
+        saveBaseMachineChosenPreference(true);
+        setActiveSavedBuildId(null);
+        setOptMessage(null);
+        clearSpecHashIfPresent();
+        setSkippedUpgrades([]);
+        setUpgradeTargets(createUpgradeTargets());
+        return true;
+      } catch (err) {
+        if (request === presetRequest.current) setError(err instanceof Error ? err.message : String(err));
+        return false;
+      }
     },
-    [clearDeepVerify, clearSpecHashIfPresent, runSimulate]
+    [clearSpecHashIfPresent, runSimulate]
   );
+
+  const selectPreset = async (presetId: string) => {
+    if (presetId === selectedPreset) return true;
+    const replacingBuild = !!spec && (!selectedPreset || specChanges.length > 0 ||
+      !baselineLabel.startsWith("Stock ") || history.length > 0);
+    if (replacingBuild && !window.confirm(
+      "Switch printers? This replaces your current settings, comparison baseline and undo history with the new kit."
+    )) return false;
+    return loadPreset(presetId);
+  };
 
   useEffect(() => {
     (async () => {
@@ -2206,9 +2227,9 @@ export default function App() {
           }
           if (!restoredOk && firstId) {
             const alreadyChose = loadBaseMachineChosenPreference();
-            await loadPreset(firstId);
-            if (!alreadyChose) {
-              setBaseMachineModalOpen(true);
+            const loaded = await loadPreset(firstId);
+            if (loaded && !alreadyChose) {
+              setSetupDialog("printer");
             }
           }
         }
@@ -2289,6 +2310,7 @@ export default function App() {
     selectedPreset,
     skippedUpgrades,
     upgradeTargets,
+    guidedGoal,
     filamentId,
     toolheadRelPos,
     panelMeshN,
@@ -2859,6 +2881,7 @@ export default function App() {
   );
 
   const handleInspectBedWarp = useCallback(() => {
+    setNarrowPane("view");
     setShowBedWarp(true);
     setViewMode((prev) =>
       prev === "toolpath" || prev === "solid_part" || prev === "topology" ? "assembly" : prev
@@ -3123,6 +3146,7 @@ export default function App() {
   }, [deepVerifyResult]);
 
   const handleOpenToolheadPunchIn = useCallback(() => {
+    setNarrowPane("view");
     setViewMode((prev) =>
       prev === "solid_part" || prev === "topology" || prev === "toolpath" ? "modal" : prev
     );
@@ -3273,6 +3297,7 @@ export default function App() {
   }, [spec]);
 
   const handleInspectModalMode = useCallback((modeIndex: number) => {
+    setNarrowPane("view");
     setSelectedModeIdx(modeIndex);
     setViewMode("modal");
   }, []);
@@ -3324,7 +3349,22 @@ export default function App() {
   }, []);
   const handleJumpToGuidedStep = useCallback((stepIdx: number) => {
     setGuidedStep(stepIdx);
+    setLeftSidebarCollapsed(false);
     setNarrowPane("design");
+    if (stepIdx === 0) {
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(
+        '.gw-sidebar .gw-goal-chip[aria-pressed="true"]'
+      )?.focus());
+    }
+  }, []);
+  const handleShowLimits = useCallback(() => {
+    setRightSidebarCollapsed(false);
+    setNarrowPane("results");
+    setOverviewFocusNonce((value) => value + 1);
+  }, []);
+  const handleShowMachine = useCallback(() => {
+    setViewMode("assembly");
+    setNarrowPane("view");
   }, []);
   const handleOpenRunLocal = useCallback(() => {
     setRunLocalModalOpen(true);
@@ -3336,8 +3376,13 @@ export default function App() {
     setSettingsSearchOpen(true);
   }, []);
   const handleOpenBaseMachineChooser = useCallback(() => {
-    setBaseMachineModalOpen(true);
+    setSetupDialog("printer");
   }, []);
+  const closeSetupDialog = useCallback(() => {
+    saveBaseMachineChosenPreference(true);
+    setSetupDialog(null);
+  }, []);
+  const openKlipperImport = useCallback(() => setSetupDialog("import"), []);
   const handleRevertSpecField = useCallback(
     (path: string, label: string) => {
       if (!spec || !baselineSpec) return;
@@ -4026,14 +4071,17 @@ export default function App() {
             baselineBom={baselineBom}
             baselineLabel={baselineLabel}
             selectedPreset={selectedPreset}
-            onSelectPreset={loadPreset}
+            onSelectPreset={selectPreset}
             filamentId={filamentId}
             onFilamentChange={handleFilamentChange}
             spec={spec}
             onSpecChange={handleSpecChange}
             onPreviewSpec={previewSpecImpact}
-            onOpenBaseMachineChooser={() => setBaseMachineModalOpen(true)}
-            onOpenKlipperImport={() => setKlipperImportOpen(true)}
+            onOpenBaseMachineChooser={handleOpenBaseMachineChooser}
+            onOpenKlipperImport={openKlipperImport}
+            onShowLimits={handleShowLimits}
+            onShowMachine={handleShowMachine}
+            importedConfig={lastChangeSummary === "Imported Klipper printer.cfg"}
             onPinCurrentAsBaseline={handleSetBaseline}
             onOpenCompareDrawer={() => setCompareDrawerOpen(true)}
             onOpenSavedBuilds={handleOpenSavedBuilds}
@@ -4067,7 +4115,7 @@ export default function App() {
             catalog={catalog}
             sim={sim}
             selectedPreset={selectedPreset}
-            onSelectPreset={loadPreset}
+            onSelectPreset={selectPreset}
             onOpenBaseMachineChooser={handleOpenBaseMachineChooser}
             filamentId={filamentId}
             onFilamentChange={handleFilamentChange}
@@ -4155,6 +4203,7 @@ export default function App() {
           guidedGoal={guidedGoal}
           upgradeInputsCurrent={upgradeInputsCurrent}
           onJumpToGuidedStep={handleJumpToGuidedStep}
+          overviewFocusNonce={overviewFocusNonce}
           deepVerifyResult={deepVerifyResult}
           deepVerifyLoading={deepVerifyLoading}
           onRunPceSensitivity={() => void runDeepVerify({ includePceSensitivity: true, pceSamples: 32 })}
@@ -4213,33 +4262,34 @@ export default function App() {
         />
       </main>
 
-      {baseMachineModalOpen && (
+      {setupDialog === "printer" && (
         <Suspense fallback={null}>
           <BaseMachineModal
-            open={baseMachineModalOpen}
+            open
             presets={catalog?.presets ?? []}
+            error={error}
             selectedPreset={selectedPreset}
-            onSelectPreset={loadPreset}
-            onOpenKlipperImport={() => {
-              saveBaseMachineChosenPreference(true);
-              setBaseMachineModalOpen(false);
-              setKlipperImportOpen(true);
-            }}
-            onClose={() => {
-              saveBaseMachineChosenPreference(true);
-              setBaseMachineModalOpen(false);
-            }}
+            onSelectPreset={selectPreset}
+            onOpenKlipperImport={openKlipperImport}
+            onClose={closeSetupDialog}
           />
         </Suspense>
       )}
 
-      {klipperImportOpen && (
+      {setupDialog === "import" && (
         <Suspense fallback={null}>
           <KlipperImportModal
-            open={klipperImportOpen}
+            open
             baseSpec={spec}
-            onApplySpec={handleSpecChange}
-            onClose={() => setKlipperImportOpen(false)}
+            onApplySpec={(next, label) => {
+              if (studioMode === "guided") {
+                setGuidedStep(0);
+                setLeftSidebarCollapsed(false);
+                setNarrowPane("design");
+              }
+              handleSpecChange(next, label);
+            }}
+            onClose={closeSetupDialog}
           />
         </Suspense>
       )}

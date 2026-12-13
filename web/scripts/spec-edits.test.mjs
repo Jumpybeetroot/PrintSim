@@ -265,6 +265,89 @@ test("Guided ranks problems for the current goal and leaves the upgrade choice t
   assert.match(heroHtml, /Compare with baseline/);
 });
 
+test("the printer chooser starts with the current model and offers import for that model", async () => {
+  const { BaseMachineModal } = await vite.ssrLoadModule("/src/components/BaseMachineModal.tsx");
+  const presets = [
+    { id: "ldo_voron_trident_revd_300", name: "LDO Trident", architecture: "corexy" },
+    { id: "siboor_voron_trident_awd_300", name: "Siboor Trident", architecture: "corexy" },
+  ];
+  const render = (selectedPreset) => renderToStaticMarkup(createElement(BaseMachineModal, {
+    open: true, presets, selectedPreset, onSelectPreset: async () => true, onOpenKlipperImport() {}, onClose() {},
+  }));
+  const html = render(presets[1].id);
+  assert.equal(html.match(/role="dialog"/g).length, 1);
+  assert.match(html, /aria-label="Filter printers"/);
+  assert.match(html, /<input[^>]*checked=""[^>]*value="siboor_voron_trident_awd_300"/);
+  assert.match(html, />Import printer.cfg</);
+  assert.match(html, />Use this printer</);
+  assert.doesNotMatch(render(""), /checked=""/);
+});
+
+test("Guided setup offers direct edits and limits without requiring the walkthrough", () => {
+  const { spec, sim } = makeTridentFixture();
+  const html = renderToStaticMarkup(createElement(GuidedWizardPanel, {
+    spec, sim, catalog: makeHotendCatalog(), step: 0, goal: "flow",
+    onOpenKlipperImport() {}, onShowLimits() {}, upgradeInputsCurrent: true,
+  }));
+  assert.match(html, /Import printer\.cfg/);
+  assert.match(html, /Print speed \(mm\/s\)/);
+  assert.match(html, /Layer height \(mm\)/);
+  assert.match(html, /Line width \(mm\)/);
+  assert.match(html, /Toolhead &amp; Hotend/);
+  assert.match(html, /See my limits/);
+  assert.match(html, /Detailed setup/);
+  assert.doesNotMatch(html, /<dialog|role="dialog"|Acceleration target/);
+});
+
+test("Guided Overview explains target margins before suggesting parts and honors print dimensions", async () => {
+  const { UpgradePreferencesContext } = await vite.ssrLoadModule("/src/components/SkippedUpgrades.tsx");
+  const { createUpgradeTargets } = await vite.ssrLoadModule("/src/utils/upgradeTargets.ts");
+  const { sim } = makeTridentFixture();
+  sim.thermal.max_volumetric_flow_mm3_s = 17.6;
+  sim.thermal.max_linear_speed_02x04_mm_s = 220;
+  const targets = { ...createUpgradeTargets(), speed_mm_s: "200" };
+  const render = (inputsCurrent = true) => renderToStaticMarkup(createElement(UpgradePreferencesContext.Provider, {
+    value: { skipped: [], setSkipped() {}, targets, setTargets() {} },
+  }, createElement(GuidedGoalHero, { sim, goal: "flow", catalog: makeHotendCatalog(), inputsCurrent,
+    onApplySpec() {}, onJumpToStep() {} })));
+  const pass = render();
+  assert.match(pass, /Required flow 16 mm³\/s · 1\.6 mm³\/s headroom/);
+  assert.match(pass, /Optional comparisons/);
+  assert.doesNotMatch(pass, /Upgrade the hotend/);
+  assert.doesNotMatch(render(false), /headroom|Optional comparisons/);
+  targets.speed_mm_s = "250";
+  const fail = render();
+  assert.match(fail, /Required flow 20 mm³\/s · 2\.4 mm³\/s short/);
+  assert.ok(fail.indexOf("Flow shortfall") < fail.indexOf("Upgrade the hotend"));
+  Object.assign(targets, { speed_mm_s: "200", layer_height_mm: "0.25", line_width_mm: "0.5" });
+  assert.match(render(), /141 mm\/s.*Required flow 25 mm³\/s/);
+  sim.thermal.max_volumetric_flow_mm3_s = null;
+  assert.match(render(), /Capacity unknown/);
+});
+
+test("Guided distinguishes configured acceleration from the modeled limit and prioritizes collisions", async () => {
+  const { spec, sim } = makeTridentFixture();
+  const { sanitizePersistedSettings } = await vite.ssrLoadModule("/src/utils/studioStorage.ts");
+  const savedSpec = { ...spec, toolhead: { ...spec.toolhead, extruder: {} } };
+  const targets = { acceleration_mm_s2: "5000" };
+  const settings = sanitizePersistedSettings({ spec: savedSpec, guidedGoal: "flow", upgradeTargets: targets });
+  assert.equal(settings.guidedGoal, "flow");
+  assert.equal(settings.upgradeTargets.acceleration_mm_s2, "5000");
+  assert.equal(sanitizePersistedSettings({ spec: savedSpec, guidedGoal: "unknown" }).guidedGoal, "accel");
+  const result = () => guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "accel", null, [], targets);
+  assert.match(result().targetCheck.text, /600 mm\/s² headroom/);
+  assert.match(result().limiterDetail, /Configured 10,000/);
+  spec.kinematics.max_accel_mm_s2 = 4000;
+  assert.match(result().nextCheck, /firmware limit/);
+  targets.acceleration_mm_s2 = "10000";
+  assert.match(result().targetCheck.text, /4,400 mm\/s² short/);
+  targets.acceleration_mm_s2 = "5000";
+  sim.collision = { has_collision: true, issues: ["Interference"] };
+  assert.equal(result().targetCheck, undefined);
+  assert.equal(result().topFixProblem, null);
+  assert.match(result().limiterHeadline, /collision/);
+});
+
 test("the current Studio print opens each eligible upgrade category directly", async () => {
   const { UpgradePrintSourceProvider } = await vite.ssrLoadModule("/src/components/UpgradePrintSource.tsx");
   const { sim } = makeTridentFixture();
@@ -1422,6 +1505,8 @@ shaper_freq_x: 55.2
   assert.match(modalHtml, /Import Klipper printer\.cfg/);
   assert.match(modalHtml, /Configured vs\. Measured Shaper Frequency/);
   assert.match(modalHtml, /config_imported/);
+  assert.match(modalHtml, /From file/);
+  assert.match(modalHtml, /Current build/);
   assert.match(modalHtml, /Not Measured/);
   assert.match(modalHtml, /43\.8 Hz/);
   assert.match(modalHtml, /kit_default/);
@@ -1787,7 +1872,7 @@ test("Guided branching question walkthrough skips irrelevant branches and narrow
   assert.equal(tapMounts[0].incompatibleWithTap, false);
   assert.equal(tapMounts[tapMounts.length - 1].incompatibleWithTap, true);
 
-  // 8. Popup modal renders clean branching questions & final "What Do You Want to Simulate?" screen without FOC/Kalico
+  // 8. The optional setup review offers limits first, with comparisons still available.
   const catalog = {
     ...makeHotendCatalog(),
     presets: [
@@ -1815,6 +1900,9 @@ test("Guided branching question walkthrough skips irrelevant branches and narrow
     onOpenBaseMachineChooser: () => {}, onFilamentChange: () => {}, onSpecChange: () => {},
     onLaunchCompare: () => {}, onClose: () => {},
   }));
-  assert.match(simHtml, /Your machine is set — what do you want to simulate\?/);
+  assert.match(simHtml, /Review your machine and goal/);
+  assert.match(simHtml, /See my limits/);
+  assert.match(simHtml, /View in 3D/);
+  assert.match(simHtml, /Acceleration target/);
   assert.match(simHtml, /Compare Panels &amp; Enclosure/);
 });

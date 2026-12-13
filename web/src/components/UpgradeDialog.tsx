@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { restoreFocusSafely, trapDialogTabKey } from "../utils/a11y";
 
 interface Props {
@@ -20,7 +21,7 @@ export function UpgradeDialog({ title, onClose, children }: Props) {
       restoreFocusSafely(opener);
     };
   }, []);
-  return (
+  const content = (
     <dialog ref={ref} className="gw-options-dialog" aria-labelledby={titleId}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onKeyDown={(event) => {
@@ -34,4 +35,6 @@ export function UpgradeDialog({ title, onClose, children }: Props) {
       {children}
     </dialog>
   );
+  // A native modal blocks the document even when its sidebar is hidden at a breakpoint.
+  return typeof document === "undefined" ? content : createPortal(content, document.body);
 }
