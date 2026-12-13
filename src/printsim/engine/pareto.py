@@ -236,6 +236,7 @@ class ParetoPoint:
             "total_cost_usd": round(self.total_cost_usd, 2) if self.total_cost_usd is not None else None,
             "known_subtotal_usd": round(self.known_subtotal_usd, 2),
             "safe_max_accel_mm_s2": round(float(self.safe_max_accel_mm_s2), 1),
+            "accel_basis": "screening, 2x2 panels, no simulated firmware compensation",
             "nozzle_deflection_um": round(float(self.nozzle_deflection_um), 2),
             "fundamental_freq_hz": round(float(self.fundamental_freq_hz), 1),
             "max_flow_mm3_s": round(float(self.max_flow_mm3_s), 1),

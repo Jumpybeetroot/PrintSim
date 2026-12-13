@@ -374,6 +374,8 @@ def parse_klipper_config_sections(config_text: str) -> tuple[dict[str, dict[str,
             sec_raw = " ".join(sec_match.group(1).strip().split())
             current_section = sec_raw.lower()
             current_label = f"[{sec_raw}] (SAVE_CONFIG)" if in_save_config else f"[{sec_raw}]"
+            if current_section in sections and not in_save_config:
+                warnings.append(f"Duplicate section {current_label}. Review merged values before applying.")
             sections.setdefault(current_section, {})
             continue
 
@@ -384,6 +386,8 @@ def parse_klipper_config_sections(config_text: str) -> tuple[dict[str, dict[str,
         if kv_match:
             key = kv_match.group(1).strip().lower()
             val = kv_match.group(2).strip()
+            if key in sections[current_section] and not in_save_config:
+                warnings.append(f"Duplicate {current_label}.{key}. Using the last value.")
             sections[current_section][key] = (val, current_label)
 
     return sections, warnings
@@ -810,6 +814,31 @@ def import_klipper_config(
             )
 
     # ------------------------------------------------------------------
+    # Kalico can explicitly disable S-curves despite a configured maximum jerk.
+    if printer_sec:
+        enabled = printer_sec.get("scurve_enabled", ("true", ""))[0].lower()
+        for key, target, unit in (
+            ("max_jerk", "kinematics.max_jerk_mm_s3", "mm/s^3"),
+            ("corner_spline_tolerance", "kinematics.corner_spline_tolerance_mm", "mm"),
+        ):
+            if key not in printer_sec:
+                continue
+            raw, label = printer_sec[key]
+            value = _parse_float(raw, f"[printer].{key}", warnings)
+            if value is None:
+                continue
+            if value < 0.0 or (key == "corner_spline_tolerance" and value > 0.5):
+                warnings.append(f"Unsupported [printer].{key}={value}, retaining the base value.")
+                continue
+            if key == "max_jerk":
+                if enabled in ("false", "no", "off", "0"):
+                    value = 0.0
+                elif enabled not in ("true", "yes", "on", "1"):
+                    warnings.append("Unsupported [printer].scurve_enabled, retaining the base jerk limit.")
+                    continue
+            _record_spec_update(target, value, unit=unit, provenance="config_imported",
+                                source_section=label, source_key=key)
+
     # 2. [stepper_x], [stepper_y], [stepper_z]
     # ------------------------------------------------------------------
     bv_list = list(proposed.kinematics.build_volume_mm)
@@ -960,6 +989,7 @@ def import_klipper_config(
     # (I_rms = I_peak / sqrt(2); see kalico klippy/extras/tmc4671.py & foc_motor.py).
     tmc_currents: dict[str, tuple[float, str, str]] = {}
     tmc4671_xy_sections: list[str] = []
+    velocity_i: dict[str, bool] = {}
     for sec_name, sec_items in sections.items():
         m = _TMC_SECTION_RE.match(sec_name)
         if not m:
@@ -970,6 +1000,13 @@ def import_klipper_config(
         is_peak_driver = driver_kind == "tmc4671"
         if is_peak_driver and stepper_target.startswith(("stepper_x", "stepper_y")):
             tmc4671_xy_sections.append(f"[{sec_name}]")
+            if "foc_pid_velocity_i" in sec_items:
+                value = _parse_float(sec_items["foc_pid_velocity_i"][0], f"[{sec_name}].foc_PID_VELOCITY_I", warnings)
+                auto_tune = sec_items.get("tune_motion_pid", ("false", ""))[0].lower()
+                if value is not None and value >= 0 and auto_tune in {"false", "no", "off", "0"}:
+                    velocity_i[stepper_target] = value > 0
+                else:
+                    warnings.append(f"Cannot infer effective velocity I from [{sec_name}]. Check tuning settings.")
         if "run_current" in sec_items:
             raw_i, sec_label = sec_items["run_current"]
             i_val = _parse_float(raw_i, f"[{sec_name}].run_current", warnings)
@@ -1000,6 +1037,85 @@ def import_klipper_config(
             source_key="section",
             note="Detected [tmc4671] closed-loop FOC driver on XY stepper(s).",
         )
+        if velocity_i:
+            complete = ({"stepper_x", "stepper_y"} <= velocity_i.keys()
+                        and len(velocity_i) == len(tmc4671_xy_sections))
+            if not complete or len(set(velocity_i.values())) > 1:
+                warnings.append("Missing or mixed velocity integrators. Assuming zero I for profile selection.")
+            _record_spec_update(
+                "kinematics.servo_vel_integrator", complete and all(velocity_i.values()),
+                unit=None, provenance="config_imported",
+                source_section=", ".join(tmc4671_xy_sections), source_key="foc_PID_VELOCITY_I",
+                note="Assume velocity integration only when all XY drivers explicitly enable it.",
+            )
+
+    # A pair of TMC4671 drivers alone could be independent feedforward.
+    # Require two complete, distinct CoreXY belt pairs before asserting AWD.
+    followers = {name.split(" ", 1)[1]: fields for name, fields in sections.items()
+                 if name.startswith("kalico_follower_stepper ")}
+    pairs = {}
+    independent: list[str] = []
+    unresolved = False
+    for section, fields in sections.items():
+        if not section.startswith("tmc4671_sync "):
+            continue
+        parsed_sections.append(section)
+        mode = fields.get("sync_mode", ("torque_mirror", ""))[0].lower()
+        leader = fields.get("leader", ("", ""))[0].lower()
+        follower = fields.get("follower", ("", ""))[0].lower()
+        linkage = fields.get("follower_stepper", ("", ""))[0].lower()
+        if mode == "feedforward":
+            independent.append(section)
+            if (linkage or {leader, follower} != {"stepper_x", "stepper_y"}
+                    or fields.get("ff_source", ("internal", ""))[0].lower() != "host_table"
+                    or any(name not in sections or f"tmc4671 {name}" not in sections
+                           for name in (leader, follower))):
+                warnings.append(f"Unresolved independent feedforward in [{section}]. Verify XY drivers and ff_source.")
+                unresolved = True
+            continue
+        linked = followers.get(linkage, {})
+        axes = {"stepper_x": ("a", "x", "+"), "stepper_y": ("b", "y", "-")}
+        if (mode not in ("position_equalizer", "torque_mirror")
+                or leader not in axes or leader in pairs or follower != linkage
+                or follower in axes or f"tmc4671 {leader}" not in sections
+                or f"tmc4671 {follower}" not in sections or leader not in sections
+                or linked.get("kinematics", ("", ""))[0].lower() != "corexy"
+                or linked.get("axis", ("", ""))[0].lower() not in axes[leader]):
+            warnings.append(f"Unresolved AWD topology in [{section}]. Verify driver pairs and follower axes.")
+            unresolved = True
+            continue
+        parsed_sections.append(f"kalico_follower_stepper {linkage}")
+        pairs[leader] = (section, mode, fields.get("ff_source", ("internal", ""))[0].lower())
+    if independent:
+        if len(independent) == 1 and not unresolved and not pairs and not followers:
+            for path, value, key in (
+                ("gantry.drive_mode", "2wd", "sync_mode"),
+                ("kinematics.awd_sync_mode", "none", "sync_mode"),
+                ("kinematics.foc_ff_source", "host_table", "ff_source"),
+            ):
+                _record_spec_update(path, value, unit=None, provenance="config_imported",
+                                    source_section=f"[{independent[0]}]", source_key=key,
+                                    note="Independent XY drivers use a shared feedforward loop.")
+        elif len(independent) > 1 or pairs or followers:
+            warnings.append("Unresolved AWD topology. Independent and paired or duplicate loops require review.")
+    elif not unresolved and proposed.architecture == "corexy" and len(pairs) == 2 and len(followers) == 2:
+        labels = ", ".join(f"[{section}]" for section, _, _ in pairs.values())
+        _record_spec_update("gantry.drive_mode", "awd", unit=None, provenance="config_imported",
+                            source_section=labels, source_key="follower_stepper",
+                            note="Two CoreXY belt pairs have matching TMC4671 follower assignments.")
+        for source_key, path, values, allowed in (
+            ("sync_mode", "kinematics.awd_sync_mode", {pair[1] for pair in pairs.values()},
+             {"position_equalizer", "torque_mirror"}),
+            ("ff_source", "kinematics.foc_ff_source", {pair[2] for pair in pairs.values()},
+             {"internal", "host_table"}),
+        ):
+            if len(values) == 1 and values <= allowed:
+                _record_spec_update(path, next(iter(values)), unit=None, provenance="config_imported",
+                                    source_section=labels, source_key=source_key)
+            else:
+                warnings.append(f"Unsupported or conflicting {source_key} in {labels}. Review the base value.")
+    elif followers or pairs or any(key in sections for key in ("stepper_x1", "stepper_y1")):
+        warnings.append("Unresolved AWD topology. Retaining the base drive_mode until both belt pairs are verified.")
 
     x_cur = tmc_currents.get("stepper_x")
     y_cur = tmc_currents.get("stepper_y")
@@ -1200,17 +1316,30 @@ def import_klipper_config(
         axis_objs: dict[str, ConfiguredAxisShaper] = {}
 
         shared_type = shaper_sec.get("shaper_type")
-        shared_freq = shaper_sec.get("shaper_freq")
         shared_damp = shaper_sec.get("damping_ratio")
 
         for ax in ("x", "y"):
             t_entry = shaper_sec.get(f"shaper_type_{ax}") or shared_type
-            f_entry = shaper_sec.get(f"shaper_freq_{ax}") or shared_freq
             d_entry = shaper_sec.get(f"damping_ratio_{ax}") or shared_damp
 
             s_type: str | None = t_entry[0].strip().lower() if t_entry else None
+            # TypedInputSmootherParams prefers smoother_freq over the
+            # SHAPER_CALIBRATE alias shaper_freq for each smoother axis.
+            smoother = s_type is None or s_type.startswith("smooth_")
+            candidates = [f"shaper_freq_{ax}", "shaper_freq"]
+            if smoother:
+                candidates = [f"smoother_freq_{ax}", candidates[0], "smoother_freq", candidates[1]]
+            if s_type is not None and s_type not in _KLIPPER_SHAPER_TO_PRINTSIM:
+                warnings.append(f"Unsupported [input_shaper] type {s_type!r} on {ax.upper()}. Preserved in report only.")
+            if f"smoother_freq_{ax}" in shaper_sec:
+                if not smoother:
+                    warnings.append(f"Ignoring smoother_freq_{ax} for pulse shaper {s_type}.")
+                elif f"shaper_freq_{ax}" in shaper_sec:
+                    warnings.append(f"Both frequency keys set on {ax.upper()}. Kalico uses smoother_freq_{ax}.")
+            freq_key = next((key for key in candidates if key in shaper_sec), "")
+            f_entry = shaper_sec.get(freq_key)
             s_freq: float | None = (
-                _parse_float(f_entry[0], f"[input_shaper].shaper_freq_{ax}", warnings)
+                _parse_float(f_entry[0], f"[input_shaper].{freq_key}", warnings)
                 if f_entry
                 else None
             )
@@ -1248,8 +1377,8 @@ def import_klipper_config(
                         value=s_freq,
                         unit="Hz",
                         provenance="config_imported",
-                        source_section=src_lbl,
-                        source_key=f"shaper_freq_{ax}" if f"shaper_freq_{ax}" in shaper_sec else "shaper_freq",
+                        source_section=f_entry[1],
+                        source_key=freq_key,
                         applied_to_spec=False,
                         note="Configured [input_shaper] frequency (not a measured resonance).",
                     )
@@ -1259,7 +1388,7 @@ def import_klipper_config(
                         value=s_damp,
                         unit=None,
                         provenance="config_imported",
-                        source_section=src_lbl,
+                        source_section=d_entry[1],
                         source_key=f"damping_ratio_{ax}" if f"damping_ratio_{ax}" in shaper_sec else "damping_ratio",
                         applied_to_spec=False,
                         note="Configured [input_shaper] damping ratio.",

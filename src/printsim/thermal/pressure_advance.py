@@ -1508,7 +1508,7 @@ class ExtrusionSegmentTransient:
 class ToolpathPressureTracker:
     """Stateful volume-conserving transient extrusion tracker across consecutive G-code moves.
 
-    Integrates ``du/dt = v_in(t) - v_out(max(u, 0) / C)`` continuously across trapezoidal
+    Integrates ``du/dt = v_in(t) - v_out(max(u, 0) / C)`` across trapezoidal and finite-jerk
     extrusion segments, speed transitions, corners, retractions, primes, travels, and dwells.
 
     Positive ``u`` is elastic + melt filament compression driving pressurized nozzle outflow;
@@ -1521,6 +1521,7 @@ class ToolpathPressureTracker:
         self.model = model
         self.compression_m: float = float(initial_compression_m)
         self.last_nominal_speed_m_s: float = 0.0
+        self._pa_preload_m: float = 0.0
         self.total_commanded_m: float = 0.0
         self.total_nominal_m: float = 0.0
         self.total_outflow_m: float = 0.0
@@ -1583,6 +1584,7 @@ class ToolpathPressureTracker:
         v_in_0: float,
         slope_in: float,
         h: float,
+        jerk: float = 0.0,
     ) -> tuple[float, float]:
         """Return ``(u1_pred, v_out_0)`` for a pressurized exponential step from ``u0 >= 0``."""
         v_out_0, df_dv = self._outflow_and_slope(u0)
@@ -1592,10 +1594,18 @@ class ToolpathPressureTracker:
         x = h / tau
         e_fac = -math.expm1(-x)
         if x < 1e-3:
-            ramp_fac = tau * (0.5 * x * x - (x * x * x) / 6.0 + (x * x * x * x) / 24.0)
+            ramp_fac = h * h * (0.5 - x / 6.0 + x * x / 24.0 - x**3 / 120.0)
         else:
             ramp_fac = tau * (h - tau * e_fac)
         du = (v_in_0 - v_out_0) * tau * e_fac + slope_in * ramp_fac
+        if jerk:
+            # Integral of 0.5*j*t^2 against exp(-(h-t)/tau) on this
+            # locally linear nozzle interval. Avoid subtracting near equals.
+            if x < 0.01:
+                jerk_fac = h**3 * (1.0 / 6.0 - x / 24.0 + x * x / 120.0 - x**3 / 720.0)
+            else:
+                jerk_fac = tau * (0.5 * h * h - ramp_fac)
+            du += jerk * jerk_fac
         return u0 + du, v_out_0
 
     def _integrate_substep(
@@ -1606,22 +1616,35 @@ class ToolpathPressureTracker:
         v_nom_0: float,
         slope_nom: float,
         track_error: bool,
+        jerk: float = 0.0,
     ) -> tuple[float, float, float, float, float, float]:
         """Advance one substep of duration ``h`` (s); returns ``(cmd, nom, out, miss, exc, max_lag)``."""
         if h <= 0.0:
             return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 
         u0 = self.compression_m
-        dl_cmd = v_in_0 * h + 0.5 * slope_in * h * h
-        dl_nom = v_nom_0 * h + 0.5 * slope_nom * h * h
-        v_nom_1 = v_nom_0 + slope_nom * h
+        dl_jerk = jerk * h**3 / 6.0
+        dl_cmd = v_in_0 * h + 0.5 * slope_in * h * h + dl_jerk
+        dl_nom = v_nom_0 * h + 0.5 * slope_nom * h * h + dl_jerk
+        v_nom_1 = v_nom_0 + slope_nom * h + 0.5 * jerk * h * h
 
         if u0 < 0.0:
             # Unpressurized pullback region: check if filament reaches melt contact (u == 0) in (0, h]
-            v_in_end = v_in_0 + slope_in * h
             u_unpress_end = u0 + dl_cmd
             t_hit: float | None = None
-            if abs(slope_in) <= 1e-15:
+            if jerk:
+                # Jerk phases are split at drive velocity zero crossings.
+                # The commanded displacement is monotonic on this interval.
+                if u_unpress_end > 0.0:
+                    lo, hi = 0.0, h
+                    for _ in range(48):
+                        t = 0.5 * (lo + hi)
+                        if u0 + t * (v_in_0 + t * (0.5 * slope_in + t * jerk / 6.0)) < 0.0:
+                            lo = t
+                        else:
+                            hi = t
+                    t_hit = hi
+            elif abs(slope_in) <= 1e-15:
                 if v_in_0 > 0.0 and u_unpress_end > 0.0:
                     t_hit = -u0 / v_in_0
             else:
@@ -1645,22 +1668,23 @@ class ToolpathPressureTracker:
                 return dl_cmd, dl_nom, 0.0, miss, exc, max(abs(v_nom_0), abs(v_nom_1))
 
             # Split at t_hit: [0, t_hit] unpressurized to u=0, then [t_hit, h] pressurized
-            dl_cmd_1 = v_in_0 * t_hit + 0.5 * slope_in * t_hit * t_hit
-            dl_nom_1 = v_nom_0 * t_hit + 0.5 * slope_nom * t_hit * t_hit
-            v_nom_hit = v_nom_0 + slope_nom * t_hit
-            v_in_hit = v_in_0 + slope_in * t_hit
+            dl_cmd_1 = -u0
+            dl_nom_1 = v_nom_0 * t_hit + 0.5 * slope_nom * t_hit**2 + jerk * t_hit**3 / 6.0
+            v_nom_hit = v_nom_0 + slope_nom * t_hit + 0.5 * jerk * t_hit**2
+            v_in_hit = v_in_0 + slope_in * t_hit + 0.5 * jerk * t_hit**2
             self.compression_m = 0.0
             miss1 = exc1 = lag1 = 0.0
             if track_error:
                 miss1, exc1 = self._accumulate_lag_error(-dl_nom_1, -v_nom_0, -v_nom_hit, t_hit)
                 lag1 = max(abs(v_nom_0), abs(v_nom_hit))
             c2, n2, o2, m2, e2, l2 = self._integrate_substep(
-                h - t_hit, v_in_hit, slope_in, v_nom_hit, slope_nom, track_error
+                h - t_hit, v_in_hit, slope_in + jerk * t_hit, v_nom_hit,
+                slope_nom + jerk * t_hit, track_error, jerk,
             )
             return dl_cmd_1 + c2, dl_nom_1 + n2, o2, miss1 + m2, exc1 + e2, max(lag1, l2)
 
         # Pressurized region (u0 >= 0)
-        u1_pred, v_out_0 = self._exp_step_delta(u0, v_in_0, slope_in, h)
+        u1_pred, v_out_0 = self._exp_step_delta(u0, v_in_0, slope_in, h, jerk)
 
         if u1_pred < 0.0:
             if u0 <= 1e-15:
@@ -1675,13 +1699,13 @@ class ToolpathPressureTracker:
             lo, hi = 0.0, h
             for _ in range(10):
                 mid = 0.5 * (lo + hi)
-                u_mid, _ = self._exp_step_delta(u0, v_in_0, slope_in, mid)
+                u_mid, _ = self._exp_step_delta(u0, v_in_0, slope_in, mid, jerk)
                 if u_mid > 0.0:
                     lo = mid
                 else:
                     hi = mid
             t_zero = 0.5 * (lo + hi)
-            dl_cmd_1 = v_in_0 * t_zero + 0.5 * slope_in * t_zero * t_zero
+            dl_cmd_1 = v_in_0 * t_zero + 0.5 * slope_in * t_zero**2 + jerk * t_zero**3 / 6.0
             dl_cmd_2 = dl_cmd - dl_cmd_1
             # On [0, t_zero], u drops from u0 to 0; outflow is exact conservation residual
             dl_out_1 = dl_cmd_1 + u0
@@ -1693,8 +1717,8 @@ class ToolpathPressureTracker:
                 self.compression_m = dl_cmd_2
             if not track_error:
                 return dl_cmd, dl_nom, dl_out_1, 0.0, 0.0, 0.0
-            v_nom_z = v_nom_0 + slope_nom * t_zero
-            dl_nom_1 = v_nom_0 * t_zero + 0.5 * slope_nom * t_zero * t_zero
+            v_nom_z = v_nom_0 + slope_nom * t_zero + 0.5 * jerk * t_zero**2
+            dl_nom_1 = v_nom_0 * t_zero + 0.5 * slope_nom * t_zero**2 + jerk * t_zero**3 / 6.0
             dl_nom_2 = dl_nom - dl_nom_1
             miss1, exc1 = self._accumulate_lag_error(
                 dl_out_1 - dl_nom_1, v_out_0 - v_nom_0, -v_nom_z, t_zero
@@ -1947,7 +1971,7 @@ class ToolpathPressureTracker:
                 x = h / tau
                 e_fac = -_expm1(-x)
                 if x < 1e-3:
-                    ramp_fac = tau * (0.5 * x * x - (x * x * x) / 6.0 + (x * x * x * x) / 24.0)
+                    ramp_fac = h * h * (0.5 - x / 6.0 + x * x / 24.0 - x**3 / 120.0)
                 else:
                     ramp_fac = tau * (h - tau * e_fac)
                 u1 = u + (vi0 - v_out_u) * tau * e_fac + slope_in * ramp_fac
@@ -2034,6 +2058,61 @@ class ToolpathPressureTracker:
         self._cached_slope = sl_u
         return cmd_tot, nom_tot, out_tot, miss_tot, exc_tot, lag_max
 
+    def _integrate_jerk_phase(
+        self, duration_s: float, v0: float, a0: float, jerk: float, k_pa: float,
+    ) -> tuple[float, float, float, float, float, float]:
+        """Integrate one cubic filament displacement and its linear PA correction."""
+        drive_v = v0 + k_pa * a0
+        drive_a = a0 + k_pa * jerk
+        # Split where the drive reverses so contact and pullback crossings
+        # within a substep can be located on a monotonic displacement curve.
+        stops = [duration_s]
+        disc = drive_a * drive_a - 2.0 * jerk * drive_v
+        if disc > 0.0:
+            q = -drive_a - math.copysign(math.sqrt(disc), drive_a)
+            stops.extend(t for t in (q / jerk, 2.0 * drive_v / q) if 0.0 < t < duration_s)
+            stops.sort()
+        step_s = min(0.002, max(0.0005, 0.125 * self._tau_ref_s))
+        t = cmd = nom = out = miss = exc = lag = 0.0
+        for stop in stops:
+            while t < stop:
+                end = min(stop, t + step_s)
+                v = v0 + t * (a0 + 0.5 * jerk * t)
+                a = a0 + jerk * t
+                c, n, o, m, e, peak = self._integrate_substep(
+                    end - t, v + k_pa * a, a + k_pa * jerk, v, a,
+                    track_error=True, jerk=jerk,
+                )
+                cmd += c
+                nom += n
+                out += o
+                miss += m
+                exc += e
+                lag = max(lag, peak)
+                t = end
+        return cmd, nom, out, miss, exc, lag
+
+    @staticmethod
+    def _append_speed_ramp(
+        phases: list[tuple[float, float, float, float]],
+        duration: float, t_jerk: float, v0: float, v1: float,
+    ) -> None:
+        """Append (duration, start speed, acceleration, jerk) in filament SI units."""
+        if duration <= 1e-12:
+            return
+        if not 0.0 <= t_jerk <= 0.5 * duration:
+            raise ValueError("Jerk phases must fit within the speed ramp")
+        a = (v1 - v0) / (duration - t_jerk)
+        if not t_jerk or not a:
+            phases.append((duration, v0, a, 0.0))
+            return
+        j = a / t_jerk
+        half_dv = 0.5 * a * t_jerk
+        phases.append((t_jerk, v0, 0.0, j))
+        if duration > 2.0 * t_jerk:
+            phases.append((duration - 2.0 * t_jerk, v0 + half_dv, a, 0.0))
+        phases.append((t_jerk, v1 - half_dv, a, -j))
+
     def advance_extrusion_segment(
         self,
         t_acc_s: float,
@@ -2045,21 +2124,37 @@ class ToolpathPressureTracker:
         accel_m_s2: float,
         extrude_ratio: float,
         pressure_advance_s: float = 0.0,
+        *,
+        t_jerk_acc_s: float = 0.0,
+        t_jerk_dec_s: float = 0.0,
+        blend_half_s: float = 0.0,
+        blend_entry_ratio: float = 0.0,
     ) -> ExtrusionSegmentTransient:
-        """Advance pressure state across one trapezoidal XY extrusion segment (strict SI)."""
+        """Advance across a preceding C² blend, then the trimmed straight leg.
+
+        The planner's ramp times and end speeds determine the actual filament
+        acceleration. The supplied accel_m_s2 is the nominal machine limit.
+        """
         k_pa = max(float(pressure_advance_s), 0.0)
         r_e = max(float(extrude_ratio), 0.0)
         v_nom_entry = r_e * v_entry_m_s
         v_nom_peak = r_e * v_peak_m_s
         v_nom_exit = r_e * v_exit_m_s
-        a_nom = r_e * accel_m_s2
+        first_speed = blend_entry_ratio * v_entry_m_s if blend_half_s else v_nom_entry
+        phases: list[tuple[float, float, float, float]] = []
+        # Two symmetric cubics consume trim * (incoming + outgoing E ratios).
+        self._append_speed_ramp(phases, 2.0 * blend_half_s, blend_half_s, first_speed, v_nom_entry)
+        self._append_speed_ramp(phases, t_acc_s, t_jerk_acc_s, v_nom_entry, v_nom_peak)
+        if t_flat_s > 1e-12:
+            phases.append((t_flat_s, v_nom_peak, 0.0, 0.0))
+        self._append_speed_ramp(phases, t_dec_s, t_jerk_dec_s, v_nom_peak, v_nom_exit)
 
         seg_cmd = seg_nom = seg_out = seg_miss = seg_exc = seg_lag = 0.0
         seg_max_u = max(self.compression_m, 0.0)
 
-        # Exact PA distributional impulse at any step discontinuity in nominal filament speed
-        if k_pa > 0.0 and abs(v_nom_entry - self.last_nominal_speed_m_s) > 1e-12:
-            du_imp = k_pa * (v_nom_entry - self.last_nominal_speed_m_s)
+        # Carry the actual preload, including when inline PA changes at a junction.
+        du_imp = k_pa * first_speed - self._pa_preload_m
+        if du_imp:
             self.compression_m += du_imp
             seg_cmd += du_imp
             if self.compression_m > self.max_compression_m:
@@ -2067,20 +2162,13 @@ class ToolpathPressureTracker:
             if self.compression_m > seg_max_u:
                 seg_max_u = self.compression_m
 
-        phases = []
-        if t_acc_s > 1e-12:
-            s_acc = (v_nom_peak - v_nom_entry) / t_acc_s if a_nom <= 0.0 else a_nom
-            phases.append((t_acc_s, v_nom_entry + k_pa * s_acc, s_acc, v_nom_entry, s_acc))
-        if t_flat_s > 1e-12:
-            phases.append((t_flat_s, v_nom_peak, 0.0, v_nom_peak, 0.0))
-        if t_dec_s > 1e-12:
-            s_dec = (v_nom_exit - v_nom_peak) / t_dec_s if a_nom <= 0.0 else -a_nom
-            phases.append((t_dec_s, v_nom_peak + k_pa * s_dec, s_dec, v_nom_peak, s_dec))
-
-        for dt_p, v_in_0, s_in, v_nom_0, s_nom in phases:
-            c_p, n_p, o_p, m_p, e_p, l_p = self._integrate_linear_phase(
-                dt_p, v_in_0, s_in, v_nom_0, s_nom, track_error=True
-            )
+        for dt_p, v, a, jerk in phases:
+            if jerk:
+                c_p, n_p, o_p, m_p, e_p, l_p = self._integrate_jerk_phase(dt_p, v, a, jerk, k_pa)
+            else:
+                c_p, n_p, o_p, m_p, e_p, l_p = self._integrate_linear_phase(
+                    dt_p, v + k_pa * a, a, v, a, track_error=True
+                )
             seg_cmd += c_p
             seg_nom += n_p
             seg_out += o_p
@@ -2092,6 +2180,7 @@ class ToolpathPressureTracker:
                 seg_max_u = self.compression_m
 
         self.last_nominal_speed_m_s = v_nom_exit
+        self._pa_preload_m = k_pa * v_nom_exit
         self.total_commanded_m += seg_cmd
         self.total_nominal_m += seg_nom
         self.total_outflow_m += seg_out
@@ -2119,15 +2208,13 @@ class ToolpathPressureTracker:
         pressure_advance_s: float = 0.0,
     ) -> ExtrusionSegmentTransient:
         """Advance pressure state across travel, dwell, or pure E retract/prime move (strict SI)."""
-        k_pa = max(float(pressure_advance_s), 0.0)
         seg_cmd = seg_out = 0.0
         seg_max_u = max(self.compression_m, 0.0)
 
         # Relieve any trailing PA pre-load if previous move exited with nonzero extrusion speed
-        if k_pa > 0.0 and abs(self.last_nominal_speed_m_s) > 1e-12:
-            du_imp = -k_pa * self.last_nominal_speed_m_s
-            self.compression_m += du_imp
-            seg_cmd += du_imp
+        self.compression_m -= self._pa_preload_m
+        seg_cmd -= self._pa_preload_m
+        self._pa_preload_m = 0.0
         self.last_nominal_speed_m_s = 0.0
 
         if dt_s > 1e-12:
@@ -2164,11 +2251,9 @@ class ToolpathPressureTracker:
 
     def finish(self, pressure_advance_s: float = 0.0) -> None:
         """Close any trailing PA velocity step so total commanded volume equals nominal G-code E."""
-        k_pa = max(float(pressure_advance_s), 0.0)
-        if k_pa > 0.0 and abs(self.last_nominal_speed_m_s) > 1e-12:
-            du_imp = -k_pa * self.last_nominal_speed_m_s
-            self.compression_m += du_imp
-            self.total_commanded_m += du_imp
+        self.compression_m -= self._pa_preload_m
+        self.total_commanded_m -= self._pa_preload_m
+        self._pa_preload_m = 0.0
         self.last_nominal_speed_m_s = 0.0
 
 

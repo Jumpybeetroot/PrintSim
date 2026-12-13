@@ -180,6 +180,7 @@ def compute_cad_assets_digest(assets_root: Path | None = None) -> str:
 def _normalize_numerical_settings(
     *,
     toolhead_rel_pos: tuple[float, float, float] | list[float] = _DEFAULT_TOOLHEAD_REL_POS,
+    position_ref: str = "gantry",
     panel_mesh_n: int = _DEFAULT_PANEL_MESH_N,
     bed_mesh_n: int = _DEFAULT_BED_MESH_N,
     include_advanced_analysis: bool = _DEFAULT_INCLUDE_ADVANCED_ANALYSIS,
@@ -194,6 +195,7 @@ def _normalize_numerical_settings(
         raise ValueError(f"toolhead_rel_pos must have 3 elements, got {toolhead_rel_pos!r}")
     settings: dict[str, Any] = {
         "toolhead_rel_pos": [round(float(c), 6) for c in toolhead_rel_pos],
+        "position_ref": position_ref,
         "panel_mesh_n": int(panel_mesh_n),
         "bed_mesh_n": int(bed_mesh_n),
         "include_advanced_analysis": bool(include_advanced_analysis),
@@ -314,6 +316,7 @@ def build_run_manifest(
     gcode_text: str | None = None,
     include_gcode: bool | None = None,
     toolhead_rel_pos: tuple[float, float, float] | list[float] = _DEFAULT_TOOLHEAD_REL_POS,
+    position_ref: str = "gantry",
     panel_mesh_n: int = _DEFAULT_PANEL_MESH_N,
     bed_mesh_n: int = _DEFAULT_BED_MESH_N,
     include_advanced_analysis: bool = _DEFAULT_INCLUDE_ADVANCED_ANALYSIS,
@@ -339,6 +342,7 @@ def build_run_manifest(
     gcode_sha = compute_gcode_digest(gcode_text)
     numerical = _normalize_numerical_settings(
         toolhead_rel_pos=toolhead_rel_pos,
+        position_ref=position_ref,
         panel_mesh_n=panel_mesh_n,
         bed_mesh_n=bed_mesh_n,
         include_advanced_analysis=include_advanced_analysis,
@@ -469,6 +473,7 @@ def replay_from_manifest(
     eval_kwargs: dict[str, Any] = {
         "gcode_text": resolved_gcode,
         "toolhead_rel_pos": rel_pos,
+        "position_ref": ns.get("position_ref", "gantry"),
         "filament_id": m.filament_id,
         "panel_mesh_n": int(ns.get("panel_mesh_n", _DEFAULT_PANEL_MESH_N)),
         "bed_mesh_n": int(ns.get("bed_mesh_n", _DEFAULT_BED_MESH_N)),

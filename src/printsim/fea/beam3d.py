@@ -517,20 +517,29 @@ def _superelement_rigid_scale(
     return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_frame else 1.0
 
 
-def _assembly_fingerprint(assembly: AssemblyModel) -> tuple[int, ...]:
-    rf, rg, rt, rb = _isolation_flags(assembly)
+def _assembly_fingerprint(assembly: AssemblyModel) -> tuple:
+    """Snapshot the physical inputs to K, M and gravity, including in-place edits."""
     return (
-        id(assembly.nodes),
-        len(assembly.nodes),
-        id(assembly.members),
-        len(assembly.members),
-        len(assembly.shell_elements),
-        len(assembly.fastener_springs),
-        len(getattr(assembly, "superelements", ())),
-        int(rf),
-        int(rg),
-        int(rt),
-        int(rb),
+        _isolation_flags(assembly),
+        tuple((n.id, tuple(n.position_m), n.fixed, n.pinned, n.lumped_mass_kg,
+               node_rotational_inertia_xyz(n, assembly)) for n in assembly.nodes),
+        tuple((m.id, m.start_id, m.end_id, m.role, m.is_truss,
+               m.material.youngs_modulus_pa, m.material.effective_shear_modulus_pa,
+               m.material.density_kg_m3, m.profile.area_m2, m.profile.iy_m4,
+               m.profile.iz_m4, m.profile.j_m4, beam_shear_coefficients(m))
+              for m in assembly.members),
+        tuple((s.node_ids, s.material.youngs_modulus_pa, s.material.poisson_ratio,
+               s.thickness_m, s.areal_mass_kg_m2, s.d_bend_nm, s.e_mem_h_n_m,
+               s.g_transverse_h_n_m) for s in assembly.shell_elements),
+        tuple((s.shell_node_id, s.frame_node_id, s.bay, s.k_shear_n_m,
+               s.k_normal_n_m, s.k_rot_nm_rad, tuple(s.normal_vec), tuple(s.offset_m),
+               None if s.k_diag_6dof is None else tuple(s.k_diag_6dof),
+               None if s.offset_frame_m is None else tuple(s.offset_frame_m))
+              for s in assembly.fastener_springs),
+        tuple((se.id, se.category, se.port_node_ids, se.n_internal_modes,
+               tuple(None if a is None else (a.shape, a.dtype, a.tobytes())
+                     for a in (se.K_cb, se.M_cb, se.port_coords_cad_m)))
+              for se in assembly.superelements),
     )
 
 

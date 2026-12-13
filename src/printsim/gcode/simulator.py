@@ -900,6 +900,7 @@ def simulate_gcode(
     t_accs = np.zeros(n, dtype=float)
     t_flats = np.zeros(n, dtype=float)
     t_decs = np.zeros(n, dtype=float)
+    jerk_times = np.zeros((n, 2), dtype=float) if max_jerk > 0.0 else None
     d_accs = np.zeros(n, dtype=float)
     d_flats = np.zeros(n, dtype=float)
     d_decs = np.zeros(n, dtype=float)
@@ -924,9 +925,11 @@ def simulate_gcode(
                     float(junction_v[i + 1]),
                     float(accels[i]),
                     max_jerk,
+                    minimum_cruise_ratio=minimum_cruise_ratio,
                 )
                 t_a = 2.0 * tj_a + ta_a
                 t_d = 2.0 * tj_d + ta_d
+                jerk_times[i] = (tj_a, tj_d)
                 d_a = 0.5 * (float(junction_v[i]) + v_p) * t_a
                 d_d = 0.5 * (v_p + float(junction_v[i + 1])) * t_d
                 d_f = max(leg_len - d_a - d_d, 0.0)
@@ -941,7 +944,9 @@ def simulate_gcode(
                 )
                 t_leg = t_a + t_f + t_d
             t_accs[i] = t_a
-            t_flats[i] = t_f + blend_t
+            # The preceding two-cubic blend has its own speed and extrusion
+            # ratio transition. Only the trimmed leg cruises at the peak.
+            t_flats[i] = t_f
             t_decs[i] = t_d
             d_accs[i] = d_a
             d_flats[i] = d_f
@@ -1098,6 +1103,7 @@ def simulate_gcode(
         if pa_tracker is not None and pa_model is not None:
             if is_xy_ext:
                 extrude_ratio = float(m.extrude_mm) / float(lengths[i])
+                blend = corner_blends[i] if corner_blends is not None else None
                 pa_seg = pa_tracker.advance_extrusion_segment(
                     t_acc_s=float(t_accs[i]),
                     t_flat_s=float(t_flats[i]),
@@ -1108,6 +1114,12 @@ def simulate_gcode(
                     accel_m_s2=float(accels[i]) * 1e-3,
                     extrude_ratio=extrude_ratio,
                     pressure_advance_s=active_pa_s,
+                    t_jerk_acc_s=float(jerk_times[i, 0]) if jerk_times is not None else 0.0,
+                    t_jerk_dec_s=float(jerk_times[i, 1]) if jerk_times is not None else 0.0,
+                    blend_half_s=blend.t_half_s if blend is not None else 0.0,
+                    blend_entry_ratio=(
+                        moves[i - 1].extrude_mm / lengths[i - 1] if blend is not None else 0.0
+                    ),
                 )
                 seg_pa_dep_mm3 = pa_seg.outflow_m * fil_area_m2 * 1e9
                 seg_pa_err_mm3 = (pa_seg.outflow_m - pa_seg.nominal_m) * fil_area_m2 * 1e9

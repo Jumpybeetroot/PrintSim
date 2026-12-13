@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -179,6 +180,7 @@ class InputShaperRecommendation:
     moving_mass_kg: float = 0.0
     damping_ratio: float = 0.0
     drive_second_mode: tuple[float, float] | None = None
+    locked_rotor_stiffness_n_m: float = 0.0
     damping_breakdown: dict[str, Any] = field(default_factory=dict)
 
 
@@ -285,6 +287,20 @@ class ModalResult:
 def _shaper_dict(s: InputShaperRecommendation) -> dict:
     return {
         "axis": s.axis,
+        "axis_model": {
+            "version": 1,
+            "mass_basis": "axis_moving_mass",
+            "moving_mass_kg": s.moving_mass_kg,
+            "damping_ratio": s.damping_ratio,
+            "motor_compliance_included": False,
+            "locked_rotor_stiffness_n_m": s.locked_rotor_stiffness_n_m,
+            "locked_rotor_frequency_hz": (
+                math.sqrt(s.locked_rotor_stiffness_n_m / s.moving_mass_kg) / math.tau
+                if s.moving_mass_kg > 0.0 else None
+            ),
+            "current_basis": "rated_and_run_rms_torque_constant_peak",
+            "foc_peak_ceiling_a": 3.5,
+        },
         "effective_freq_hz": round(s.effective_freq_hz, 2),
         "structural_freq_hz": round(s.structural_freq_hz, 2),
         "belt_freq_hz": round(s.belt_freq_hz, 2),
@@ -1445,6 +1461,9 @@ def _recommend_shaper(
         compliance_share_pct=shares_pct,
         primary_bottleneck=primary_bn,
         moving_mass_kg=m_eff,
+        # Static carriage compliance with motor shafts fixed, after any
+        # nonlinear belt correction. A weighted modal frequency is not a spring.
+        locked_rotor_stiffness_n_m=1.0 / (c_struct + 1.0 / k_belt_eff + 1.0 / k_bracket_eff),
         damping_ratio=zeta_fit,
         drive_second_mode=drive_second_mode,
         damping_breakdown=damping_breakdown,

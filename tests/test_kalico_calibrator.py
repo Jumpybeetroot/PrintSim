@@ -346,3 +346,50 @@ def test_kalico_calibrator_does_not_eagerly_import_scipy() -> None:
         assert not stripped.startswith("import scipy")
         assert not stripped.startswith("from scipy")
     assert "printsim.engine.kalico_calibrator" in sys.modules
+
+
+def test_constant_current_on_one_way_travel_cannot_calibrate_drag() -> None:
+    spec = PrinterSpec.from_yaml(_EXAMPLES_DIR / "corexy_awd_300.yaml")
+    data = "t,x,y,vx,vy,iq_meas_ma,iq_ff_ma,iq_resid_ma,motor_id\n"
+    data += "".join(f"{i * .01},{i},0,100,0,350,0,350,stepper_x\n" for i in range(30))
+    report = calibrate_printer_from_kalico(spec, iq_csv_text=data)
+    reading = report.iq_trace
+    assert reading.axes["X"].r_squared_ratio == 0
+    assert reading.axes["X"].insufficient_evidence
+    assert reading.mean_coulomb_friction_n is None
+    assert reading.effective_rotor_inertia_kg_m2 is None
+    assert reading.recommended_ff_accel_ma_per_m_s2 is None
+    assert not report.changes
+    assert any("insufficient evidence" in note for note in report.compliance_notes)
+    json.dumps(report.to_dict(), allow_nan=False)
+
+
+@pytest.mark.parametrize("case", ["rank", "noise", "constant_speed", "constant_accel"])
+def test_unidentifiable_excitation_cannot_supply_overrides(case: str) -> None:
+    spec = PrinterSpec.from_yaml(_EXAMPLES_DIR / "corexy_awd_300.yaml")
+    data = "t,vx,vy,ax,ay,iq_meas_ma,motor_id\n"
+    rng = np.random.default_rng(1701)
+    for index in range(100):
+        v = 150 if case == "constant_speed" else 50 + index
+        v *= (-1) ** index
+        a = v * 20 if case == "rank" else (0 if case == "constant_accel" else rng.uniform(-500, 500))
+        data += f"{index * .01},{v},0,{a},0,{rng.normal(0, 30)},stepper_x\n"
+    fit = parse_tmc4671_iq_csv(data, spec)
+    assert fit.axes["X"].insufficient_evidence
+    assert fit.mean_coulomb_friction_n is None
+    assert fit.recommended_ff_accel_ma_per_m_s2 is None
+
+
+def test_a_good_fit_cannot_resolve_friction_below_the_noise_floor() -> None:
+    spec = PrinterSpec.from_yaml(_EXAMPLES_DIR / "corexy_awd_300.yaml")
+    rng = np.random.default_rng(17)
+    data = "t,vx,vy,ax,ay,iq_meas_ma,motor_id\n"
+    for index in range(100):
+        v = (50 + index) * (-1) ** index
+        a = rng.uniform(-10000, 10000)
+        # Current contains an inertial response and noise but no Coulomb drag.
+        data += f"{index * .01},{v},0,{a},0,{0.1 * a + rng.normal(0, 2)},stepper_x\n"
+    fit = parse_tmc4671_iq_csv(data, spec)
+    assert fit.axes["X"].r_squared_ratio > .99
+    assert fit.mean_coulomb_friction_n is None
+    assert fit.recommended_ff_accel_ma_per_m_s2 is not None

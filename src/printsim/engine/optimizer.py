@@ -74,6 +74,7 @@ class OptimizationResult:
             "improvement_delta": round(self.improvement_delta, 2) if self.improvement_delta is not None else None,
             "best_spec": self.best_spec.model_dump(mode="json") if self.best_spec else None,
             "best_report": self.best_report.to_dict(include_toolpath_segments=False) if self.best_report else None,
+            "top_candidates_evaluation": "screening (2x2 panels, advanced analysis off)",
             "top_candidates": [
                 {
                     "iteration": c.iteration,
@@ -393,7 +394,15 @@ def optimize_design(
         if progress_cb is not None:
             progress_cb(it, iterations, f"Iteration {it}/{iterations} (best {best_obj:.1f})")
 
+    # Rank the shortlist and baseline using the same settings as the returned report.
+    best_spec = copy.deepcopy(base_spec)
     best_report = evaluate_printer(best_spec)
+    base_obj = best_obj = _score_objective(best_report, objective)
+    for candidate in sorted(history[1:], key=lambda c: c.objective_value, reverse=True)[:3]:
+        report = evaluate_printer(candidate.spec)
+        score = _score_objective(report, objective)
+        if score > best_obj:
+            best_spec, best_report, best_obj = candidate.spec, report, score
     return OptimizationResult(
         objective=objective,
         iterations=iterations,

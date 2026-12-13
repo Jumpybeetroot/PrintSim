@@ -23,6 +23,28 @@ The belt and motor review checks supported-span gravity sag, local pulley tooth 
 
 ---
 
+The [controller research workflow](firmware_research.md) combines the [25 kHz drive](physics/firmware_drive.md), [nonlinear span model](physics/firmware_mechanics.md), [table predictors](firmware_control.md) and [slicer metrology](firmware_print.md). The independent locked-rotor ringdown fit supplies a run-local sensitivity input. The machine catalog and confidence scores stay unchanged.
+
+See the [effect decomposition and time fit](firmware_research.md#reading-the-evidence) for matched controller comparisons and a bounded fractional delay estimate. Material histories use the [signed volume balance](firmware_print.md).
+
+The [friction predictor](firmware_control.md#rail-friction-and-reversals) solves for drag at the predicted midpoint velocity. [Filament timing](firmware_print.md#synchronize-filament-timing-to-shaped-motion) preserves signed E per move and bounds the peak deposition rate.
+
+The [rail force observer](firmware_control.md#measurements-and-force-balance) estimates opposing force from motor current and encoder displacement over matched triangular integration windows.
+
+During acceleration the [compliant belt approximation](firmware_control.md#estimating-drag-during-acceleration) uses weighted current and encoder samples to separate rotor and carriage inertia.
+
+The [joint belt predictor](firmware_control.md#joint-belt-preview) solves for XY correction under belt limits. The pressure schedule uses completed shaped intervals and conserves signed extrusion per segment.
+
+The [contour goal](firmware_control.md#contour-constrained-goal) constrains signed distance along the shaped tangent using two nominal chords.
+
+The [withdrawal rule](firmware_control.md#withdrawal-rule) checks signed disagreement with the active force, allowing for payload uncertainty before changing the rate of return to nominal.
+
+The [paired CoreXY feedback model](physics/03_kinematics_mechatronics_components.md#paired-corexy-feedback) couples four rotors, winding dynamics, encoder feedback and axis loads to two compiled Kalico targets. See the [firmware lab guide](KLIPPER_KALICO_SIL_AGENT_GUIDE.md#paired-kalico-firmware-lab) for experiments.
+
+Optional [DC link and path metrology](physics/03_kinematics_mechatronics_components.md#shared-dc-link-and-contour-metrology) account for regeneration across all four motors and separate synchronous XY error from spatial path deviation. The new sign, shape and energy checks use synthetic parameters. No machine-specific calibration is implied.
+
+The [advanced paired model](physics/03_kinematics_mechatronics_components.md#advanced-paired-motor-and-frame-model) adds two-way frame reactions, d/q power flow, temperature feedback and repeated-job thermal estimates.
+
 ## Consolidated Audit Triage — Confirmed Critical Bugs (15) — All Fixed & Verified
 
 Every critical finding below was verified mathematically and numerically (via patch tests, central finite differences, closed-form Roark/Timoshenko/Leissa comparisons, or datasheet checks), and **all 15 critical issues plus all 5 moderate issue groups have been fixed and locked down with regression tests** (`tests/test_audit_fixes_*.py`, `258 passed`).

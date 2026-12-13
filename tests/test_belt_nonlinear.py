@@ -9,6 +9,7 @@ import time
 
 import numpy as np
 import pytest
+from _timing import time_budget
 
 from printsim.fea.belt_nonlinear import (
     _SIN_DF_PHI_STAR,
@@ -406,7 +407,8 @@ def test_fast_solver_runtime_budget_and_pyodide_lean_imports() -> None:
         assert res.runtime_ms > 0.0
 
     median_ms = float(np.median(times_ms))
-    assert median_ms < 25.0, f"Fast HB solver median runtime {median_ms:.2f} ms exceeded 25 ms budget"
+    budget_ms = time_budget(local=25.0, shared=125.0)
+    assert median_ms < budget_ms, f"Fast HB solver median runtime {median_ms:.2f} ms exceeded {budget_ms:g} ms budget"
 
     # Pyodide WASM boot hygiene: importing & running fast solver must NOT load scipy.integrate/signal/etc.
     probe = (

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2 = 75.0
+DEFAULT_CORNER_SPLINE_JERK_TIME_S = 0.002
 
 
 @dataclass
@@ -137,11 +138,14 @@ def scurve_segment_timing(
     v1: float,
     accel: float,
     max_jerk: float,
+    minimum_cruise_ratio: float = 0.0,
 ) -> tuple[float, float, float, float, float, float, float]:
     """Return ``(tj_acc, ta_acc, t_flat, tj_dec, ta_dec, v_peak, total_t)``."""
     if dist <= 1e-12 or accel <= 1e-12:
         return 0.0, 0.0, 0.0, 0.0, 0.0, max(v0, v1), 0.0
-    v_pk = scurve_solve_peak_v(dist, v0, v_cruise, v1, accel, max_jerk)
+    # Reserve the requested distance for cruise, subject to entry/exit speeds.
+    ramp_budget = dist * (1.0 - min(0.95, max(0.0, minimum_cruise_ratio)))
+    v_pk = scurve_solve_peak_v(ramp_budget, v0, v_cruise, v1, accel, max_jerk)
     tj_acc, ta_acc, _ = scurve_ramp_params(v0, v_pk, accel, max_jerk)
     tj_dec, ta_dec, _ = scurve_ramp_params(v_pk, v1, accel, max_jerk)
     d_acc = 0.5 * (v0 + v_pk) * (2.0 * tj_acc + ta_acc)
@@ -258,34 +262,44 @@ def plan_moves(moves: list, kin) -> MovePlan:
             accel_j=accel_j,
             scv=scv,
         )
+        junction_v[i] = v_scv
+        if spline_tol <= 0.0:
+            continue
+        assert leg_trim_start is not None and leg_trim_end is not None
+        # Match Kalico Move.calc_junction, including the default 1 mm/s
+        # instantaneous change of extrusion velocity across a width change.
+        r1 = moves[i - 1].extrude_mm / lengths[i - 1]
+        r2 = moves[i].extrude_mm / lengths[i]
+        v_e = 1.0 / abs(r2 - r1) if r2 != r1 else math.inf
+        junction_v[i] = min(v_scv, v_e)
+        sin_h = math.sqrt(max(0.5 * (1.0 - cos_turn), 0.0))
         if (
-            spline_tol > 0.0
-            and 1.0 <= ang_deg <= 170.0
-            and abs(float(dirs[i - 1, 2])) <= 1e-6
-            and abs(float(dirs[i, 2])) <= 1e-6
-            and bool(getattr(moves[i - 1], "is_extrusion", False))
-            == bool(getattr(moves[i], "is_extrusion", False))
+            not 1e-4 < sin_h < 0.9961947
+            or abs(dirs[i - 1, 2]) > 0.05
+            or abs(dirs[i, 2]) > 0.05
+            or not (r1 == r2 == 0.0 or (r1 > 0.0 and r2 > 0.0))
         ):
-            sin_h = math.sqrt(max(0.5 * (1.0 - cos_turn), 1e-12))
-            trim_i = min(
-                0.45 * min(float(lengths[i - 1]), float(lengths[i])),
-                3.0 * spline_tol / sin_h,
-            )
-            j_corner = max_jerk if max_jerk > 0.0 else (accel_j / 0.0005)
-            v_a = math.sqrt(max(accel_j * trim_i / (2.0 * sin_h), 0.0))
-            v_j = (max(j_corner * trim_i * trim_i / (2.0 * sin_h), 0.0)) ** (1.0 / 3.0)
-            v_spline_cap = min(v_a, v_j)
-            v_c = min(float(v_targets[i - 1]), float(v_targets[i]), max(v_scv, v_spline_cap))
-            # Respect peak acceleration and jerk bounds on the C^2 blend
-            v_c = min(v_c, v_spline_cap)
-            junction_v[i] = v_c
-            blend_trims[i] = trim_i
-            blend_sin_half[i] = sin_h
-            assert leg_trim_start is not None and leg_trim_end is not None
-            leg_trim_end[i - 1] = trim_i
-            leg_trim_start[i] = trim_i
-        else:
-            junction_v[i] = v_scv
+            continue
+        prev_leg = lengths[i - 1] - leg_trim_start[i - 1]
+        trim_i = min(
+            0.45 * min(lengths[i - 1], lengths[i]),
+            prev_leg - 0.05 * lengths[i - 1],
+            3.0 * spline_tol / sin_h,
+        )
+        if trim_i < 1e-4:
+            continue
+        j_corner = max_jerk if max_jerk > 0.0 else accel_j / DEFAULT_CORNER_SPLINE_JERK_TIME_S
+        v_a = math.sqrt(accel_j * trim_i / (2.0 * sin_h))
+        v_j = (j_corner * trim_i * trim_i / (2.0 * sin_h)) ** (1.0 / 3.0)
+        v_reach = scurve_max_end_v(junction_v[i - 1], accels[i - 1], max_jerk, prev_leg - trim_i)
+        v_c = min(v_targets[i - 1], v_targets[i], v_e, v_reach, v_a, v_j)
+        if v_c <= 1.0:
+            continue
+        junction_v[i] = v_c
+        blend_trims[i] = trim_i
+        blend_sin_half[i] = sin_h
+        leg_trim_end[i - 1] = trim_i
+        leg_trim_start[i] = trim_i
 
     # Backward + forward lookahead pass using effective straight-leg length & optional finite jerk
     for i in range(n - 1, 0, -1):

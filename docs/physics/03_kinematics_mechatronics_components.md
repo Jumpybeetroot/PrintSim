@@ -89,6 +89,67 @@ $$\frac1{k_{drive}} = \frac1{k_{cord}} + \frac1{k_{mesh}} + \frac1{k_{idler}} + 
 
 ---
 
+### Sampled feedback experiments
+
+The [research campaign](../firmware_research.md) uses the [sampled drive equations](firmware_drive.md) and [span force model](firmware_mechanics.md) with the same compiled board boundary. Position and current observations reach the controller through the simulated register reads. [Host prediction](../firmware_control.md) uses the shaped plan. [Print scoring](../firmware_print.md) consumes the completed path without feeding simulated errors back into the captured plan.
+
+The [matched experiments](../firmware_research.md#five-parallel-studies) hold pulses and the simulated machine fixed while switching table settings. Timing fits are computed from full archived samples after the run.
+
+The [friction and extrusion comparison](../firmware_research.md#friction-and-extrusion) varies only rail drag in two extra machine cases. It measures the effect of filament timing separately by keeping the simulated XY trace fixed.
+
+In the [adaptive drag study](../firmware_control.md#adaptive-rail-drag), the measured CoreXY forces follow the sum and difference of the two belt current sums. Four rotor inertias contribute to the reflected mass of each Cartesian axis.
+
+The [payload controls](../firmware_research.md#acceleration-and-payload-campaign) vary XY mass at fixed spring and viscous damping constants. Both locked frequency and damping ratio scale with the inverse square root of mass.
+
+The [motion study](../firmware_control.md#joint-belt-preview) holds each feedforward value across four position substeps. The estimator can reduce withdrawal near a planned deceleration, turn or stop.
+
+At reversals, the [contour predictor](../firmware_control.md#contour-constrained-goal) restores part of the tangential tip gap before joint velocity inversion.
+
+The [load-change measurements](../firmware_research.md#rapid-withdrawal-after-a-load-change) distinguish the controller’s scale from velocity offsets applied after the board queue and interpolation.
+
+### Paired CoreXY feedback
+
+The [paired firmware lab](../KLIPPER_KALICO_SIL_AGENT_GUIDE.md#paired-kalico-firmware-lab) uses `src/printsim/sil/corexy_feedback.py`. Motor order is A leader, A follower, B leader, B follower. At either end $j$, $u_{x,j}=(A_j+B_j)/2$ and $u_{y,j}=(A_j-B_j)/2$ with rotor travel measured in metres at pulley radius $r$. Each rotor contributes reflected mass $J/r^2$. With axis mass $m$, locked-rotor frequency $f$ and damping ratio $\zeta$, the two ends each receive half of $K=m(2\pi f)^2$ and $C=2\zeta m(2\pi f)$. End extension is $u_j-x$. Conjugate force mapping preserves virtual work. Axis friction is $F_d\tanh(v/v_0)$.
+
+The model advances at event times with substeps of at most 40 µs. A midpoint solve couples rotor and load velocities to the interval mean q-axis current. With held voltage $V$ and midpoint speed $v$, the winding satisfies $L\dot i=V-Ri-(K_t/r)v$. The analytic RL integral supplies both torque work and copper loss. The controller uses quantized encoder position, ideal velocity and proportional position/velocity gains, with a limited feedback request followed by a signed torque offset. A bus voltage clamp limits the applied voltage. Actual backdriven overcurrent stays visible.
+
+Mechanical storage is checked against motor and external work minus damping and friction. Magnetic storage is checked against electrical input minus copper loss and motor work. Tests in `tests/test_corexy_feedback.py` cover virtual work, directional symmetry, analytic responses, backdrive, energy balance and timestep convergence. These are consistency checks. The model omits the full d/q inverter, switching ripple, temperature, frame modes, backlash and sensor noise.
+
+### Advanced paired motor and frame model
+
+The advanced option replaces the reduced q-axis response with `sil/dq_feedback.py` and `sil/flexible_frame.py`. Each non-salient two-phase rotor uses peak vector currents with $L_d=L_q=L$, $\omega_e=pv/r$, $k=K_t/r$. With rotor tangential velocity $v$, the winding equations are
+
+$$
+L\dot i_d=v_d-R(T)i_d+\omega_e L i_q,
+\qquad
+L\dot i_q=v_q-R(T)i_q-\omega_e L i_d-kv,
+\qquad
+F=k i_q.
+$$
+
+The skew terms exchange energy between the axes with zero net work. The solver freezes speed for those terms and winding resistance for each substep. It uses midpoint rotor speed for back EMF and midpoint current for torque, so energy conversion is reciprocal. A current feedback model uses the existing 1200 Hz design gain with a timestep cap and compensates the present phase drop and back EMF. It limits requested current and voltage by vector magnitude. Backdriven current remains observable. Peak and limit counters use every internal substep. The virtual board reads quantized encoder positions, torque requests and packed measured d/q currents. Host field weakening reserves vector headroom before FF generation and sends Kalico's own velocity ramp parameters.
+
+For projected frame share $s$ and locked-rotor stiffness $K$, the frame spring $K_f=K/s$ and two spans totaling $K_b=K/(1-s)$ give the original static compliance in series. The effective modal mass is $K_f/(2\pi f_f)^2$. Damping follows the estimated frame damping ratio and the original span damping ratio. Span and rail motion use $q-f$ for nozzle position $q$ and frame displacement $f$. The frame receives the opposite axis reaction. A zero share gives rigid support. The midpoint solve includes all four motor drags, nonlinear rail friction and both axis reactions. Separate X/Y projections share the mode frequency without assuming an unmeasured phase.
+
+Winding and case heat capacities and resistances use the spec-scaled `SoakMotorParams` thermal network. Each motor updates $R(T)=R_{25}(1+\alpha(T-25))$. Heating uses $R(T)(i_d^2+i_q^2)$. Heat passes from winding to case and case to ambient. For repeated closed jobs, `sil/firmware_duty.py` re-evaluates the controller each minute and uses a matrix exponential for the resulting two-node affine system at fixed mean-square current between replays. The solver checks heat storage plus rejected heat against copper input. This is a duty estimate, with fresh controller state at each checkpoint.
+
+Checks in `test_dq_feedback.py`, `test_flexible_frame.py` and `test_firmware_duty.py` include standstill and rotation, passive cooling, static compliance, a dense midpoint reference, vector limiting, winding equilibria, work conservation and timestep convergence. The default fixed DC bus, ideal phase alignment, copper-only loss, inferred modal mass and simplified sensing limit physical interpretation.
+
+### Shared DC link and contour metrology
+
+`sil/firmware_supply.py` is opt-in. At the start of each d/q substep all four drives see $0.92 V$ available for modulation. At the end the link receives the sum of signed mean terminal powers $P$ across the four motors. Simultaneous generating and motoring loads cancel before the source or brake responds. For step duration $h$ the capacitor balance is
+
+$$
+\tfrac12 C(V_1^2-V_0^2)=h V_1 I_s - hP - E_b,\qquad
+I_s=\min(I_{max},\max(0,(V_n-V_1)/R_s)).
+$$
+
+The source is implicit and cannot absorb current. A resistor chopper can turn on partway through the step. Above threshold it dissipates $V^2/R_b$ and integrates capacitor energy at constant net drive power. At threshold it can modulate to hold voltage when the available dissipation suffices. The solver rejects an infeasible positive-voltage operating point. The signed residual adds load and brake energy to capacitor change, subtracts regeneration and delivered source work, and is checked on each run. Nominal source voltage follows the voltage perturbation for the case. Switching ripple, converter and cable losses beyond the prescribed source impedance, source shutdown, inductance and resistor heat are outside the link model. The 0.10 Ω and 10 A defaults are assumptions. The 4,700 µF default follows the existing soak fixture.
+
+`sil/firmware_observer.py` linearly samples existing solver boundaries at 8 kHz. The plan comes from the captured unshaped Kalico XY trajectory and both histories end at the final live pre-IRQ sample. For actual and reference polylines $A,R$, the departure at vertex $i$ is $\min_{|t-t_i|\le15\,\mathrm{ms}} \|A_i-R(t)\|$. Miss swaps the polylines. `sil/firmware_metrology.py` clips segments to that time window, then projects onto each segment. Contour error is the pointwise maximum of the two distances. Peak and RMS use these sampled maxima. P95 pools the two directional errors, weighting each vertex by half the lengths of its adjacent segments. The residual ring is the maximum actual radius about the final hold’s mean after a full stationary reference window, requiring another window of observations. It excludes constant endpoint bias. Missing holds produce no ring metric.
+
+These are sampled vertex-to-polyline estimates. Nearby crossings inside the window can match, and longer delays count toward the metric. Analytic delay, rounded-corner, independent scalar projection and constant-power charge/discharge cases are covered in `test_firmware_metrology.py` and `test_firmware_supply.py`. `test_firmware_precision.py` checks both board event hashes and every shared controller sample for identical physics with passive observation on and off.
+
 ## 2. Component thermal-structural models (`fea/components.py`)
 
 | Model | Governing equation | Units check | Status |

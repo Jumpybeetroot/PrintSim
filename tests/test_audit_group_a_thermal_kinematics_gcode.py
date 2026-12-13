@@ -250,7 +250,7 @@ def test_a09_gcode_parser_arcs_and_e_only_moves() -> None:
             "G1 X160 Y50 E1.0 F3000",
         ]
     )
-    rmoves = parse_gcode(gcode_retract)
+    rmoves = parse_gcode(gcode_retract, dialect="marlin")
     assert len(rmoves) == 6
     assert rmoves[0].accel_override_mm_s2 == pytest.approx(4500.0)
     assert rmoves[1].accel_override_mm_s2 == pytest.approx(1500.0)

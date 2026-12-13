@@ -235,36 +235,37 @@ class IqAxisFit:
 
     axis: str
     sample_count: int
-    coulomb_current_ma: float
-    coulomb_torque_n_m: float
-    coulomb_friction_n: float
-    viscous_torque_n_m_s_per_rad: float
-    viscous_damping_n_s_per_m: float
-    effective_axis_mass_kg: float
-    effective_rotor_inertia_kg_m2: float
-    ff_accel_ma_per_m_s2: float
+    coulomb_current_ma: float | None
+    coulomb_torque_n_m: float | None
+    coulomb_friction_n: float | None
+    viscous_torque_n_m_s_per_rad: float | None
+    viscous_damping_n_s_per_m: float | None
+    effective_axis_mass_kg: float | None
+    effective_rotor_inertia_kg_m2: float | None
+    ff_accel_ma_per_m_s2: float | None
     r_squared_ratio: float
+    insufficient_evidence: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "axis": self.axis,
-            "sample_count": int(self.sample_count),
-            "coulomb_current_ma": round(float(self.coulomb_current_ma), 2),
-            "coulomb_torque_n_m": round(float(self.coulomb_torque_n_m), 5),
-            "coulomb_friction_n": round(float(self.coulomb_friction_n), 3),
-            "viscous_torque_n_m_s_per_rad": round(
-                float(self.viscous_torque_n_m_s_per_rad), 6
-            ),
-            "viscous_damping_n_s_per_m": round(
-                float(self.viscous_damping_n_s_per_m), 4
-            ),
-            "effective_axis_mass_kg": round(float(self.effective_axis_mass_kg), 4),
-            "effective_rotor_inertia_kg_m2": float(
-                f"{self.effective_rotor_inertia_kg_m2:.4e}"
-            ),
-            "ff_accel_ma_per_m_s2": round(float(self.ff_accel_ma_per_m_s2), 3),
-            "r_squared_ratio": round(float(self.r_squared_ratio), 4),
+            "sample_count": self.sample_count,
+            "insufficient_evidence": list(self.insufficient_evidence),
+            "coulomb_current_ma": _rounded_estimate(self.coulomb_current_ma, 2),
+            "coulomb_torque_n_m": _rounded_estimate(self.coulomb_torque_n_m, 5),
+            "coulomb_friction_n": _rounded_estimate(self.coulomb_friction_n, 3),
+            "viscous_torque_n_m_s_per_rad": _rounded_estimate(self.viscous_torque_n_m_s_per_rad, 6),
+            "viscous_damping_n_s_per_m": _rounded_estimate(self.viscous_damping_n_s_per_m, 4),
+            "effective_axis_mass_kg": _rounded_estimate(self.effective_axis_mass_kg, 4),
+            "effective_rotor_inertia_kg_m2": self.effective_rotor_inertia_kg_m2,
+            "ff_accel_ma_per_m_s2": _rounded_estimate(self.ff_accel_ma_per_m_s2, 3),
+            "r_squared_ratio": round(self.r_squared_ratio, 4),
         }
+
+
+def _rounded_estimate(value: float | None, digits: int) -> float | None:
+    return round(value, digits) if value is not None else None
+
 
 
 @dataclass
@@ -277,10 +278,10 @@ class IqTraceReading:
     pulley_radius_mm: float
     motors_per_axis: int
     axes: dict[str, IqAxisFit] = field(default_factory=dict)
-    mean_coulomb_friction_n: float = 0.0
-    mean_coulomb_torque_n_m: float = 0.0
-    mean_coulomb_current_ma: float = 0.0
-    mean_viscous_damping_n_s_per_m: float = 0.0
+    mean_coulomb_friction_n: float | None = None
+    mean_coulomb_torque_n_m: float | None = None
+    mean_coulomb_current_ma: float | None = None
+    mean_viscous_damping_n_s_per_m: float | None = None
     effective_rotor_inertia_kg_m2: float | None = None
     recommended_ff_accel_ma_per_m_s2: float | None = None
 
@@ -292,12 +293,10 @@ class IqTraceReading:
             "pulley_radius_mm": round(float(self.pulley_radius_mm), 4),
             "motors_per_axis": int(self.motors_per_axis),
             "axes": {k: v.to_dict() for k, v in self.axes.items()},
-            "mean_coulomb_friction_n": round(float(self.mean_coulomb_friction_n), 3),
-            "mean_coulomb_torque_n_m": round(float(self.mean_coulomb_torque_n_m), 5),
-            "mean_coulomb_current_ma": round(float(self.mean_coulomb_current_ma), 2),
-            "mean_viscous_damping_n_s_per_m": round(
-                float(self.mean_viscous_damping_n_s_per_m), 4
-            ),
+            "mean_coulomb_friction_n": _rounded_estimate(self.mean_coulomb_friction_n, 3),
+            "mean_coulomb_torque_n_m": _rounded_estimate(self.mean_coulomb_torque_n_m, 5),
+            "mean_coulomb_current_ma": _rounded_estimate(self.mean_coulomb_current_ma, 2),
+            "mean_viscous_damping_n_s_per_m": _rounded_estimate(self.mean_viscous_damping_n_s_per_m, 4),
             "effective_rotor_inertia_kg_m2": (
                 float(f"{self.effective_rotor_inertia_kg_m2:.4e}")
                 if self.effective_rotor_inertia_kg_m2 is not None
@@ -1160,7 +1159,10 @@ def parse_tmc4671_iq_csv(
             iq_meas_a = float(row["iq_meas_ma"]) * 1e-3
             ax_m_s2 = float(row["ax"]) * 1e-3 if row.get("ax") not in (None, "") else math.nan
             ay_m_s2 = float(row["ay"]) * 1e-3 if row.get("ay") not in (None, "") else math.nan
-        except (KeyError, ValueError):
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (not all(math.isfinite(x) for x in (t_s, vx_m_s, vy_m_s, iq_meas_a))
+                or math.isinf(ax_m_s2) or math.isinf(ay_m_s2)):
             continue
         mid = str(row.get("motor_id") or "motor_0").strip()
         by_motor.setdefault(mid, []).append(
@@ -1183,6 +1185,8 @@ def parse_tmc4671_iq_csv(
     r_pulley_m = rot_dist_m / _TWO_PI
     kt = float(kt_n_m_per_a) if kt_n_m_per_a is not None else _derive_spec_kt_n_m_per_a(spec)
     motors_per_axis = _motors_per_axis_for_spec(spec)
+    if not math.isfinite(kt) or kt <= 0.0:
+        raise ValueError("Motor torque constant must be finite and positive.")
 
     # Sort each motor trace and compute central-difference acceleration if not provided
     for mid, samples in by_motor.items():
@@ -1215,11 +1219,18 @@ def parse_tmc4671_iq_csv(
                         samples[i]["ax_m_s2"] = 0.0
                         samples[i]["ay_m_s2"] = 0.0
 
+    def mean_or_none(values: list[float]) -> float | None:
+        return float(np.mean(values)) if values else None
+
     axes_out: dict[str, IqAxisFit] = {}
     for axis in ("X", "Y"):
         tau_c_list: list[float] = []
         bv_list: list[float] = []
         j_tot_list: list[float] = []
+        rotor_list: list[float] = []
+        issues: list[str] = []
+        moving_mass_kg = _estimate_moving_mass_kg(spec, axis)
+        reflected_load_j = moving_mass_kg * r_pulley_m**2 / motors_per_axis
         r2_list: list[float] = []
         ax_samples = 0
 
@@ -1245,57 +1256,81 @@ def parse_tmc4671_iq_csv(
                 design_rows.append([1.0, sgn, omega, alpha])
                 tau_vals.append(kt * s["iq_a"])
 
-            if len(design_rows) < 6:
+            if not design_rows:
                 continue
-
-            X_mat = np.asarray(design_rows, dtype=float)
-            y_vec = np.asarray(tau_vals, dtype=float)
-            # Ridge-stabilized least squares (tiny regularization avoids singular matrices
-            # when a trace has constant speed or unidirectional motion)
-            xtx = X_mat.T @ X_mat + np.diag([1e-9, 1e-9, 1e-12, 1e-12])
-            beta = np.linalg.solve(xtx, X_mat.T @ y_vec)
-            y_pred = X_mat @ beta
-            ss_res = float(np.sum((y_vec - y_pred) ** 2))
-            ss_tot = float(np.sum((y_vec - float(np.mean(y_vec))) ** 2))
-            r2 = max(0.0, 1.0 - ss_res / ss_tot) if ss_tot > 1e-15 else 0.0
-
-            tau_c_list.append(abs(float(beta[1])))
-            bv_list.append(abs(float(beta[2])))
-            j_tot_list.append(abs(float(beta[3])))
-            r2_list.append(r2)
             ax_samples += len(design_rows)
+            design = np.asarray(design_rows, dtype=float)
+            torque = np.asarray(tau_vals, dtype=float)
+            speed = design[:, 2] * r_pulley_m
+            accel = design[:, 3] * r_pulley_m
+            # Both directions separate bias from Coulomb friction. Speed
+            # variation separates viscous drag, and acceleration isolates J.
+            if min(np.sum(speed > 0.01), np.sum(speed < -0.01)) < 3:
+                issues.append(f"{mid}: need both travel directions")
+                continue
+            if np.ptp(abs(speed)) < 0.01 or np.ptp(accel) < 0.25:
+                issues.append(f"{mid}: insufficient speed or acceleration variation")
+                continue
+            # Normalize the columns before testing conditioning. The units of
+            # alpha and omega must not set the rank tolerance.
+            scales = np.linalg.norm(design, axis=0)
+            normalized = design / scales
+            coeff, _, rank, singular = np.linalg.lstsq(normalized, torque, rcond=None)
+            if rank != 4 or singular[0] > 1000.0 * singular[-1]:
+                issues.append(f"{mid}: rank deficient or ill-conditioned excitation")
+                continue
+            residual = torque - normalized @ coeff
+            ss_res = float(residual @ residual)
+            ss_tot = float(np.sum((torque - np.mean(torque)) ** 2))
+            r2 = max(0.0, 1.0 - ss_res / ss_tot) if ss_tot > 1e-15 else 0.0
+            r2_list.append(r2)
+            if r2 < 0.80:
+                issues.append(f"{mid}: weak fit (R²={r2:.3f})")
+                continue
+            # Guard each inferred term separately. Require its magnitude to
+            # exceed three OLS standard errors, including after subtracting
+            # the reflected moving mass. CoreXY B reverses all signs on Y.
+            covariance = np.linalg.inv(normalized.T @ normalized) * (ss_res / (len(torque) - rank))
+            margin = 3.0 * np.sqrt(np.maximum(0.0, np.diag(covariance))) / scales
+            beta = coeff / scales
+            direction = 1.0 if beta[3] >= 0 else -1.0
+            for index, target, label in (
+                (1, tau_c_list, "Coulomb friction"),
+                (2, bv_list, "viscous drag"),
+                (3, j_tot_list, "total inertia"),
+            ):
+                value = float(direction * beta[index])
+                if value > margin[index]:
+                    target.append(value)
+                else:
+                    issues.append(f"{mid}: unresolved {label}")
+            rotor = abs(float(beta[3])) - reflected_load_j
+            if rotor > margin[3]:
+                rotor_list.append(rotor)
+            else:
+                issues.append(f"{mid}: unresolved rotor inertia after load subtraction")
 
-        if not tau_c_list:
+        if not ax_samples:
             continue
 
-        tau_c = float(np.mean(tau_c_list))
-        bv = float(np.mean(bv_list))
-        j_tot = float(np.mean(j_tot_list))
-        r2_mean = float(np.mean(r2_list))
-
-        coulomb_current_ma = (tau_c / max(kt, 1e-9)) * 1e3
-        coulomb_friction_n = float(motors_per_axis) * (tau_c / r_pulley_m)
-        viscous_damping_n_s_per_m = float(motors_per_axis) * (bv / (r_pulley_m * r_pulley_m))
-        eff_axis_mass_kg = float(motors_per_axis) * (j_tot / (r_pulley_m * r_pulley_m))
-        moving_mass_kg = _estimate_moving_mass_kg(spec, axis)
-        reflected_load_j = (moving_mass_kg * r_pulley_m * r_pulley_m) / float(motors_per_axis)
-        eff_rotor_j = max(0.0, j_tot - reflected_load_j)
-        if eff_rotor_j <= 1e-8:
-            eff_rotor_j = j_tot
-        ff_accel_ma_per_m_s2 = ((j_tot / r_pulley_m) / max(kt, 1e-9)) * 1e3
-
+        tau_c = mean_or_none(tau_c_list)
+        bv = mean_or_none(bv_list)
+        j_tot = mean_or_none(j_tot_list)
+        force_per_torque = motors_per_axis / r_pulley_m
+        mass_per_inertia = force_per_torque / r_pulley_m
         axes_out[axis] = IqAxisFit(
             axis=axis,
             sample_count=ax_samples,
-            coulomb_current_ma=coulomb_current_ma,
+            coulomb_current_ma=tau_c / kt * 1e3 if tau_c is not None else None,
             coulomb_torque_n_m=tau_c,
-            coulomb_friction_n=coulomb_friction_n,
+            coulomb_friction_n=tau_c * force_per_torque if tau_c is not None else None,
             viscous_torque_n_m_s_per_rad=bv,
-            viscous_damping_n_s_per_m=viscous_damping_n_s_per_m,
-            effective_axis_mass_kg=eff_axis_mass_kg,
-            effective_rotor_inertia_kg_m2=eff_rotor_j,
-            ff_accel_ma_per_m_s2=ff_accel_ma_per_m_s2,
-            r_squared_ratio=r2_mean,
+            viscous_damping_n_s_per_m=bv * mass_per_inertia if bv is not None else None,
+            effective_axis_mass_kg=j_tot * mass_per_inertia if j_tot is not None else None,
+            effective_rotor_inertia_kg_m2=mean_or_none(rotor_list),
+            ff_accel_ma_per_m_s2=j_tot * 1e3 / (r_pulley_m * kt) if j_tot is not None else None,
+            r_squared_ratio=mean_or_none(r2_list) or 0.0,
+            insufficient_evidence=issues,
         )
 
     if not axes_out:
@@ -1303,17 +1338,8 @@ def parse_tmc4671_iq_csv(
             "TMC4671 Iq CSV had no isolated X or Y motion segments suitable for fitting."
         )
 
-    mean_fric = float(np.mean([a.coulomb_friction_n for a in axes_out.values()]))
-    mean_tau = float(np.mean([a.coulomb_torque_n_m for a in axes_out.values()]))
-    mean_curr = float(np.mean([a.coulomb_current_ma for a in axes_out.values()]))
-    mean_visc = float(np.mean([a.viscous_damping_n_s_per_m for a in axes_out.values()]))
-    good_j = [
-        a.effective_rotor_inertia_kg_m2
-        for a in axes_out.values()
-        if a.r_squared_ratio >= 0.4 and a.effective_rotor_inertia_kg_m2 > 0.0
-    ]
-    eff_j = float(np.mean(good_j)) if good_j else None
-    rec_ff = float(np.mean([a.ff_accel_ma_per_m_s2 for a in axes_out.values()]))
+    def axis_mean(key: str) -> float | None:
+        return mean_or_none([value for a in axes_out.values() if (value := getattr(a, key)) is not None])
 
     return IqTraceReading(
         sample_count=total_rows,
@@ -1322,12 +1348,12 @@ def parse_tmc4671_iq_csv(
         pulley_radius_mm=r_pulley_m * 1e3,
         motors_per_axis=motors_per_axis,
         axes=axes_out,
-        mean_coulomb_friction_n=mean_fric,
-        mean_coulomb_torque_n_m=mean_tau,
-        mean_coulomb_current_ma=mean_curr,
-        mean_viscous_damping_n_s_per_m=mean_visc,
-        effective_rotor_inertia_kg_m2=eff_j,
-        recommended_ff_accel_ma_per_m_s2=rec_ff,
+        mean_coulomb_friction_n=axis_mean("coulomb_friction_n"),
+        mean_coulomb_torque_n_m=axis_mean("coulomb_torque_n_m"),
+        mean_coulomb_current_ma=axis_mean("coulomb_current_ma"),
+        mean_viscous_damping_n_s_per_m=axis_mean("viscous_damping_n_s_per_m"),
+        effective_rotor_inertia_kg_m2=axis_mean("effective_rotor_inertia_kg_m2"),
+        recommended_ff_accel_ma_per_m_s2=axis_mean("ff_accel_ma_per_m_s2"),
     )
 
 
@@ -1496,6 +1522,14 @@ def _fit_belt_stiffness_and_tension(
     return working_spec
 
 
+def _has_uncompensated_foc(spec: PrinterSpec) -> bool:
+    # Kalico's example-awd-ouroboros.cfg excludes flatness and arc
+    # pre-expansion on zero-I FOC unless host-table FF is active.
+    kin = spec.kinematics
+    return (kin.drive_type == "foc_servo" and not kin.servo_vel_integrator
+            and kin.foc_ff_source != "host_table")
+
+
 def _build_kalico_cfg_snippet(
     spec: PrinterSpec,
     *,
@@ -1510,13 +1544,15 @@ def _build_kalico_cfg_snippet(
 ) -> str:
     """Render ready-to-paste Kalico [input_shaper], [belt_frequency_map], [tmc4671_sync] snippet."""
     lines: list[str] = [
-        f"# PrintSim -> Kalico calibrated override snippet for {spec.name}",
+        f"# PrintSim -> Kalico calibrated override snippet for {' '.join(spec.name.splitlines())}",
         "# Review values before saving to printer.cfg.",
         "",
     ]
 
     # Choose smoother per axis based on bed spread and secondary rocking mode
     def _pick_shaper(spread_pct: float | None, sec: SecondaryModeReading | None, has_map: bool) -> str:
+        if _has_uncompensated_foc(spec):
+            return "smooth_mzv"
         if sec is not None and sec.found and (sec.share_ratio or 0.0) >= 0.15:
             return "smooth_flatness_ei"
         if has_map:
@@ -1595,13 +1631,14 @@ def _build_kalico_cfg_snippet(
         lines.append(
             f"ff_accel_ma_per_m_s2: {iq_trace.recommended_ff_accel_ma_per_m_s2:.2f}"
         )
+    else:
+        lines.append("# Insufficient evidence for acceleration feedforward. Supply an excited Iq trace.")
+    if iq_trace is not None and iq_trace.mean_coulomb_friction_n is not None:
         lines.append(
             f"# Measured Coulomb rail friction: {iq_trace.mean_coulomb_friction_n:.2f} N "
             f"({iq_trace.mean_coulomb_current_ma:.1f} mA/motor)"
         )
         lines.append(f"# rail_friction_ff_n: {iq_trace.mean_coulomb_friction_n:.2f}")
-    else:
-        lines.append("# ff_accel_ma_per_m_s2: 10.0  # Supply --iq-log to identify from Iq trace")
     if fx_hz is not None:
         lines.append(f"ff_pin_rotor_freq_hz: {fx_hz:.2f}")
         lines.append(f"ff_pin_rotor_damping_ratio: {(zx if zx is not None else 0.05):.4f}")
@@ -1702,12 +1739,14 @@ def _build_markdown_report(
         )
         lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         for ax, fit in iq_trace.axes.items():
-            lines.append(
-                f"| {ax} | {fit.coulomb_current_ma:.2f} | {fit.coulomb_torque_n_m:.5f} | "
-                f"{fit.coulomb_friction_n:.3f} | {fit.viscous_damping_n_s_per_m:.4f} | "
-                f"{fit.effective_rotor_inertia_kg_m2:.3e} | {fit.ff_accel_ma_per_m_s2:.2f} | "
-                f"{fit.r_squared_ratio:.3f} |"
-            )
+            fields = [
+                (fit.coulomb_current_ma, ".2f"), (fit.coulomb_torque_n_m, ".5f"),
+                (fit.coulomb_friction_n, ".3f"), (fit.viscous_damping_n_s_per_m, ".4f"),
+                (fit.effective_rotor_inertia_kg_m2, ".3e"), (fit.ff_accel_ma_per_m_s2, ".2f"),
+                (fit.r_squared_ratio, ".3f"),
+            ]
+            cells = [format(v, fmt) if v is not None else "—" for v, fmt in fields]
+            lines.append(f"| {ax} | " + " | ".join(cells) + " |")
         lines.append("")
 
     lines.append("## 4. Calibrated PrintSim Spec Overrides")
@@ -1902,6 +1941,13 @@ def calibrate_printer_from_kalico(
 
     # 4. Apply motor/rail friction and effective rotor inertia from Iq log
     if iq_trace is not None:
+        for axis, fit in iq_trace.axes.items():
+            if fit.insufficient_evidence:
+                compliance_notes.append(
+                    f"{axis} Iq has insufficient evidence for some parameters. "
+                    + ". ".join(fit.insufficient_evidence)
+                )
+    if iq_trace is not None and iq_trace.mean_coulomb_friction_n is not None:
         nominal_rail_drag_n = 1.5
         new_drag_mult = max(0.1, min(5.0, iq_trace.mean_coulomb_friction_n / nominal_rail_drag_n))
         prev_drag = cal_spec.model_overrides.rail_quality.drag_mult
@@ -1945,6 +1991,7 @@ def calibrate_printer_from_kalico(
                 "detected in Iq trace; inspect rail parallelism, carriage preload, and lubrication."
             )
 
+    if iq_trace is not None:
         if iq_trace.effective_rotor_inertia_kg_m2 is not None:
             orig_j = float(cal_spec.kinematics.xy_stepper.rotor_inertia_kg_m2)
             meas_j = float(iq_trace.effective_rotor_inertia_kg_m2)
@@ -2169,6 +2216,8 @@ class KalicoStateShapeExport:
     planner_profile: str = "c2_spline"
     corner_spline_tolerance_mm: float = 0.015
     max_jerk_mm_s3: float = 0.0
+    sizing_accel_mm_s2: float = 0.0
+    sizing_accel_source: str = "configured"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -2225,6 +2274,8 @@ class KalicoStateShapeExport:
             "planner_profile": self.planner_profile,
             "corner_spline_tolerance_mm": round(float(self.corner_spline_tolerance_mm), 4),
             "max_jerk_mm_s3": round(float(self.max_jerk_mm_s3), 1),
+            "sizing_accel_mm_s2": self.sizing_accel_mm_s2,
+            "sizing_accel_source": self.sizing_accel_source,
             "config_text": self.config_text,
         }
 
@@ -2361,10 +2412,14 @@ def export_kalico_state_shape_config(
 
     # Choose shaper profile
     prof = str(shaper_profile or "auto").strip().lower()
-    drive_mode = str(getattr(spec.gantry, "drive_mode", "2wd")).lower()
-    ctrl_mode = str(getattr(spec.kinematics, "drive_control_mode", "open_loop")).lower()
+    ctrl_mode = spec.kinematics.drive_type
+    uncompensated = _has_uncompensated_foc(spec)
+    if prof == "smooth_flatness" and uncompensated:
+        raise ValueError("Zero-I FOC requires active host_table feedforward for smooth_flatness.")
     if prof == "auto":
-        if is_corexy and (drive_mode == "awd" or "foc" in ctrl_mode or "closed" in ctrl_mode):
+        if is_corexy and not uncompensated and (
+            spec.gantry.drive_mode == "awd" or ctrl_mode in ("closed_loop_stepper", "foc_servo")
+        ):
             shaper_x = shaper_y = "smooth_flatness"
         else:
             shaper_x = shaper_y = "smooth_mzv"
@@ -2390,15 +2445,14 @@ def export_kalico_state_shape_config(
         raise ValueError(
             f"Unsupported planner_profile '{planner_profile}'; expected c2_spline, global_c2, or trapezoidal."
         )
-    rec_accel = max(
-        3000.0,
-        float(
-            min(
-                getattr(sx, "recommended_max_accel_mm_s2", 0.0) or spec.kinematics.max_accel_mm_s2,
-                getattr(sy, "recommended_max_accel_mm_s2", 0.0) or spec.kinematics.max_accel_mm_s2,
-            )
-        ),
-    )
+    limits = {"configured": float(spec.kinematics.max_accel_mm_s2)}
+    for name, axis in (("shaper_x", sx), ("shaper_y", sy)):
+        value = float(axis.max_accel_mm_s2 or 0.0)
+        if math.isfinite(value) and value > 0.0:
+            limits[name] = value
+    limit_source = min(limits, key=limits.__getitem__)
+    rec_accel = limits[limit_source]
+    short_jerk = float(round(rec_accel / 0.0006))
     if p_prof == "trapezoidal":
         spline_tol_mm = 0.0
         max_jerk_val = 0.0
@@ -2406,7 +2460,7 @@ def export_kalico_state_shape_config(
         spline_tol_mm = 0.015
         # Short-jerk ramp T_j ~= 0.6 ms at recommended accel (proven GO in 25 kHz SIL;
         # avoids slow T_j >= 2-5 ms ramps that excite sub-shaper frame modes)
-        max_jerk_val = float(max(5_000_000.0, round(rec_accel / 0.0006, -5)))
+        max_jerk_val = short_jerk
     else:  # "c2_spline"
         spline_tol_mm = 0.015
         max_jerk_val = 0.0
@@ -2417,13 +2471,19 @@ def export_kalico_state_shape_config(
     lines: list[str] = [
         f"# ===========================================================================",
         f"# PrintSim 3D FEA -> Kalico State- & Shape-Aware Shaping + C^2 Planner Config",
-        f"# Printer: {spec.name} ({arch}, {bx_mm:.0f}x{by_mm:.0f}x{bz_mm:.0f} mm)",
+        f"# Printer: {' '.join(spec.name.splitlines())} ({arch}, {bx_mm:.0f}x{by_mm:.0f}x{bz_mm:.0f} mm)",
         f"# FEA Spatial Spread: +/-{spread_pct:.1f}% | Cross-Coupling: {cross_gain*100:.1f}%",
         f"# Planner Profile: {p_prof} (corner_spline_tolerance={spline_tol_mm:.3f} mm, max_jerk={max_jerk_val:.0f} mm/s^3)",
-        f"# Day-1 Bring-Up: paste below, then run BELT_STATE_CALIBRATE APPLY=1 SAVE=1",
+        f"# Acceleration used for sizing is {rec_accel:.1f} mm/s^2 from {limit_source}.",
+        "# Merge any sections that already exist in printer.cfg.",
+        "# Run BELT_STATE_CALIBRATE APPLY=1 SAVE=1",
         f"# on hardware to replace the FEA-predicted grid with measured ADXL values.",
         f"# ===========================================================================",
     ]
+    if uncompensated:
+        lines.append("# Zero-I FOC requires active host_table feedforward for flatness and arc pre-expansion.")
+    elif ctrl_mode == "foc_servo" and spec.kinematics.foc_ff_source == "host_table":
+        lines.append("# Confirm host_table feedforward is active before enabling these settings.")
     if spline_tol_mm > 0.0 or max_jerk_val > 0.0:
         if include_printer_section:
             lines.append("")
@@ -2443,7 +2503,7 @@ def export_kalico_state_shape_config(
                 lines.append("#   scurve_enabled: True")
             else:
                 # Also show optional short-jerk Global C^2 value as a comment hint
-                opt_jerk = float(max(5_000_000.0, round(rec_accel / 0.0006, -5)))
+                opt_jerk = short_jerk
                 lines.append(f"#   # Optional Global C^2 (cuts short-smooth-time PA bead error): max_jerk: {opt_jerk:.0f}")
     pa_st_rec = max(0.005, min(0.025, round(0.75 * 200.0 / max(rec_accel, 1000.0), 3)))
     lines.append(
@@ -2489,6 +2549,8 @@ def export_kalico_state_shape_config(
     lines.append("")
 
     def _pick_robust_shaper(base_shaper: str, sec_f: float | None) -> str:
+        if uncompensated:
+            return "smooth_ei" if base_shaper.startswith("smooth_") else "2hump_ei"
         if sec_f is not None or is_bedslinger:
             return "smooth_dual_flatness"
         if base_shaper.startswith("smooth_flatness"):
@@ -2537,6 +2599,10 @@ def export_kalico_state_shape_config(
         "zigzag_guard_enabled: True",
         f"blend_time: {float(blend_time_s):.3f}",
         "",
+        "[gcode_arcs]",
+        "resolution: 0.25",
+        f"shaper_pre_expand: {not uncompensated}",
+        "",
     ])
 
     cfg_text = "\n".join(lines)
@@ -2565,4 +2631,6 @@ def export_kalico_state_shape_config(
         planner_profile=p_prof,
         corner_spline_tolerance_mm=spline_tol_mm,
         max_jerk_mm_s3=max_jerk_val,
+        sizing_accel_mm_s2=rec_accel,
+        sizing_accel_source=limit_source,
     )

@@ -386,3 +386,88 @@ def test_klipper_import_is_pyodide_wasm_safe() -> None:
     )
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"WASM-safety probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+
+def test_smoother_frequency_precedence_unknown_shaper_and_duplicate_sections() -> None:
+    report = import_klipper_config("""
+[input_shaper]
+shaper_type_x: smooth_flatness
+shaper_freq_x: 90
+smoother_freq_x: 120
+shaper_type_y: vendor_custom
+shaper_freq_y: 85
+[input_shaper]
+shaper_freq_y: 87
+""", _load_trident_base())
+    assert report.configured_shaper.x.shaper_freq_hz == 120
+    assert report.configured_shaper.y.shaper_freq_hz == 87
+    assert report.field_provenance["configured_shaper.x.shaper_freq_hz"].source_key == "smoother_freq_x"
+    assert any("Duplicate section" in w for w in report.warnings)
+    assert any("Unsupported" in w and "vendor_custom" in w for w in report.warnings)
+    assert any("Both frequency" in w for w in report.warnings)
+
+
+def test_kalico_followers_must_form_two_matching_pairs_to_propose_awd() -> None:
+    base = _load_trident_base()
+    base.gantry.drive_mode = "2wd"
+    cfg = "[printer]\nkinematics: corexy\n"
+    for axis, belt in (("x", "a"), ("y", "b")):
+        cfg += f"""
+[stepper_{axis}]
+[kalico_follower_stepper stepper_{axis}1]
+kinematics: corexy
+axis: {belt}
+[tmc4671 stepper_{axis}]
+[tmc4671 stepper_{axis}1]
+[tmc4671_sync loop_{belt}]
+leader: stepper_{axis}
+follower: stepper_{axis}1
+follower_stepper: stepper_{axis}1
+sync_mode: position_equalizer
+ff_source: host_table
+"""
+        report = import_klipper_config(cfg, base)
+        if axis == "x":
+            assert report.proposed_spec.gantry.drive_mode == "2wd"
+            assert any("Unresolved AWD" in w for w in report.warnings)
+    assert report.proposed_spec.gantry.drive_mode == "awd"
+    assert report.proposed_spec.kinematics.awd_sync_mode == "position_equalizer"
+    assert report.proposed_spec.kinematics.foc_ff_source == "host_table"
+    assert report.field_provenance["gantry.drive_mode"].provenance == "config_imported"
+    mismatch = import_klipper_config(cfg.replace("axis: b", "axis: a"), base)
+    assert mismatch.proposed_spec.gantry.drive_mode == "2wd"
+    assert any("Unresolved AWD" in w for w in mismatch.warnings)
+    assert base.gantry.drive_mode == "2wd"
+
+
+def test_independent_feedforward_import_preserves_zero_i_and_both_driver_roles() -> None:
+    base = _load_trident_base()
+    base.gantry.drive_mode = "awd"
+    base.kinematics.servo_vel_integrator = True
+    base.kinematics.awd_sync_mode = "position_equalizer"
+    cfg = """
+[printer]
+kinematics: corexy
+[stepper_x]
+[stepper_y]
+[tmc4671 stepper_x]
+foc_PID_VELOCITY_I: 0
+[tmc4671 stepper_y]
+foc_PID_VELOCITY_I: 0
+[tmc4671_sync xy]
+leader: stepper_x
+follower: stepper_y
+sync_mode: feedforward
+ff_source: host_table
+"""
+    imported = import_klipper_config(cfg, base).proposed_spec
+    assert imported.gantry.drive_mode == "2wd"
+    assert imported.kinematics.awd_sync_mode == "none"
+    assert imported.kinematics.foc_ff_source == "host_table"
+    assert imported.kinematics.servo_vel_integrator is False
+    incomplete = import_klipper_config(cfg.replace("ff_source: host_table", ""), base)
+    assert incomplete.proposed_spec.gantry.drive_mode == "awd"
+    assert any("Unresolved independent" in warning for warning in incomplete.warnings)
+    mixed = import_klipper_config(cfg.replace("VELOCITY_I: 0", "VELOCITY_I: 1", 1), base)
+    assert mixed.proposed_spec.kinematics.servo_vel_integrator is False
+    assert any("mixed velocity" in warning for warning in mixed.warnings)

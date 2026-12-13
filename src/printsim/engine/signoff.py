@@ -30,6 +30,7 @@ from typing import Any
 
 import numpy as np
 
+from printsim.resources import RESOURCE_ROOT
 from printsim.engine.evaluator import (
     SimulationReport,
     _extract_verify_summary,
@@ -1009,12 +1010,57 @@ def run_adaptive_workspace_scan(
     )
 
 
+def _motion_response(limits: dict[str, Any]) -> np.ndarray:
+    axes = limits.get("axes", {})
+    shaper = limits["shaper_max_accel_mm_s2"]
+    return np.array([
+        axes.get(axis, {}).get("shaper_max_accel_mm_s2", shaper)
+        for axis in ("x", "y")
+    ] + [limits["motor_max_accel_mm_s2"], limits["belt_max_accel_mm_s2"]], dtype=float)
+
+
+def _motion_bands(limits: dict[str, Any], responses: list[np.ndarray], iso: Any) -> dict[str, Any]:
+    """Propagate signed, correlated central differences through each active cap.
+
+    Perturbations of the compensated axes come from the compensated evaluator.
+    Use the same normal variate per uncertain group for both axes and both caps.
+    """
+    nominal = _motion_response(limits)
+    jacobian = np.asarray(responses, dtype=float).reshape(-1, 4)
+    draws = np.random.default_rng(4761).standard_normal((8192, len(jacobian)))
+    values = nominal * np.maximum(0.0, 1.0 + draws @ jacobian)
+    # Restore any global shaper derating relative to the two axis limits.
+    shaper_nom = float(limits["shaper_max_accel_mm_s2"])
+    scale = shaper_nom / max(min(nominal[:2]), 1e-12)
+    shaped = np.minimum(values[:, 0], values[:, 1]) * scale
+    usable = shaped.copy()
+    if not iso.rigid_motors:
+        usable = np.minimum(usable, values[:, 2])
+    if not iso.rigid_belts:
+        usable = np.minimum(usable, values[:, 3])
+    if limits.get("is_stalled"):
+        usable.fill(0)
+
+    def band(point: float, samples: np.ndarray) -> dict[str, float]:
+        lower, upper = (float(v) for v in np.quantile(samples, [0.05, 0.95]))
+        half = (upper - lower) / 2
+        return {"nominal": point, "p05": round(lower, 0), "p95": round(upper, 0),
+                "ci90_half_width": round(half, 0),
+                "ci90_pct": round(100 * half / point, 1) if point else 0.0}
+
+    return {
+        "motion_shaper_max_accel_mm_s2": band(shaper_nom, shaped),
+        "achievable_max_accel_mm_s2": band(float(limits["achievable_max_accel_mm_s2"]), usable),
+    }
+
+
 def _run_uncertainty_analysis(
     spec: PrinterSpec,
     nominal_deep_metrics: dict[str, float],
     filament_id: str,
     max_groups: int | None = None,
     progress_cb: Callable[[int, int, str], None] | None = None,
+    motion_limits: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Propagate model-confidence uncertainties via central-difference 3D FEA perturbations.
 
@@ -1090,6 +1136,8 @@ def _run_uncertainty_analysis(
     selected = candidates if max_groups is None else candidates[: max(1, int(max_groups))]
     skipped_groups = [cand[3] for cand in candidates[len(selected) :]]
 
+    responses: list[np.ndarray] = []
+    compensated = bool(motion_limits and motion_limits.get("kalico_stretch_applied"))
     # Accumulators for RSS 1-sigma across selected uncertain parameter groups
     metric_keys = (
         "shaper_x_hz",
@@ -1124,7 +1172,7 @@ def _run_uncertainty_analysis(
             filament_id=filament_id,
             panel_mesh_n=2,
             bed_mesh_n=8,
-            include_advanced_analysis=False,
+            include_advanced_analysis=compensated,
             part_fields=False,
         )
         rep_p = evaluate_printer(
@@ -1132,12 +1180,16 @@ def _run_uncertainty_analysis(
             filament_id=filament_id,
             panel_mesh_n=2,
             bed_mesh_n=8,
-            include_advanced_analysis=False,
+            include_advanced_analysis=compensated,
             part_fields=False,
         )
         num_solves += 2
         m_minus = _extract_core_metrics(rep_m)
         m_plus = _extract_core_metrics(rep_p)
+        if motion_limits:
+            minus = _motion_response(rep_m.motion_limits)
+            plus = _motion_response(rep_p.motion_limits)
+            responses.append((plus - minus) / np.maximum(plus + minus, 1e-12))
 
         sigmas: dict[str, float] = {}
         for k in metric_keys:
@@ -1213,6 +1265,9 @@ def _run_uncertainty_analysis(
             "ci90_half_width": round(half_90, digits),
             "ci90_pct": round(pct_90, 1),
         }
+
+    if motion_limits:
+        bands.update(_motion_bands(motion_limits, responses, spec.subsystem_isolation))
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return {
@@ -1886,38 +1941,11 @@ def run_signoff_verification(
         filament_id=filament_id,
         max_groups=max_uncertainty_groups,
         progress_cb=unc_cb,
+        motion_limits=deep_sim.get("motion_limits"),
     )
-    deep_ml = deep_sim.get("motion_limits") or {}
     shaper_band = dict(uncertainty["bands"]["recommended_max_accel_mm_s2"])
     uncertainty["bands"]["shaper_max_accel_mm_s2"] = shaper_band
-    if deep_ml:
-        ach_nom = float(deep_ml.get("achievable_max_accel_mm_s2", shaper_band["nominal"]))
-        if bool(deep_ml.get("is_stalled", False)) or ach_nom <= 0.0:
-            uncertainty["bands"]["achievable_max_accel_mm_s2"] = {
-                "nominal": 0.0,
-                "p05": 0.0,
-                "p95": 0.0,
-                "ci90_half_width": 0.0,
-                "ci90_pct": 0.0,
-            }
-        else:
-            iso = spec.subsystem_isolation
-            non_shaper_caps: list[float] = []
-            if not iso.rigid_motors:
-                non_shaper_caps.append(float(deep_ml.get("motor_max_accel_mm_s2", ach_nom)))
-            if not iso.rigid_belts:
-                non_shaper_caps.append(float(deep_ml.get("belt_max_accel_mm_s2", ach_nom)))
-            cap = min(non_shaper_caps) if non_shaper_caps else float("inf")
-            ach_p05 = min(float(shaper_band["p05"]), cap)
-            ach_p95 = min(float(shaper_band["p95"]), cap)
-            ach_hw = 0.5 * max(0.0, ach_p95 - ach_p05)
-            uncertainty["bands"]["achievable_max_accel_mm_s2"] = {
-                "nominal": round(ach_nom, 0),
-                "p05": round(ach_p05, 0),
-                "p95": round(ach_p95, 0),
-                "ci90_half_width": round(ach_hw, 0),
-                "ci90_pct": round(100.0 * ach_hw / max(ach_nom, 1e-6), 1),
-            }
+    uncertainty["bands"]["stock_shaper_max_accel_mm_s2"] = dict(shaper_band)
 
     # Stage 3b: Damping uncertainty propagation (ringing decay distance band & ZV boundary sensitivity)
     damping_uncertainty = _compute_damping_uncertainty(spec, mf)
@@ -2120,7 +2148,7 @@ def _load_shaper_discrepancy_calibration() -> dict[str, Any]:
         return _CACHED_DISCREPANCY_CALIBRATION
 
     candidate_paths = (
-        Path(__file__).resolve().parents[3] / "data" / "touchstones" / "shaper_baseline.json",
+        RESOURCE_ROOT / "data" / "touchstones" / "shaper_baseline.json",
         Path("data/touchstones/shaper_baseline.json"),
     )
     baseline_path = next((p for p in candidate_paths if p.is_file()), None)

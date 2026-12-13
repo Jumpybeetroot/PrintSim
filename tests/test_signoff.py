@@ -413,3 +413,25 @@ def test_signoff_mcp_tool_returns_compact_report() -> None:
     assert len(body["checks"]) == 5
     assert "deep_simulation" not in body
     assert body["uncertainty"]["skipped_groups"] == []
+
+
+def test_motion_uncertainty_uses_compensated_axes_and_active_caps():
+    from types import SimpleNamespace
+    import numpy as np
+    from printsim.engine.signoff import _motion_bands
+
+    limits = dict(shaper_max_accel_mm_s2=75000, motor_max_accel_mm_s2=76000,
+                  belt_max_accel_mm_s2=77000, achievable_max_accel_mm_s2=75000)
+    iso = SimpleNamespace(rigid_motors=False, rigid_belts=False)
+    key = "achievable_max_accel_mm_s2"
+    zero = _motion_bands(limits, [], iso)[key]
+    assert zero["p05"] == zero["nominal"] == zero["p95"] == 75000
+    responses = [np.array([0.15, 0.10, 0.0, 0.0])]
+    bands = _motion_bands(limits, responses, iso)
+    assert bands[key]["p05"] < 75000
+    assert bands[key]["p95"] == 76000
+    assert bands["motion_shaper_max_accel_mm_s2"]["p95"] > 77000
+    iso.rigid_motors = True
+    assert _motion_bands(limits, responses, iso)[key]["p95"] == 77000
+    limits.update(is_stalled=True, achievable_max_accel_mm_s2=0)
+    assert _motion_bands(limits, responses, iso)[key]["p95"] == 0

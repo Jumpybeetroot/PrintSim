@@ -588,6 +588,14 @@ def _mismatch_snapshot(mismatch_pct: float) -> dict:
     rep = evaluate_printer(_monolith(gantry__belt__tension_mismatch_pct=mismatch_pct))
     d = rep.to_dict(include_toolpath_segments=False)
     m, w = d["modal_fea"], d["workspace_frf"]
+    # The pinned fixture predates the additive fixed-shaft export. Check its
+    # contract separately and keep the exact comparison of all legacy fields.
+    for axis in ("shaper_x", "shaper_y"):
+        record = m[axis].pop("axis_model")
+        assert record["version"] == 1 and record["motor_compliance_included"] is False
+        assert record["locked_rotor_stiffness_n_m"] == pytest.approx(
+            record["moving_mass_kg"] * (math.tau * record["locked_rotor_frequency_hz"]) ** 2
+        )
     return {
         "shaper_x": m["shaper_x"],
         "shaper_y": m["shaper_y"],
@@ -1026,3 +1034,19 @@ def test_kalico_stretch_updates_achievable_max_accel_with_disclaimer() -> None:
         panel_mesh_n=2,
     )
     assert zvd_rep.motion_limits["kalico_stretch_applied"] is False
+
+def test_fixed_shaft_export_combines_static_compliances():
+    from printsim.fea.modal import _recommend_shaper, _shaper_dict
+
+    for frame_hz, motor_k in ((123.0, 200000.0), (270.0, 500000.0)):
+        result, _ = _recommend_shaper(
+            axis="x", structural_hz=frame_hz, belt_hz=150, motor_hz=190,
+            bracket_hz=300, drive_hz=125, c_struct_m_per_n=1 / 200000,
+            m_moving_kg=0.5, k_belt_n_m=100000, k_motor_n_m=motor_k,
+            k_bracket_n_m=100000, k_drive_n_m=50000, configured_accel=5000,
+            shaper_choice="mzv",
+        )
+        model = _shaper_dict(result)["axis_model"]
+        # A 1 N load deflects belt and bracket by 10 µm each and frame by 5 µm.
+        assert model["locked_rotor_stiffness_n_m"] == pytest.approx(40000)
+        assert model["locked_rotor_frequency_hz"] == pytest.approx(math.sqrt(80000) / math.tau)

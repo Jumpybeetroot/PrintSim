@@ -20,6 +20,7 @@ from typing import Any
 
 import yaml
 
+from printsim.resources import RESOURCE_ROOT
 from printsim.engine.diagnostics import (
     PrinterDiagnosis,
     apply_dot_overrides,
@@ -37,7 +38,7 @@ from printsim.engine.manifest import (
 from printsim.schema import PrinterSpec
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-EXAMPLES_DIR = PROJECT_ROOT / "examples"
+EXAMPLES_DIR = RESOURCE_ROOT / "examples"
 
 CACHE_SCHEMA_VERSION = "2.0"
 DEFAULT_CACHE_DB = PROJECT_ROOT / ".cache" / "sweeps" / "sweep_cache.sqlite"
@@ -54,6 +55,7 @@ def _resolve_base_spec_path(raw_path: str | Path, config_dir: Path) -> Path:
     candidates = [
         config_dir / p,
         PROJECT_ROOT / p,
+        RESOURCE_ROOT / p,
         p,
         EXAMPLES_DIR / f"{raw_path}.yaml",
     ]
@@ -210,6 +212,7 @@ def _eval_printer_case_worker(
         eval_kwargs: dict[str, Any] = {
             "gcode_text": eval_options.get("gcode_text"),
             "toolhead_rel_pos": tuple(eval_options.get("toolhead_rel_pos", (0.5, 0.5, 0.5))),
+            "position_ref": eval_options.get("position_ref", "gantry"),
             "filament_id": str(eval_options.get("filament_id", "pla")),
             "panel_mesh_n": int(eval_options.get("panel_mesh_n", 3)),
             "bed_mesh_n": int(eval_options.get("bed_mesh_n", 8)),
@@ -457,6 +460,7 @@ def _run_printer_sweep(
 
     raw_rel_pos = config_data.get("toolhead_rel_pos", (0.5, 0.5, 0.5))
     toolhead_rel_pos = (float(raw_rel_pos[0]), float(raw_rel_pos[1]), float(raw_rel_pos[2]))
+    position_ref = str(config_data.get("position_ref", "gantry"))
     panel_mesh_n = int(config_data.get("panel_mesh_n", 3))
     bed_mesh_n = int(config_data.get("bed_mesh_n", 8))
     include_advanced_analysis = bool(config_data.get("include_advanced_analysis", True))
@@ -470,6 +474,7 @@ def _run_printer_sweep(
     eval_options: dict[str, Any] = {
         "gcode_text": gcode_text,
         "toolhead_rel_pos": toolhead_rel_pos,
+        "position_ref": position_ref,
         "filament_id": filament_id,
         "panel_mesh_n": panel_mesh_n,
         "bed_mesh_n": bed_mesh_n,
@@ -498,6 +503,7 @@ def _run_printer_sweep(
             gcode_text=gcode_text,
             include_gcode=include_gcode,
             toolhead_rel_pos=toolhead_rel_pos,
+            position_ref=position_ref,
             panel_mesh_n=panel_mesh_n,
             bed_mesh_n=bed_mesh_n,
             include_advanced_analysis=include_advanced_analysis,
@@ -535,7 +541,7 @@ def _run_printer_sweep(
                     metrics=dict(cached_payload.get("metrics") or {}),
                     diagnosis=cached_payload.get("diagnosis"),
                     cache_key=ckey,
-                    manifest=cached_payload.get("manifest") or manifest.to_dict(),
+                    manifest=manifest.to_dict(),
                     cache_miss_reasons=[],
                 )
             else:
@@ -570,7 +576,9 @@ def _run_printer_sweep(
             for idx, payload in worker_outputs:
                 ckey = key_by_idx[idx]
                 manifest_dict = manifest_by_idx[idx].to_dict()
-                payload["manifest"] = manifest_dict
+                # Only numerical dependencies belong in the shared cache. Bundle
+                # preferences are per-export, including when reading old cache rows.
+                payload["manifest"] = manifest_by_idx[idx].dependency_payload()
                 label = str(payload["label"])
                 overrides = dict(payload["overrides"])
                 if conn is not None and payload.get("status") == "ok":

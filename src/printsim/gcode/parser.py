@@ -117,6 +117,7 @@ class GCodeMove:
 class GCodeCoverageReport:
     """Structured accounting of how each non-comment command line was interpreted."""
 
+    dialect: str = "kalico"
     total_lines: int = 0
     command_lines: int = 0
     modeled_lines: int = 0
@@ -133,6 +134,7 @@ class GCodeCoverageReport:
 
     def to_dict(self) -> dict:
         return {
+            "dialect": self.dialect,
             "total_lines": self.total_lines,
             "command_lines": self.command_lines,
             "modeled_lines": self.modeled_lines,
@@ -183,25 +185,92 @@ def _extract_params(rest: str) -> tuple[dict[str, float], bool]:
     return params, has_junk
 
 
+@dataclass
+class MotionModes:
+    """Coordinate state shared by the native planner and 3D firmware adapters.
+
+    Homing assumes zero offsets. Independent extrusion and P/T limits are
+    retained for the non-Klipper comparison dialects.
+    """
+    dialect: str = "kalico"
+    absolute_xyz: bool = True
+    absolute_e: bool = True
+    origin: list[float] = field(default_factory=lambda: [0.0] * 3)
+    e_pos: float = 0.0
+    print_accel: float | None = None
+    travel_accel: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.dialect not in ("kalico", "klipper", "marlin", "reprapfirmware", "serval"):
+            raise ValueError(f"Unsupported G-code dialect {self.dialect!r}")
+
+    @property
+    def klipper_modes(self) -> bool:
+        return self.dialect in ("kalico", "klipper")
+
+    def home(self, pos, selectors: str) -> tuple[float, ...]:
+        axes = set(selectors.upper()) & set("XYZ") or set("XYZ")
+        values = list(pos)
+        for i, axis in enumerate("XYZ"):
+            if axis in axes:
+                self.origin[i] = values[i] = 0.0
+        return tuple(values)
+
+    def set_position(self, pos, words: dict[str, float]) -> None:
+        if self.klipper_modes and not words:
+            words = dict.fromkeys("XYZE", 0.0)
+        for i, axis in enumerate("XYZ"):
+            if axis in words:
+                self.origin[i] = pos[i] - words[axis]
+        if "E" in words:
+            self.e_pos = words["E"]
+
+    def set_acceleration(self, words: dict[str, float]) -> bool:
+        if "S" in words:
+            if words["S"] <= 0:
+                return False
+            self.print_accel = self.travel_accel = words["S"]
+            return True
+        if self.klipper_modes:
+            if min(words.get("P", 0.0), words.get("T", 0.0)) <= 0.0:
+                return False
+            self.print_accel = self.travel_accel = min(words["P"], words["T"])
+            return True
+        if words.get("P", 0.0) > 0:
+            self.print_accel = words["P"]
+        if words.get("T", 0.0) > 0:
+            self.travel_accel = words["T"]
+        return max(words.get("P", 0.0), words.get("T", 0.0)) > 0
+
+    def move(self, pos, words: dict[str, float]) -> tuple[tuple[float, ...], float]:
+        xyz = tuple(
+            words[axis] + (self.origin[i] if self.absolute_xyz else pos[i])
+            if axis in words else pos[i]
+            for i, axis in enumerate("XYZ")
+        )
+        de = 0.0
+        if "E" in words:
+            absolute = self.absolute_e and (self.absolute_xyz or not self.klipper_modes)
+            de = words["E"] - self.e_pos if absolute else words["E"]
+            self.e_pos += de
+        return xyz, de
+
+
 def parse_gcode_with_coverage(
-    gcode_text: str, *, max_moves: int | None = None,
+    gcode_text: str, *, max_moves: int | None = None, dialect: str = "kalico",
 ) -> tuple[list[GCodeMove], GCodeCoverageReport]:
     """Parse standard G-code text into linear 3D moves plus a structured coverage report."""
     moves: list[GCodeMove] = []
     pos = np.array([0.0, 0.0, 0.0], dtype=float)
-    e_pos = 0.0
+    modes = MotionModes(dialect)
     feedrate = 60.0  # mm/s raw modal commanded feedrate
     velocity_limit_mm_s = math.inf  # Klipper SET_VELOCITY_LIMIT VELOCITY
     speed_factor = 1.0  # M220 S<pct> multiplier
     extrude_factor = 1.0  # M221 S<pct> multiplier
-    abs_xyz = True
-    abs_e = True
-    print_accel_override: float | None = None
-    travel_accel_override: float | None = None
     last_ext_z = -1.0
     layer_idx = 0
 
-    coverage = GCodeCoverageReport()
+    coverage = GCodeCoverageReport(dialect=dialect)
 
     def _check_move_budget(additional: int = 1) -> None:
         if max_moves is not None and len(moves) + additional > max_moves:
@@ -261,21 +330,17 @@ def parse_gcode_with_coverage(
 
             if cmd == "G28":
                 # G28 accepts bare and numeric axis words, including packed forms like G28X0Y0.
-                selectors = rest.upper()
-                home_axes = set(selectors) & set("XYZ")
-                for axis, name in enumerate("XYZ"):
-                    if not home_axes or name in home_axes:
-                        pos[axis] = 0.0
+                pos = np.asarray(modes.home(pos, rest))
                 _record_modeled("G28")
                 continue
 
             params, has_junk = _extract_params(rest)
 
             if cmd == "G90":
-                abs_xyz = True
+                modes.absolute_xyz = True
                 _record_modeled("G90")
             elif cmd == "G91":
-                abs_xyz = False
+                modes.absolute_xyz = False
                 _record_modeled("G91")
             elif cmd in ("G17", "G21"):
                 _record_modeled(cmd)  # Default XY arc plane and millimeter axes.
@@ -284,35 +349,21 @@ def parse_gcode_with_coverage(
             ):
                 _record_modeled(cmd)  # Explicitly disable volumetric mode: E is linear filament.
             elif cmd == "M82":
-                abs_e = True
+                modes.absolute_e = True
                 _record_modeled("M82")
             elif cmd == "M83":
-                abs_e = False
+                modes.absolute_e = False
                 _record_modeled("M83")
             elif cmd == "G92":
                 if has_junk:
                     _record_unresolved("G92", line_no, raw_line)
                     continue
-                if "X" in params:
-                    pos[0] = params["X"]
-                if "Y" in params:
-                    pos[1] = params["Y"]
-                if "Z" in params:
-                    pos[2] = params["Z"]
-                if "E" in params:
-                    e_pos = params["E"]
+                modes.set_position(pos, params)
                 _record_modeled("G92")
             elif cmd == "M204":
-                if has_junk:
+                if has_junk or not modes.set_acceleration(params):
                     _record_unresolved("M204", line_no, raw_line)
                     continue
-                if "S" in params and params["S"] > 0.0:
-                    print_accel_override = params["S"]
-                    travel_accel_override = params["S"]
-                if "P" in params and params["P"] > 0.0:
-                    print_accel_override = params["P"]
-                if "T" in params and params["T"] > 0.0:
-                    travel_accel_override = params["T"]
                 _record_modeled("M204")
             elif cmd == "M220":
                 if has_junk:
@@ -362,20 +413,9 @@ def parse_gcode_with_coverage(
                     feedrate = params["F"] / 60.0  # mm/min -> mm/s
                 eff_feedrate = feedrate * speed_factor
 
-                new_pos = pos.copy()
-                for ax_idx, ax_key in enumerate(("X", "Y", "Z")):
-                    if ax_key in params:
-                        new_pos[ax_idx] = params[ax_key] if abs_xyz else pos[ax_idx] + params[ax_key]
-
-                de = 0.0
-                if "E" in params:
-                    if abs_e:
-                        raw_de = params["E"] - e_pos
-                        e_pos = params["E"]
-                    else:
-                        raw_de = params["E"]
-                        e_pos += raw_de
-                    de = raw_de * extrude_factor
+                xyz, raw_de = modes.move(pos, params)
+                new_pos = np.asarray(xyz)
+                de = raw_de * extrude_factor
 
                 def _emit_segment(p0: np.ndarray, p1: np.ndarray, seg_de: float) -> None:
                     nonlocal last_ext_z, layer_idx
@@ -390,15 +430,7 @@ def parse_gcode_with_coverage(
                         if last_ext_z >= 0:
                             layer_idx += 1
                         last_ext_z = float(p1[2])
-                    seg_accel = (
-                        print_accel_override
-                        if is_ext
-                        else (
-                            travel_accel_override
-                            if travel_accel_override is not None
-                            else print_accel_override
-                        )
-                    )
+                    seg_accel = modes.print_accel if is_ext else modes.travel_accel
                     moves.append(
                         GCodeMove(
                             index=len(moves),
@@ -534,7 +566,7 @@ def parse_gcode_with_coverage(
                                     if key_u == "VELOCITY":
                                         velocity_limit_mm_s = value
                                     else:
-                                        print_accel_override = travel_accel_override = value
+                                        modes.print_accel = modes.travel_accel = value
                                     applied_limit = True
                                 else:
                                     has_unmodeled_key = True
@@ -574,9 +606,9 @@ def parse_gcode_with_coverage(
     return moves, coverage
 
 
-def parse_gcode(gcode_text: str) -> list[GCodeMove]:
+def parse_gcode(gcode_text: str, *, dialect: str = "kalico") -> list[GCodeMove]:
     """Parse standard G-code text into a sequence of linear 3D moves."""
-    moves, _ = parse_gcode_with_coverage(gcode_text)
+    moves, _ = parse_gcode_with_coverage(gcode_text, dialect=dialect)
     return moves
 
 
