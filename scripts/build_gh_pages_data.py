@@ -30,7 +30,9 @@ STATIC_HARDWARE_DIR = WEB_PUBLIC / "api" / "assets" / "hardware"
 
 # Directories/files inside src/printsim excluded from the lean browser WASM zip
 _ZIP_EXCLUDED_PARTS = frozenset({"__pycache__", "api", "kb"})
-_ZIP_EXCLUDED_FILES = frozenset({"cli.py", "mcp_server.py", "visual.glb", "part_recipe.json"})
+_ZIP_EXCLUDED_FILES = frozenset(
+    {"cli.py", "research_cli.py", "mcp_server.py", "visual.glb", "part_recipe.json"}
+)
 _ZIP_EXCLUDED_SUFFIXES = frozenset(
     {".pyc", ".pyo", ".stl", ".step", ".stp", ".vtu", ".msh", ".png", ".npz"}
 )
@@ -60,7 +62,9 @@ def _build_wasm_zip(out_zip: Path) -> tuple[int, int]:
             if not file_path.is_file():
                 continue
             rel = file_path.relative_to(src_pkg)
-            if any(part in _ZIP_EXCLUDED_PARTS for part in rel.parts):
+            # The native SIL package launches firmware processes and uses
+            # sockets and SQLite. Browser simulation imports wasm_dispatch.
+            if rel.parts[0] == "sil" or any(part in _ZIP_EXCLUDED_PARTS for part in rel.parts):
                 continue
             if file_path.name in _ZIP_EXCLUDED_FILES:
                 continue
@@ -154,6 +158,7 @@ def main() -> None:
                     "spec": spec_dict,
                     "filament_id": "pla",
                     "toolhead_rel_pos": [0.5, 0.5, 0.5],
+                    "position_ref": "nozzle",
                     "include_toolpath_segments": True,
                 }
             ),

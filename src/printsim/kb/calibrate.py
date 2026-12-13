@@ -14,6 +14,7 @@ from printsim.kb.extract import (
     is_malformed_build_name,
 )
 from printsim.kb.store import TouchstoneKB
+from printsim.resources import RESOURCE_ROOT
 from printsim.schema import PrinterSpec
 
 _UNMAPPED_OUTLIER_RE = re.compile(
@@ -94,7 +95,7 @@ def _has_confident_preset_match(build: dict[str, Any], preset_path: Path) -> boo
 
 
 def _default_examples_dir() -> Path:
-    return Path(__file__).resolve().parents[3] / "examples"
+    return RESOURCE_ROOT / "examples"
 
 
 def _resolve_preset_yaml(build: dict[str, Any], examples_dir: Path) -> Path | None:

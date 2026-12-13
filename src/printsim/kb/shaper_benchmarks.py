@@ -17,6 +17,7 @@ from typing import Any
 
 import yaml
 
+from printsim.resources import RESOURCE_ROOT
 from printsim.engine import evaluate_printer
 from printsim.fea.klipper_shaper import (
     SHAPER_EI_DEFS,
@@ -139,11 +140,11 @@ GOLD_COREXY_OVERRIDE_PATHS: tuple[tuple[str, ...], ...] = (("gantry", "drive_mod
 
 
 def default_manifest_path() -> Path:
-    return Path(__file__).resolve().parents[3] / "data" / "touchstones" / "shaper_benchmarks.yaml"
+    return RESOURCE_ROOT / "data" / "touchstones" / "shaper_benchmarks.yaml"
 
 
 def default_examples_dir() -> Path:
-    return Path(__file__).resolve().parents[3] / "examples"
+    return RESOURCE_ROOT / "examples"
 
 
 def _deep_merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:

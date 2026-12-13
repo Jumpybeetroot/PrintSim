@@ -1239,8 +1239,9 @@ def _resolve_spec_path(spec_path: str | pathlib.Path) -> pathlib.Path:
     p = pathlib.Path(spec_path)
     if p.exists():
         return p
-    repo_root = pathlib.Path(__file__).resolve().parents[3]
-    candidate = repo_root / p
+    from printsim.resources import RESOURCE_ROOT
+
+    candidate = RESOURCE_ROOT / p
     if candidate.exists():
         return candidate
     return p

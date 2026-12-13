@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from printsim.resources import RESOURCE_ROOT
 from printsim.schema import PrinterSpec, get_material
 from printsim.thermal.filaments import get_filament
 from printsim.thermal.hotend import build_hotend_geometry_model, simulate_hotend_thermal
@@ -21,10 +22,10 @@ from printsim.thermal.melt_pde import (
 
 
 DEFAULT_FLOW_BENCHMARK_MANIFEST = (
-    Path(__file__).resolve().parents[3] / "data" / "touchstones" / "hotend_flow_benchmarks.yaml"
+    RESOURCE_ROOT / "data" / "touchstones" / "hotend_flow_benchmarks.yaml"
 )
 DEFAULT_FLOW_BASELINE = (
-    Path(__file__).resolve().parents[3] / "data" / "touchstones" / "hotend_flow_baseline.json"
+    RESOURCE_ROOT / "data" / "touchstones" / "hotend_flow_baseline.json"
 )
 
 

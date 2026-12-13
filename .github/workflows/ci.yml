@@ -115,3 +115,16 @@ jobs:
 
       - name: Build web bundle
         run: npm run build --prefix web
+
+      - name: Set up uv for the installed Studio check
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Check presets, benchmarks and Studio outside the checkout
+        run: |
+          uv build --wheel
+          uv sync --frozen --extra dev --no-install-project
+          uv pip install --no-deps dist/*.whl
+          .venv/bin/python -I scripts/check_installed_studio.py

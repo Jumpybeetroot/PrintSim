@@ -19,6 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
+from printsim.resources import RESOURCE_ROOT
 from printsim.schema import PrinterSpec
 
 ModelStatus = Literal["complete", "wip_specific", "generic_standin"]
@@ -830,7 +831,7 @@ def annotate_z_probes(
 def find_examples_dir() -> Path:
     """Locate the ``examples/`` directory in repo or Pyodide WASM virtual FS."""
     here = Path(__file__).resolve()
-    for parent in (here.parents[2], here.parents[1], Path("/printsim")):
+    for parent in (RESOURCE_ROOT, here.parents[1], Path("/printsim")):
         cand = parent / "examples"
         if cand.is_dir():
             return cand
