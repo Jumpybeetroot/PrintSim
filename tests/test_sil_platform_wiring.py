@@ -8,6 +8,7 @@ import sys
 
 import pytest
 from fastapi.testclient import TestClient
+from rich.text import Text
 from typer.testing import CliRunner
 
 from printsim.api.server import create_app
@@ -163,8 +164,10 @@ def test_cli_virtual_printer_help() -> None:
     runner = CliRunner()
     res = runner.invoke(cli_app, ["virtual-printer", "--help"])
     assert res.exit_code == 0
-    assert "--uds" in res.output
-    assert "--probe-kind" in res.output
+    # Typer can style the first dash separately on color terminals.
+    help_text = Text.from_ansi(res.output).plain
+    assert "--uds" in help_text
+    assert "--probe-kind" in help_text
 
 
 # ---------------------------------------------------------------------------
