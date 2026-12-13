@@ -27,6 +27,7 @@ from printsim.sil.firmware_adapter import (
     run_firmware_ab_benchmark,
     run_slicer_pipeline,
 )
+from printsim.sil.kalico_bridge import resolve_kalico_repo
 from printsim.sil.plant_3d import (
     BedMeshSurface3D,
     IdexConfig3D,
@@ -431,12 +432,19 @@ def test_toolchanger_mmu_indx_state_machines_and_faults() -> None:
     "benchmark_name",
     ["benchy_bow", "m3_m5_holes", "arachne_thin_wall", "multi_island_seam", "full_suite"],
 )
-def test_canonical_benchmarks_and_kalico_postprocess_pipeline(benchmark_name: str) -> None:
+@pytest.mark.parametrize("with_kalico", [False, True], ids=["standalone", "kalico"])
+def test_canonical_benchmarks_and_kalico_postprocess_pipeline(
+    benchmark_name: str, with_kalico: bool, tmp_path: pathlib.Path,
+) -> None:
+    repo = resolve_kalico_repo() if with_kalico else tmp_path
+    if with_kalico and not (repo / "scripts" / "kalico_gcode_postprocess.py").is_file():
+        pytest.skip("Kalico G-code postprocessor is not installed")
     slicer_res = run_slicer_pipeline(
         SlicerConfig(
             benchmark_name=benchmark_name,  # type: ignore[arg-type]
             num_layers=2,
             prefer_external_slicer=False,
+            kalico_repo=repo,
             enable_kalico_postprocess=True,
             enable_arc_fitting=True,
             enable_cpap_lookahead=True,
@@ -444,8 +452,13 @@ def test_canonical_benchmarks_and_kalico_postprocess_pipeline(benchmark_name: st
     )
     assert slicer_res.slicer_source == "canonical_builtin"
     assert len(slicer_res.raw_gcode.splitlines()) > 20
-    assert slicer_res.postprocess_summary.applied is True
-    assert slicer_res.postprocess_summary.feature_transitions >= 2
+    assert slicer_res.postprocess_summary.applied is with_kalico
+    if with_kalico:
+        assert slicer_res.postprocess_summary.source == "kalico_script"
+        assert slicer_res.postprocess_summary.feature_transitions >= 2
+    else:
+        assert slicer_res.postprocess_summary.source == "unavailable"
+        assert slicer_res.postprocessed_gcode == slicer_res.raw_gcode
 
     raw_moves = parse_gcode_3d_moves(slicer_res.raw_gcode)
     pp_moves = parse_gcode_3d_moves(slicer_res.postprocessed_gcode)
@@ -457,7 +470,7 @@ def test_canonical_benchmarks_and_kalico_postprocess_pipeline(benchmark_name: st
     e_pp = sum(m.de_mm for m in pp_moves)
     assert math.isclose(e_raw, e_pp, rel_tol=1e-4, abs_tol=1e-4)
 
-    if benchmark_name in ("m3_m5_holes", "full_suite"):
+    if with_kalico and benchmark_name in ("m3_m5_holes", "full_suite"):
         assert slicer_res.postprocess_summary.arcs_fitted >= 2
         assert slicer_res.postprocess_summary.arc_e_drift_mm < 1e-6
 
