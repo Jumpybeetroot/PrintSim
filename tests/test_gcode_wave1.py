@@ -485,6 +485,53 @@ def test_rank2_ringing_and_smoothing_wall_subdivision_invariance() -> None:
     assert vp_s_f.smoothing_length_mm == pytest.approx(vp_s_c.smoothing_length_mm, rel=1e-6)
     assert abs(vp_s_c.print_quality_score - vp_s_f.print_quality_score) < 1.0
 
+    # The straight continuation inherits the envelope without a second impulse.
+    fine = vp_r_f.to_dict()["segments"]
+    assert fine[3]["ringing_amplitude_um"] == 0
+    assert 0 < fine[3]["ringing_entry_um"] < fine[2]["ringing_entry_um"]
+    assert fine[3]["ringing_visible_length_mm"] == pytest.approx(1)
+    assert sum(s["ringing_visible_length_mm"] for s in fine) == pytest.approx(
+        vp_r_f.ringing_length_mm, abs=0.002
+    )
+    assert all(0 <= s["ringing_visible_length_mm"] <= 1 for s in fine[2:])
+    smoothed = vp_s_f.to_dict()
+    corner = smoothed["segments"][2]
+    assert corner["start_mm"] == [90, 50, 0]
+    assert corner["corner_smoothing_um"] > smoothed["corner_smoothing_limit_um"]
+    assert smoothed["segments"][3]["corner_smoothing_um"] == 0
+
+
+def test_spatial_defect_intervals_on_trapezoid() -> None:
+    """Visibility ends during cruise. Flow exceeds capacity between two symmetric ramps."""
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    spec.kinematics.max_accel_mm_s2 = 10000
+    spec.kinematics.max_velocity_mm_s = 300
+    spec.kinematics.input_shaper = "none"
+    asm = build_assembly(spec, panel_mesh_n=2)
+    thermal = simulate_hotend_thermal(spec, filament_id="pla")
+    modal, kin = _mock_modal_and_kin(spec, freq_hz=50, zeta=0.05)
+    # E4 over 100 mm, set capacity to cross the simulator's 3% margin at 100 mm/s.
+    area = math.pi * (spec.toolhead.extruder.filament_diameter_mm / 2) ** 2
+    thermal.max_volumetric_flow_mm3_s = 100 * area * 0.04 / 1.03
+    report = simulate_gcode("M83\nG1 X100 E4 F12000\nG4 P10", asm, modal, kin, thermal)
+    payload = report.to_dict()
+    wall, dwell = payload["segments"]
+    assert wall["underextrusion_start_mm"] == pytest.approx(100**2 / (2 * 10000))
+    assert wall["underextrusion_length_mm"] == pytest.approx(99)
+    # 200 mm/s after 20 ms and 2 mm of acceleration, then exponential decay.
+    cutoff_s = math.log(wall["ringing_entry_um"] / payload["ringing_visible_threshold_um"]) / (
+        2 * math.pi * 50 * 0.05
+    )
+    assert 0.02 < cutoff_s < 0.5
+    assert wall["ringing_visible_length_mm"] == pytest.approx(
+        2 + 200 * (cutoff_s - 0.02), abs=0.002
+    )
+    assert wall["cooling_warning"]
+    assert not dwell["cooling_warning"]
+    assert dwell["ringing_visible_length_mm"] == dwell["ringing_entry_um"] == 0
+    assert dwell["underextrusion_start_mm"] == dwell["underextrusion_length_mm"] == 0
+    assert report.to_dict(max_segments=0)["segments"] == []
+
 
 # ---------------------------------------------------------------------------
 # Rank 13: Independent simultaneous fault totals

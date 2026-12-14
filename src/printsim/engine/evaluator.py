@@ -34,7 +34,7 @@ from printsim.fea.rcsa import RCSAResult, analyze_toolhead_rcsa
 from printsim.fea.sensitivity import SensitivityReport, compute_structural_sensitivities
 from printsim.fea.solver import StaticFEAResult, solve_static_fea
 from printsim.gcode.ballbar import TimeDomainMetrologyResult, simulate_time_domain_metrology
-from printsim.gcode.parser import generate_benchmark_gcode
+from printsim.gcode.print_modes import PrintLimits, PrintProfile
 from printsim.gcode.simulator import VirtualPrintReport, simulate_gcode
 from printsim.geometry.bom import generate_bom
 from printsim.geometry.builder import AssemblyModel, build_assembly
@@ -1849,6 +1849,7 @@ def evaluate_printer(
     part_fields: bool = True,
     minimum_cruise_ratio: float = 0.0,
     position_ref: str = "gantry",
+    print_profile: PrintProfile | None = None,
 ) -> SimulationReport:
     """Run the full multiphysics simulation suite on a PrinterSpec.
 
@@ -1946,35 +1947,17 @@ def evaluate_printer(
     bom_total_mass_kg = float(bom.total_mass_kg)
 
     is_default_benchmark = gcode_text is None
+    print_limits = PrintLimits.resolve(
+        print_profile,
+        spec.kinematics,
+        benchmark=is_default_benchmark,
+        achievable_accel_mm_s2=motion_limits["achievable_max_accel_mm_s2"],
+        motor_velocity_mm_s=kinematics.motor_max_velocity_mm_s,
+        capacity_mm3_s=thermal.max_volumetric_flow_mm3_s,
+    )
     if gcode_text is None:
-        bx, by, _ = spec.kinematics.build_volume_mm
-        cube_size = min(40.0, bx * 0.25, by * 0.25)
-        bench_layer_h = 0.25
-        bench_line_w = 0.42
-        flow_v_bench = (float(thermal.max_volumetric_flow_mm3_s) * 0.98) / (
-            bench_line_w * bench_layer_h
-        )
-        achievable_v = max(
-            20.0,
-            min(float(spec.kinematics.max_velocity_mm_s), float(kinematics.motor_max_velocity_mm_s)),
-        )
-        bench_accel = max(
-            500.0,
-            min(
-                float(spec.kinematics.max_accel_mm_s2),
-                float(motion_limits["achievable_max_accel_mm_s2"]),
-            ),
-        )
-        bench_infill_v = max(15.0, min(320.0, achievable_v * 0.85, flow_v_bench))
-        bench_print_v = max(15.0, min(220.0, achievable_v * 0.65, flow_v_bench * 0.85))
-        gcode_text = f"M204 S{bench_accel:.0f}\n" + generate_benchmark_gcode(
-            build_center_xy=(bx * 0.5, by * 0.5),
-            size_mm=cube_size,
-            height_mm=15.0,
-            layer_height_mm=bench_layer_h,
-            print_speed_mm_s=bench_print_v,
-            infill_speed_mm_s=bench_infill_v,
-            travel_speed_mm_s=achievable_v,
+        gcode_text = print_limits.benchmark_gcode(
+            spec.kinematics, spec.toolhead.extruder.filament_diameter_mm
         )
 
     vprint = simulate_gcode(
@@ -1985,6 +1968,7 @@ def evaluate_printer(
         thermal,
         motion_limits=motion_limits,
         minimum_cruise_ratio=minimum_cruise_ratio,
+        print_limits=print_limits,
     )
     scores, diagnostics = _compute_scores_and_diagnostics(
         spec,

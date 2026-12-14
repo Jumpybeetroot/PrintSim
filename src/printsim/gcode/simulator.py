@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import numpy as np
@@ -24,6 +24,7 @@ from printsim.gcode.parser import (
     parse_gcode,
     parse_gcode_with_coverage,
 )
+from printsim.gcode.print_modes import PrintLimits
 from printsim.geometry.builder import AssemblyModel
 from printsim.kinematics.collision import check_trajectory_bounds
 from printsim.kinematics.solvers import (
@@ -320,6 +321,11 @@ class ToolpathSegmentResult:
     motor_required_torque_nm: float = 0.0
     motor_peak_rpm: float = 0.0
     motor_limiting_actuator: str = "none"
+    # Distances follow the move from start_mm, including acceleration ramps.
+    ringing_entry_um: float = 0.0
+    ringing_visible_length_mm: float = 0.0
+    underextrusion_start_mm: float = 0.0
+    cooling_warning: bool = False
 
 
 @dataclass
@@ -394,12 +400,23 @@ class VirtualPrintReport:
     y_damping_ratio: float = 0.0
     x_ring_decay_90_mm: float = 0.0
     y_ring_decay_90_mm: float = 0.0
+    toolpath_intervals_approximate: bool = False
+    limits: PrintLimits | None = None
+    peak_accel_mm_s2: float = 0.0
 
     def to_dict(self, max_segments: int = 1500) -> dict:
         # Downsample very large G-code toolpaths while preserving faults and local extrema
         segs = _downsample_toolpath_segments(self.segments, max_segments)
 
         return {
+            "limits": (
+                {**asdict(self.limits), "peak_accel_mm_s2": self.peak_accel_mm_s2}
+                if self.limits else None
+            ),
+            "corner_exceedances": {
+                str(tol): sum(1 for s in self.segments if s.is_extrusion and s.corner_smoothing_um > tol)
+                for tol in (20, 50, 100, 200)
+            },
             "total_time_s": round(self.total_time_s, 1),
             "theoretical_time_s": round(self.theoretical_time_s, 1),
             "motion_feasible": self.motion_feasible,
@@ -413,11 +430,14 @@ class VirtualPrintReport:
             "filament_used_mm": round(self.filament_used_mm, 1),
             "filament_used_g": round(self.filament_used_g, 2),
             "avg_print_speed_mm_s": round(self.avg_print_speed_mm_s, 1),
-            "peak_print_speed_mm_s": round(self.peak_print_speed_mm_s, 1),
-            "peak_volumetric_flow_mm3_s": round(self.peak_volumetric_flow_mm3_s, 2),
+            "peak_print_speed_mm_s": self.peak_print_speed_mm_s,
+            "peak_volumetric_flow_mm3_s": self.peak_volumetric_flow_mm3_s,
             "max_ringing_severity": round(self.max_ringing_severity, 3),
-            "max_ringing_amplitude_um": round(self.max_ringing_amplitude_um, 2),
-            "max_corner_smoothing_um": round(self.max_corner_smoothing_um, 2),
+            "max_ringing_amplitude_um": self.max_ringing_amplitude_um,
+            "max_corner_smoothing_um": self.max_corner_smoothing_um,
+            "ringing_visible_threshold_um": RINGING_VISIBLE_AMPLITUDE_UM,
+            "corner_smoothing_limit_um": CORNER_SMOOTHING_LIMIT_UM,
+            "toolpath_intervals_approximate": self.toolpath_intervals_approximate,
             "underextrusion_segments": self.underextrusion_segments,
             "ringing_segments": self.ringing_segments,
             "smoothing_segments": self.smoothing_segments,
@@ -477,9 +497,15 @@ class VirtualPrintReport:
                     "is_extrusion": s.is_extrusion,
                     "peak_speed_mm_s": round(s.peak_speed_mm_s, 1),
                     "volumetric_flow_mm3_s": round(s.volumetric_flow_mm3_s, 2),
+                    "peak_volumetric_flow_mm3_s": s.peak_volumetric_flow_mm3_s,
                     "ringing_severity": round(s.ringing_severity, 3),
                     "ringing_amplitude_um": round(s.ringing_amplitude_um, 2),
-                    "corner_smoothing_um": round(s.corner_smoothing_um, 2),
+                    "ringing_entry_um": s.ringing_entry_um,
+                    "ringing_visible_length_mm": round(s.ringing_visible_length_mm, 4),
+                    "underextrusion_start_mm": round(s.underextrusion_start_mm, 4),
+                    "underextrusion_length_mm": round(s.underextrusion_length_mm, 4),
+                    "cooling_warning": s.cooling_warning,
+                    "corner_smoothing_um": s.corner_smoothing_um,
                     "defect": s.defect,
                     "defects": list(s.defects),
                     "motion_feasible": s.motion_feasible,
@@ -825,6 +851,7 @@ def simulate_gcode(
     minimum_cruise_ratio: float = 0.0,
     motion_limits: dict[str, Any] | None = None,
     pressure_advance_s: float | str | None = None,
+    print_limits: PrintLimits | None = None,
 ) -> VirtualPrintReport:
     """Execute a virtual print of G-code through lookahead motion & multiphysics defect models.
 
@@ -842,6 +869,7 @@ def simulate_gcode(
             "unscored_unparsed" if coverage.unresolved_lines > 0 else "unscored_empty"
         )
         return VirtualPrintReport(
+            limits=print_limits,
             total_time_s=0.0,
             total_moves=0,
             extrusion_moves=0,
@@ -884,7 +912,8 @@ def simulate_gcode(
 
     n = len(moves)
     scv = kin.square_corner_velocity_mm_s
-    plan = plan_moves(moves, kin)
+    planner_kin = print_limits.prepare_moves(moves, kin, fil_area) if print_limits else kin
+    plan = plan_moves(moves, planner_kin)
     dirs = plan.dirs
     lengths = plan.lengths_mm
     v_targets = plan.v_targets_mm_s
@@ -1037,6 +1066,7 @@ def simulate_gcode(
     ext_dist = 0.0
     ext_time = 0.0
     peak_speed = 0.0
+    peak_accel = 0.0
     peak_flow = 0.0
     max_ringing = 0.0
     max_ringing_um = 0.0
@@ -1139,6 +1169,9 @@ def simulate_gcode(
         amp_um = 0.0
         ringing_sev = 0.0
         corner_smooth_um = 0.0
+        entry_ring_amp = 0.0
+        d_vis_seg = 0.0
+        seg_underext_start = 0.0
         seg_underext_len = 0.0
         seg_underext_dur = 0.0
         seg_decay_rate = ring_env_decay_rate
@@ -1148,6 +1181,12 @@ def simulate_gcode(
             ext_time += dt
             total_fil_mm += m.extrude_mm
             peak_speed = max(peak_speed, v_peak)
+            # Peak tangential acceleration on the extrusion leg. A short S-curve
+            # may reverse jerk before it reaches the requested acceleration.
+            if jerk_times is not None:
+                peak_accel = max(peak_accel, max_jerk * float(max(jerk_times[i])))
+            elif t_accs[i] > 0 or t_decs[i] > 0:
+                peak_accel = max(peak_accel, float(accels[i]))
             peak_flow = max(peak_flow, peak_segment_flow)
 
             # Skip artificial interior impulses on collinear subdivisions with continuous
@@ -1456,6 +1495,12 @@ def simulate_gcode(
                     float(t_decs[i]),
                     float(d_flats[i]),
                 )
+                if seg_underext_len > 0.0 and accel_i > 1e-6:
+                    # Solve v² = v_entry² + 2 a s for the first crossing.
+                    seg_underext_start = min(
+                        seg_len - seg_underext_len,
+                        max(0.0, (v_flow_limit**2 - float(junction_v[i])**2) / (2.0 * accel_i)),
+                    )
                 underext_duration_s += seg_underext_dur
                 underext_length_mm += seg_underext_len
                 underext_volume_mm3 += seg_underext_len * linear_vol_mm3_per_mm
@@ -1516,12 +1561,15 @@ def simulate_gcode(
                 ringing_severity=ringing_sev,
                 defect=defect,
                 ringing_amplitude_um=amp_um,
+                ringing_entry_um=entry_ring_amp,
+                ringing_visible_length_mm=min(d_vis_seg, seg_len),
                 corner_smoothing_um=corner_smooth_um,
                 source_line=m.source_line,
                 defects=seg_defects,
                 dwell_s=m.dwell_s,
                 peak_volumetric_flow_mm3_s=peak_segment_flow,
                 underextrusion_length_mm=seg_underext_len,
+                underextrusion_start_mm=seg_underext_start,
                 underextrusion_duration_s=seg_underext_dur,
                 motion_feasible=seg_motion_feasible,
                 pa_deposited_volume_mm3=seg_pa_dep_mm3,
@@ -1582,7 +1630,10 @@ def simulate_gcode(
 
     # Part cooling check: min layer time threshold improves with higher cooling fan CFM
     min_safe_layer_s = max(2.0, 12.0 - 0.75 * spec.toolhead.hotend.part_cooling_cfm)
-    cooling_warn_layers = sum(1 for t in layer_times.values() if t < min_safe_layer_s)
+    short_layers = {layer for layer, t in layer_times.items() if t < min_safe_layer_s}
+    cooling_warn_layers = len(short_layers)
+    for segment in segments:
+        segment.cooling_warning = segment.is_extrusion and segment.layer_index in short_layers
 
     motion_feasible = infeasible_count == 0
     infeasible_axes = [ax for ax in ("X", "Y") if ax in infeasible_axes_set]
@@ -1700,6 +1751,8 @@ def simulate_gcode(
         filament_used_g=fil_g,
         avg_print_speed_mm_s=avg_print_speed,
         peak_print_speed_mm_s=peak_speed,
+        limits=print_limits,
+        peak_accel_mm_s2=peak_accel,
         peak_volumetric_flow_mm3_s=peak_flow,
         max_ringing_severity=max_ringing,
         underextrusion_segments=underext_count,
@@ -1758,4 +1811,5 @@ def simulate_gcode(
         y_damping_ratio=zeta_y,
         x_ring_decay_90_mm=x_ring_decay_90_mm,
         y_ring_decay_90_mm=y_ring_decay_90_mm,
+        toolpath_intervals_approximate=max_jerk > 0.0 or corner_blends is not None,
     )

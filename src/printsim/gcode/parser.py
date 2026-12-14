@@ -620,6 +620,7 @@ def generate_benchmark_gcode(
     print_speed_mm_s: float = 240.0,
     infill_speed_mm_s: float = 340.0,
     travel_speed_mm_s: float = 450.0,
+    filament_diameter_mm: float = 1.75,
 ) -> str:
     """Generate a synthetic calibration cube + sharp-corner ringing & flow benchmark G-code."""
     cx, cy = build_center_xy
@@ -627,8 +628,8 @@ def generate_benchmark_gcode(
     x0, x1 = cx - half, cx + half
     y0, y1 = cy - half, cy + half
 
-    # Filament E per mm of 0.42mm width x layer_height extrusion for 1.75mm filament
-    fil_area = math.pi * (1.75 * 0.5) ** 2
+    # Filament E per mm for the same deposited cross section at any stock diameter.
+    fil_area = math.pi * (filament_diameter_mm * 0.5) ** 2
     e_per_mm = (0.42 * layer_height_mm) / fil_area
 
     lines = [
