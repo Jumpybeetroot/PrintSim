@@ -304,6 +304,11 @@ const CACHEABLE_POST_PATHS = new Set<string>([
 
 /** Long-running endpoints routed to Worker #2 (heavy) so interactive edits stay responsive. */
 const HEAVY_POST_PATHS = new Set<string>([
+  "/api/print/preview",
+  "/api/upgrades/measured",
+  "/api/compare-ab",
+  "/api/upgrades/optimize",
+  "/api/next-measurement",
   "/api/upgrades/compare-print",
   "/api/verify/deep",
   "/api/verify/signoff",
@@ -317,6 +322,16 @@ const HEAVY_POST_PATHS = new Set<string>([
 
 function defaultJobLabel(cleanPath: string): string {
   switch (cleanPath) {
+    case "/api/print/preview":
+      return "Simulating print preview…";
+    case "/api/upgrades/measured":
+      return "Comparing measured and modeled frequencies…";
+    case "/api/compare-ab":
+      return "Comparing builds under uncertainty…";
+    case "/api/upgrades/optimize":
+      return "Checking upgrade packages…";
+    case "/api/next-measurement":
+      return "Ranking baseline measurements…";
     case "/api/upgrades/compare-print":
       return "Comparing builds on this print…";
     case "/api/belt-sim":
@@ -856,6 +871,7 @@ export function installPagesApiBridge(): void {
       }
     } else {
       await manifestPromise;
+      if (signal?.aborted) throw abortError();
     }
 
     const isHeavy = method === "POST" && HEAVY_POST_PATHS.has(cleanPath);

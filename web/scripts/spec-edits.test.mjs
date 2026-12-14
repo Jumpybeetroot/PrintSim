@@ -1081,7 +1081,7 @@ test("BaselineCompareDrawer collapses zero-delta rows when identical and leads w
   assert.match(changedHtml, /Belt \(.*→.*\)/);
   assert.match(changedHtml, /Shifted/);
   assert.match(changedHtml, /Y Shaper → <strong>Motor Torque<\/strong>/);
-  assert.match(changedHtml, /Nominal model delta:/);
+  assert.match(changedHtml, /nominal change above excludes uncertainty/);
   assert.match(changedHtml, /Show \d+ unchanged row/);
   // Unchanged metrics like Gravity Sag and Max Volumetric Flow should be collapsed by default
   assert.doesNotMatch(changedHtml, /Gravity Sag \(Nozzle\)/);
@@ -1330,7 +1330,8 @@ test("BaselineCompareDrawer surfaces break-even BOM quote and paired A/B uncerta
     guidedGoal: "accel",
   }));
   assert.match(htmlGain, /Supported Gain/);
-  assert.match(htmlGain, /Paired Uncertainty \(90% PI\)/);
+  assert.match(htmlGain, /Paired 90% prediction interval/);
+  assert.match(htmlGain, /Historical coverage varies by printer/);
   assert.match(htmlGain, /Break-Even BOM Quote/);
   assert.match(htmlGain, /Break-even unpriced quote ≤ \$152\.00/);
   assert.match(htmlGain, /Custom Linear Motor Pair/);
@@ -1987,4 +1988,115 @@ test("replay hotspots use seconds from the API and compare errors at matching ti
   assert.match(render(), /5\.0 µm → 8\.0 µm/);
   timeline.t_s = [0.03];
   assert.doesNotMatch(render(), /µm →/);
+});
+
+test("paired comparisons send the exact hardware and shared simulation settings, excluding G-code", async (t) => {
+  const { pairedRequest, checkUncertainty, nextMeasurement } = await vite.ssrLoadModule("/src/utils/pairedComparison.ts");
+  const { isTrackedHeavyApiPath } = await vite.ssrLoadModule("/src/utils/localJobProgress.ts");
+  const settings = { filamentId: "asa", toolheadRelPos: [0.2, 0.7, 0.35], panelMeshN: 5, gcodeText: "private job" };
+  const a = { name: "Pinned" }, b = { name: "Edited" };
+  const make = goal => pairedRequest(a, b, settings, goal);
+  assert.equal(make("budget"), null);
+  assert.equal(make("flow"), null);
+  assert.equal(make("quality").primary_metric, "min_axis_hz");
+  assert.equal(make("stiffness").primary_metric, "combined_max_deflection_um");
+  const request = make("accel");
+  assert.deepEqual(request, {
+    baseline_spec: a, candidate_spec: b, primary_metric: "achievable_max_accel_mm_s2",
+    filament_id: "asa", toolhead_rel_pos: settings.toolheadRelPos, panel_mesh_n: 5,
+    position_ref: "nozzle", include_model_discrepancy: true,
+  });
+
+  const primary_metric = request.primary_metric;
+  const verdict = "indistinguishable";
+  const report = {
+    primary_metric, verdict, metrics: {
+      [primary_metric]: { lower: -520, median: 340, upper: 980, prob_candidate_beats_baseline: 0.73, verdict },
+    },
+  };
+  const useful = {
+    applicable: true, already_measured: false, decision_flip_probability: 0.14, variance_share_pct: 23,
+    label: "Weigh toolhead", how_to_measure: "Use a scale.", estimated_minutes: 5,
+  };
+  const inactive = [
+    { ...useful, applicable: false }, { ...useful, already_measured: true },
+    { ...useful, decision_flip_probability: 0, variance_share_pct: 0 },
+  ];
+  const replies = [
+    report, { primary_metric, recommendations: [...inactive, useful] },
+    { primary_metric, recommendations: inactive },
+    { ...report, primary_metric: "shaper_x_hz" }, { primary_metric, metrics: {} },
+  ];
+  const calls = [];
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    assert.equal(options.signal, controller.signal);
+    assert.deepEqual(JSON.parse(options.body), request);
+    assert.equal(options.method, "POST");
+    assert.equal(isTrackedHeavyApiPath(path), true);
+    calls.push(path);
+    if (options.signal.aborted) throw options.signal.reason;
+    return replies.length ? Response.json(replies.shift()) : Response.json({ detail: "Missing fixture" }, { status: 422 });
+  });
+  assert.deepEqual(await checkUncertainty(request, controller.signal), report);
+  assert.deepEqual(await nextMeasurement(request, controller.signal), useful);
+  assert.deepEqual(calls, ["/api/compare-ab", "/api/next-measurement"]);
+  assert.equal(await nextMeasurement(request, controller.signal), null);
+  await assert.rejects(checkUncertainty(request, controller.signal), /different metric/);
+  await assert.rejects(checkUncertainty(request, controller.signal), /incomplete comparison/);
+  await assert.rejects(nextMeasurement(request, controller.signal), /Missing fixture/);
+  controller.abort();
+  await assert.rejects(checkUncertainty(request, controller.signal), { name: "AbortError" });
+});
+
+test("Compare offers uncertainty only on a current pair, labels proxies and keeps missing prices unknown", () => {
+  const { spec, sim } = makeTridentFixture();
+  const edited = structuredClone(spec);
+  edited.gantry.belt.type = "gt2_9mm";
+  const stale = { primary_metric: "achievable_max_accel_mm_s2", verdict: "supported_gain",
+    metrics: { achievable_max_accel_mm_s2: { lower: 1, median: 2, upper: 3 } } };
+  const view = (props = {}) => renderToStaticMarkup(createElement(BaselineCompareDrawer, {
+    open: true, onClose() {}, baselineLabel: "Baseline", baselineSim: { ...sim, ab_uncertainty: stale },
+    currentSim: { ...sim, spec: edited, ab_uncertainty: stale }, baselineSpec: spec, currentSpec: edited,
+    comparisonInputs: { filamentId: "pla", toolheadRelPos: [0.5, 0.5, 0.5], panelMeshN: 3, gcodeText: "" },
+    baselineBom: { total_cost_usd: 450 }, currentBom: { total_cost_usd: 534.75 }, catalog: null, ...props,
+  }));
+  assert.match(view(), /Check uncertainty/);
+  assert.match(view(), /pinned baseline/);
+  const changedConditions = view({ currentSpec: spec, currentSim: sim });
+  assert.match(changedConditions, /Only simulation conditions changed/);
+  assert.doesNotMatch(changedConditions, /Check uncertainty/);
+  assert.match(view(), /Build cost change.*?\+\$84\.75/);
+  assert.doesNotMatch(view(), /Supported Gain|Find next measurement/);
+  assert.match(view({ currentBom: { total_cost_usd: null } }), /Build cost change.*?Unknown/);
+  assert.match(view({ guidedGoal: "quality" }), /Lower X\/Y resonance/);
+  assert.match(view({ guidedGoal: "stiffness" }), /Maximum combined deflection/);
+  for (const props of [{ guidedGoal: "flow" }, { guidedGoal: "budget" }, { upgradeInputsCurrent: false }]) {
+    assert.doesNotMatch(view(props), /Check uncertainty|Supported Gain/);
+  }
+});
+
+test("next measurements retain the paired verdict while running, retrying and showing results", async () => {
+  const { CompareEvidence } = await vite.ssrLoadModule("/src/components/CompareEvidence.tsx");
+  const verdict = compareInsights.formatAbUncertaintyVerdict({
+    primary_metric: "combined_max_deflection_um", verdict: "supported_gain", n: 24,
+    metrics: { combined_max_deflection_um: { unit: "um", lower: -3.2, median: -1.01, upper: -0.21,
+      baseline_nominal: 13.45, candidate_nominal: 12.44,
+      higher_is_better: false, prob_candidate_beats_baseline: 0.99, verdict: "supported_gain" } },
+  });
+  const view = study => renderToStaticMarkup(createElement(CompareEvidence, {
+    study: { canRun: true, ...study }, goal: "stiffness", verdict, ready: true,
+  }));
+  assert.match(view({}), /Find next measurement/);
+  assert.match(view({ busy: "measurement" }), /Supported Gain.*?Cancel/);
+  assert.match(view({ error: "Connection lost" }), /Supported Gain.*?Connection lost.*?Retry/);
+  assert.match(view({ measurement: null }), /no useful measurement/);
+  const result = view({ measurement: {
+    label: "Weigh toolhead", estimated_minutes: 5, decision_flip_probability: 0.143, how_to_measure: "Use a scale.",
+  } });
+  assert.match(result, /−0\.21\] µm/);
+  assert.match(result, /Both builds use the current filament, nozzle position and mesh/);
+  assert.match(result, /Baseline 13\.45 µm → current 12\.44 µm/);
+  assert.match(result, /about 5 min.*?Weigh toolhead.*?Use a scale.*?14\.3%/);
+  assert.doesNotMatch(result, /Find next measurement/);
 });

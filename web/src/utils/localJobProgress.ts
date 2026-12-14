@@ -20,6 +20,9 @@ export interface LocalJobProgress {
 }
 
 const HEAVY_JOB_LABELS: Record<string, string> = {
+  "/api/compare-ab": "Comparing builds under uncertainty",
+  "/api/upgrades/optimize": "Checking upgrade packages",
+  "/api/next-measurement": "Ranking baseline measurements",
   "/api/verify/deep": "Deep FEA verification",
   "/api/verify/signoff": "Sign-Off verification",
   "/api/optimize": "AI design optimization",

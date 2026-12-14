@@ -2670,13 +2670,21 @@ export interface ParetoOptResponse {
 export interface ToolpathSegment {
   index: number;
   layer_index: number;
+  source_line?: number | null;
   start_mm: [number, number, number];
   end_mm: [number, number, number];
   is_extrusion: boolean;
   peak_speed_mm_s: number;
   volumetric_flow_mm3_s: number;
+  peak_volumetric_flow_mm3_s?: number;
   ringing_severity: number;
+  ringing_entry_um?: number;
+  ringing_visible_length_mm?: number;
+  underextrusion_start_mm?: number;
+  underextrusion_length_mm?: number;
+  cooling_warning?: boolean;
   corner_smoothing_um?: number;
+  defects?: string[];
   defect:
     | "ok"
     | "travel"
@@ -2685,6 +2693,7 @@ export interface ToolpathSegment {
     | "underextrusion"
     | "step_skip"
     | "belt_slip"
+    | "infeasible_motion"
     | "cooling";
 }
 
@@ -3887,8 +3896,22 @@ export interface WeightShaperGainsSummary {
   items: WeightShaperGainItem[];
 }
 
+export type PrintPreviewMode = "configured" | "recommended" | "stress";
+
+export interface PrintPreviewLimits {
+  mode: PrintPreviewMode;
+  source: "benchmark" | "gcode";
+  accel_mm_s2: number;
+  speed_mm_s: number;
+  flow_mm3_s: number | null;
+  peak_accel_mm_s2: number;
+}
+
 export interface VirtualPrintReport {
+  limits?: PrintPreviewLimits | null;
   total_time_s: number;
+  quality_score_status?: string;
+  toolpath_intervals_approximate?: boolean;
   total_moves: number;
   extrusion_moves: number;
   layer_count: number;
@@ -3898,6 +3921,14 @@ export interface VirtualPrintReport {
   peak_print_speed_mm_s: number;
   peak_volumetric_flow_mm3_s: number;
   max_ringing_severity: number;
+  max_ringing_amplitude_um?: number;
+  ringing_length_mm?: number;
+  ringing_visible_threshold_um?: number;
+  x_ring_decay_90_mm?: number;
+  y_ring_decay_90_mm?: number;
+  corner_smoothing_limit_um?: number;
+  corner_exceedances?: Record<string, number>;
+  underextrusion_length_mm?: number;
   max_corner_smoothing_um?: number;
   underextrusion_segments: number;
   ringing_segments: number;
@@ -4789,6 +4820,8 @@ export interface PairedAbMetricUncertainty {
   unit?: string;
   higher_is_better?: boolean;
   nominal_delta?: number;
+  baseline_nominal?: number;
+  candidate_nominal?: number;
   lower: number;
   median: number;
   upper: number;
@@ -4806,6 +4839,21 @@ export interface PairedAbUncertaintyReport {
   is_identical?: boolean;
   n?: number;
   metrics?: Record<string, PairedAbMetricUncertainty>;
+}
+
+export interface MeasurementRecommendation {
+  label: string;
+  how_to_measure: string;
+  estimated_minutes: number;
+  decision_flip_probability: number;
+  variance_share_pct: number;
+  applicable: boolean;
+  already_measured: boolean;
+}
+
+export interface NextMeasurementReport {
+  primary_metric: string;
+  recommendations: MeasurementRecommendation[];
 }
 
 export type AdxlIdentifiabilityStatus = "identifiable" | "partially_confounded" | "confounded";

@@ -25,10 +25,13 @@ export interface AbUncertaintyBadge {
   verdict: PairedAbVerdict;
   label: string;
   tone: "ok" | "warn" | "bad";
+  nominalText: string | null;
+  conditions: string;
   intervalText: string | null;
   winProbText: string | null;
   sampleCount: number | null;
   reason: string;
+  caveat: string;
 }
 
 function fmtUsdExact(value: number): string {
@@ -246,13 +249,12 @@ function formatUnitGlyph(unit: string | undefined): string {
   return unit;
 }
 
-function formatSignedNumber(value: number, unit: string | undefined): string {
-  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+function formatNumber(value: number, unit: string | undefined, signed = false): string {
+  const sign = value > 0 && signed ? "+" : value < 0 ? "−" : "";
   const abs = Math.abs(value);
-  const formatted =
-    unit === "mm/s^2" || abs >= 100
-      ? Math.round(abs).toLocaleString()
-      : abs.toFixed(1).replace(/\.0$/, "");
+  const formatted = abs.toLocaleString(undefined, {
+    maximumFractionDigits: unit === "mm/s^2" ? 0 : 2,
+  });
   return `${sign}${formatted}`;
 }
 
@@ -265,9 +267,8 @@ export function formatAbUncertaintyVerdict(
 ): AbUncertaintyBadge | null {
   if (!report) return null;
 
-  const primary: PairedAbMetricUncertainty | undefined =
-    report.metrics?.[report.primary_metric] ??
-    (report.metrics ? Object.values(report.metrics)[0] : undefined);
+  const primary: PairedAbMetricUncertainty | undefined = report.metrics?.[report.primary_metric];
+  if (!primary) return null;
 
   const verdict: PairedAbVerdict = report.verdict ?? primary?.verdict ?? "indistinguishable";
   const label =
@@ -283,38 +284,33 @@ export function formatAbUncertaintyVerdict(
         ? "bad"
         : "warn";
 
-  let intervalText: string | null = null;
-  let winProbText: string | null = null;
-  if (primary) {
-    const unit = formatUnitGlyph(primary.unit);
-    const unitSuffix = unit ? ` ${unit}` : "";
-    intervalText = `[${formatSignedNumber(primary.lower, primary.unit)}, ${formatSignedNumber(
-      primary.upper,
-      primary.unit
-    )}]${unitSuffix} (median ${formatSignedNumber(primary.median, primary.unit)}${unitSuffix})`;
-    if (typeof primary.prob_candidate_beats_baseline === "number") {
-      winProbText = `P(current beats baseline) = ${Math.round(
-        primary.prob_candidate_beats_baseline * 100
-      )}%`;
-    }
-  }
+  const { unit, baseline_nominal, candidate_nominal } = primary;
+  const suffix = unit ? ` ${formatUnitGlyph(unit)}` : "";
+  const signed = (value: number) => formatNumber(value, unit, true);
+  const nominalText = baseline_nominal != null && candidate_nominal != null
+    ? `Baseline ${formatNumber(baseline_nominal, unit)}${suffix} → current ${formatNumber(candidate_nominal, unit)}${suffix}`
+    : null;
+  const intervalText = `[${signed(primary.lower)}, ${signed(primary.upper)}]${suffix} (median ${signed(primary.median)}${suffix})`;
+  const winProbText = typeof primary.prob_candidate_beats_baseline === "number"
+    ? `P(current beats baseline) = ${Math.round(primary.prob_candidate_beats_baseline * 100)}%` : null;
 
   const sampleCount = typeof report.n === "number" && report.n > 0 ? report.n : null;
-  const reason =
-    report.verdict_reason ||
-    (verdict === "indistinguishable"
-      ? "90% paired prediction interval overlaps practical equivalence under shared operating uncertainty."
-      : verdict === "supported_gain"
-        ? "90% paired prediction interval stays strictly above practical equivalence."
-        : "90% paired prediction interval stays strictly below practical equivalence.");
+  const reason = verdict === "indistinguishable"
+    ? "The estimated difference is too uncertain or too small to favor either build."
+    : verdict === "supported_gain"
+      ? "The full interval favors the current build."
+      : "The full interval favors the baseline.";
 
   return {
     verdict,
     label,
     tone,
+    nominalText,
+    conditions: "Both builds use the current filament, nozzle position and mesh.",
     intervalText,
     winProbText,
     sampleCount,
     reason,
+    caveat: "The 90% interval is a model estimate. Historical coverage varies by printer.",
   };
 }

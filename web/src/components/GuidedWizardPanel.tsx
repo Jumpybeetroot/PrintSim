@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { GuidedGoalControls } from "./GuidedGoalControls";
+import { UpgradeOptimizer } from "./UpgradeOptimizer";
+import type { LocalJobProgress } from "../utils/localJobProgress";
 import {
   ApplyPrinterSpec,
   BedMountType,
@@ -28,6 +30,7 @@ import {
   RailBlockType,
   RailPreloadType,
   RailQualityType,
+  SimulationInputs,
   SimulationResponse,
   SuspensionLineType,
   ToolheadConstructionType,
@@ -125,6 +128,8 @@ import {
 } from "../utils/hotendPresets";
 
 export interface GuidedWizardPanelProps {
+  optimizerInputs?: SimulationInputs;
+  optimizerProgress?: LocalJobProgress | null;
   catalog: CatalogResponse | null;
   sim: SimulationResponse | null;
   baselineSim: SimulationResponse | null;
@@ -218,6 +223,8 @@ function formatCostDelta(cur: number, base: number): { text: string; cls: string
 }
 
 export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
+  optimizerInputs,
+  optimizerProgress,
   catalog,
   sim,
   baselineSim,
@@ -2997,6 +3004,16 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                 </div>
               )}
             </div>
+
+            {spec && optimizerInputs && (
+              <UpgradeOptimizer
+                spec={spec}
+                inputs={optimizerInputs}
+                enabled={upgradeInputsCurrent}
+                progress={optimizerProgress}
+                onApply={onSpecChange}
+              />
+            )}
 
             {/* Interactive "What do you want to simulate?" Category Cards */}
             <div className="sub-block">

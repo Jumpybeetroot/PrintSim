@@ -1,0 +1,23 @@
+.upgrade-optimizer,
+.upgrade-ranking,
+.upgrade-option,
+.upgrade-optimizer label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.upgrade-optimizer label { gap: 4px; }
+.upgrade-optimizer :is(select, input, button) { width: 100%; min-width: 0; min-height: 32px; }
+.upgrade-optimizer strong { color: var(--text); }
+.upgrade-optimizer [role="status"]:empty { display: none; }
+.upgrade-optimizer [role="alert"] { color: var(--amber-text); }
+.upgrade-ranking { font-variant-numeric: tabular-nums; }
+.upgrade-ranking summary { cursor: pointer; color: var(--text); }
+.upgrade-ranking ul { list-style: none; padding: 0; margin: 0; }
+.upgrade-ranking li { margin: 8px 0; }
+.upgrade-ranking li span { display: block; }
+.upgrade-option { border-top: 1px solid var(--border); padding: 12px 0; }

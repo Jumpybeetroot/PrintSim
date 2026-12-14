@@ -1,7 +1,13 @@
-import { achievableAccelMmS2, buildCostUsd, inertialFlexUm, shaperResonanceHz } from "../utils/simMetrics";
+import { achievableAccelMmS2, buildCostUsd, formatUsd, inertialFlexUm, shaperResonanceHz } from "../utils/simMetrics";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
 import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
-import type { FixPreviewRunner } from "../utils/fixPreview";
+import { formatAddedCost, type FixPreviewRunner } from "../utils/fixPreview";
+import { PAIRED_METRICS, usePairedComparison } from "../utils/pairedComparison";
+import { diffPrinterSpecs } from "../utils/specDiff";
+import type { LocalJobProgress } from "../utils/localJobProgress";
+import { CompareEvidence } from "./CompareEvidence";
+import { MeasuredUpgrade, measurementSummary, type FrequencyComparison, type MeasurementPair,
+  type SavedReading } from "./MeasuredUpgrade";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ARCH_LABELS,
@@ -38,9 +44,11 @@ import {
   PrinterSpecData,
   ApplyPrinterSpec,
   SimulationResponse,
+  SimulationInputs,
 } from "../types";
 
 export interface BaselineCompareDrawerProps {
+  readingMemory?: React.MutableRefObject<SavedReading | null>;
   open: boolean;
   appliedPrintNotice?: React.ReactNode;
   onClose: () => void;
@@ -53,6 +61,8 @@ export interface BaselineCompareDrawerProps {
   currentBom: PrinterBOMResponse | null;
   catalog: CatalogResponse | null;
   guidedGoal?: WizardGoal;
+  comparisonInputs?: SimulationInputs;
+  jobProgress?: LocalJobProgress | null;
   abUncertainty?: PairedAbUncertaintyReport | null;
   breakevenQuote?: BomBreakEvenQuote | null;
   onPinCurrent?: () => void;
@@ -508,6 +518,12 @@ function collectSpecDiffs(
     push("Bed Temp", bedTargetLabel(base.bed.target_temp_c), bedTargetLabel(cur.bed.target_temp_c));
   }
 
+  // Some model settings are outside the curated hardware labels above.
+  if (diffs.length === 0) {
+    for (const change of diffPrinterSpecs(cur, base, catalog)) {
+      push(change.label, change.fromText, change.toText);
+    }
+  }
   return diffs;
 }
 
@@ -570,6 +586,9 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
   catalog,
   guidedGoal = "accel",
   abUncertainty,
+  readingMemory,
+  comparisonInputs,
+  jobProgress,
   breakevenQuote,
   onPinCurrent,
   onApplySpec,
@@ -709,9 +728,9 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
         baseCost,
         curCost,
         false,
-        1,
-        (v) => `$${Math.round(v).toLocaleString()}`,
-        (d) => `${d > 0 ? "+$" : "-$"}${Math.abs(Math.round(d)).toLocaleString()}`
+        0.005,
+        (v) => formatUsd(v, 2),
+        () => formatAddedCost(baseCost, curCost)
       ),
       buildRow(
         "composite",
@@ -804,14 +823,6 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
     [currentSim, currentSpec, catalog, guidedGoal, currentBom, skipped]
   );
 
-  const resolvedAbUncertainty = useMemo(
-    () =>
-      formatAbUncertaintyVerdict(
-        abUncertainty ?? currentSim?.ab_uncertainty ?? baselineSim?.ab_uncertainty ?? null
-      ),
-    [abUncertainty, currentSim?.ab_uncertainty, baselineSim?.ab_uncertainty]
-  );
-
   const breakEvenBom = useMemo(
     () =>
       resolveBreakEvenBomQuote(
@@ -840,6 +851,25 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
     [orderedMetrics]
   );
   const isIdentical = specDiffs.length === 0 && changedMetrics.length === 0;
+
+  const pairMetric = PAIRED_METRICS[guidedGoal];
+  const pair = useMemo(() => open && baselineSpec && currentSpec && comparisonInputs && upgradeInputsCurrent
+    ? { baseline: baselineSpec, candidate: currentSpec, inputs: comparisonInputs } : null,
+    [open, baselineSpec, currentSpec, comparisonInputs, upgradeInputsCurrent]);
+  const [adjustment, setAdjustment] = useState<{ pair: MeasurementPair; value: FrequencyComparison } | null>(null);
+  const measured = adjustment?.pair === pair ? adjustment.value : null;
+  const commonFits = (axis: "x" | "y") => {
+    const names = (sim: SimulationResponse | null) => (getAxisGraph(sim, axis)?.candidates ?? [])
+      .map((c) => c.name.toUpperCase().replace(/^KALICO_/, ""));
+    const current = new Set(names(currentSim));
+    return [...new Set(names(baselineSim))].filter((name) => current.has(name));
+  };
+  const study = usePairedComparison(baselineSpec, currentSpec,
+    open && specDiffs.length > 0 && upgradeInputsCurrent ? comparisonInputs : undefined, guidedGoal);
+  // Embedded reports are only for static views. Live studies belong to a specific pair of specs.
+  const report = comparisonInputs ? study.report : abUncertainty ?? currentSim?.ab_uncertainty;
+  const verdict = useMemo(() => upgradeInputsCurrent && report?.primary_metric === pairMetric?.id
+    ? formatAbUncertaintyVerdict(report) : null, [report, pairMetric, upgradeInputsCurrent]);
 
   const baseGraph = useMemo(() => getAxisGraph(baselineSim, psdAxis), [baselineSim, psdAxis]);
   const curGraph = useMemo(() => getAxisGraph(currentSim, psdAxis), [currentSim, psdAxis]);
@@ -932,7 +962,7 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
     const lines: string[] = [
       `## PrintSim Trade Study: ${baselineLabel} vs. ${curName}`,
       ``,
-      `| Metric | Baseline | Current | Delta |`,
+      `| Metric | Pinned baseline | Current | Nominal delta |`,
       `| :--- | ---: | ---: | ---: |`,
       ...metrics.map((m) => `| ${m.label} | ${m.baseText} | ${m.curText} | **${m.deltaText}** |`),
       ``,
@@ -945,8 +975,20 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
         lines.push(`- **${d.field}**: ${d.before} → ${d.after}`);
       }
     }
+    if (verdict && pairMetric) {
+      lines.push("", `### ${pairMetric.label} · ${verdict.label}`,
+        verdict.conditions, verdict.nominalText ?? "",
+        `Current minus baseline, 90% prediction interval ${verdict.intervalText}`,
+        [verdict.winProbText, verdict.sampleCount && `${verdict.sampleCount} paired samples`].filter(Boolean).join(" · "),
+        verdict.caveat);
+      if (study.measurement) {
+        lines.push("", `### Baseline measurement · ${study.measurement.label}`,
+          study.measurement.how_to_measure);
+      }
+    }
+    if (measured) lines.push("", "### Measured upgrade estimate", ...measurementSummary(measured));
     return lines.join("\n");
-  }, [baselineLabel, currentSim, currentSpec, metrics, specDiffs]);
+  }, [baselineLabel, currentSim, currentSpec, metrics, specDiffs, pairMetric, verdict, study.measurement, measured]);
 
   const handleCopyMarkdown = async () => {
     let copied = false;
@@ -1398,40 +1440,19 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
             <div className="compare-section compare-verdict-card" data-compare-state="changed">
               <div className="compare-verdict-head">
                 <span className="badge-pill info">Goal: {WIZARD_GOAL_LABELS[guidedGoal]}</span>
-                {resolvedAbUncertainty ? (
-                  <span
-                    className={`badge-pill ${resolvedAbUncertainty.tone}`}
-                    data-ab-verdict={resolvedAbUncertainty.verdict}
-                  >
-                    {resolvedAbUncertainty.label}
+                {!verdict && goalMetric && (
+                  <span className="badge-pill">
+                    {goalMetric.deltaCls === "better"
+                      ? isSmallGoalDelta ? "Small nominal gain" : "Nominal gain"
+                      : goalMetric.deltaCls === "worse" ? "Nominal regression" : "No nominal change"}
                   </span>
-                ) : (
-                  goalMetric && (
-                    <span
-                      className={`badge-pill ${
-                        goalMetric.deltaCls === "better"
-                          ? "ok"
-                          : goalMetric.deltaCls === "worse"
-                            ? "bad"
-                            : ""
-                      }`}
-                    >
-                      {goalMetric.deltaCls === "better"
-                        ? isSmallGoalDelta
-                          ? "Small Nominal Gain"
-                          : "Goal Improved"
-                        : goalMetric.deltaCls === "worse"
-                          ? "Goal Regressed"
-                          : "Goal Unchanged"}
-                    </span>
-                  )
                 )}
               </div>
 
               {goalMetric && (
                 <div className="compare-verdict-title">
-                  {goalMetric.label}: {goalMetric.baseText} → {goalMetric.curText}{" "}
-                  <span className={`compare-delta ${goalMetric.deltaCls}`}>
+                  {goalMetric.label} · pinned baseline {goalMetric.baseText} → current {goalMetric.curText}{" "}
+                  <span className={`compare-delta ${verdict ? "" : goalMetric.deltaCls}`}>
                     ({goalMetric.deltaText}
                     {goalPctChange != null && Math.abs(goalPctChange) >= 0.5
                       ? `, ${goalPctChange > 0 ? "+" : ""}${goalPctChange.toFixed(1)}%`
@@ -1442,6 +1463,12 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
               )}
 
               <div className="compare-verdict-meta">
+                <div className="compare-verdict-row">
+                  <span className="compare-verdict-key">Build cost change</span>
+                  <strong className="compare-verdict-val">
+                    {formatAddedCost(buildCostUsd(baselineSim, baselineBom), buildCostUsd(currentSim, currentBom))}
+                  </strong>
+                </div>
                 <div className="compare-verdict-row">
                   <span className="compare-verdict-key">Driven by</span>
                   <span className="compare-verdict-val">
@@ -1471,38 +1498,20 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                 </div>
               </div>
 
-              {resolvedAbUncertainty ? (
-                <div
-                  className={`compare-uncertainty-callout tone-${resolvedAbUncertainty.tone}`}
-                  data-ab-uncertainty="present"
-                >
-                  <div className="compare-uncertainty-head">
-                    <strong>Paired Uncertainty (90% PI):</strong>
-                    {resolvedAbUncertainty.intervalText && (
-                      <span className="compare-uncertainty-interval">
-                        {resolvedAbUncertainty.intervalText}
-                      </span>
-                    )}
-                    {resolvedAbUncertainty.winProbText && (
-                      <span className="badge-pill">{resolvedAbUncertainty.winProbText}</span>
-                    )}
-                    {resolvedAbUncertainty.sampleCount && (
-                      <span className="badge-pill">n = {resolvedAbUncertainty.sampleCount}</span>
-                    )}
-                  </div>
-                  <p className="compare-uncertainty-reason">{resolvedAbUncertainty.reason}</p>
-                </div>
-              ) : (
-                <p className="compare-repeatability-note">
-                  <strong>Nominal model delta:</strong> paired prediction intervals are not yet
-                  computed.
-                  {isSmallGoalDelta
-                    ? " This goal delta is under 5% and may fall within typical build and ADXL repeatability."
-                    : " Treat small shifts (<5%) as within typical build and measurement repeatability."}
-                </p>
-              )}
+              <CompareEvidence
+                goal={guidedGoal}
+                study={study}
+                verdict={verdict}
+                ready={upgradeInputsCurrent}
+                progress={jobProgress}
+                conditionsOnly={specDiffs.length === 0}
+              />
             </div>
           )}
+
+          {pair && <MeasuredUpgrade pair={pair} memory={readingMemory} result={measured}
+            onResult={(value) => setAdjustment(value ? { pair, value } : null)}
+            fits={{ X: commonFits("x"), Y: commonFits("y") }} />}
 
           {/* Side-by-side KPI table (identical / unchanged rows collapsed by default) */}
           <div className="compare-section">

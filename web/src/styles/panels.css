@@ -1411,7 +1411,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .compare-drawer-body {
@@ -1732,6 +1732,66 @@
   font-size: var(--fs-xs);
   color: var(--muted);
   line-height: 1.45;
+}
+
+.compare-evidence,
+.compare-evidence-measurement {
+  display: grid;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.compare-evidence-measurement {
+  margin-top: 12px;
+  gap: 4px;
+}
+
+.compare-evidence-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.compare-evidence-actions span {
+  flex: 1 1 200px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.compare-evidence-error {
+  color: var(--red-text);
+}
+
+.measured-upgrade summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  padding: 4px 0;
+}
+
+.measured-upgrade .compare-evidence { margin-top: 8px; }
+.measured-upgrade p { margin: 0; }
+.measured-upgrade-fields {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(164px, 100%), 1fr));
+}
+.measured-upgrade label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.measured-upgrade :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
 }
 
 .compare-uncertainty-callout,
