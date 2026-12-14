@@ -68,3 +68,6 @@ path = "scripts/package_resources.py"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "realtime: live firmware session that must run alone on the local xdist host",
+]

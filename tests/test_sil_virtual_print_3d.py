@@ -784,6 +784,7 @@ def test_track4_modules_stay_outside_wasm_dispatch() -> None:
     assert proc.returncode == 0, f"WASM isolation probe failed:\n{proc.stderr}"
 
 
+@pytest.mark.realtime
 def test_live_klippy_virtual_print_3d_state_shape_improves_holes_and_speed() -> None:
     """End-to-end real klippy.py step-stream -> 25 kHz plant -> 3D Virtual Print metrology."""
     from printsim.schema import PrinterSpec
@@ -839,6 +840,7 @@ def test_live_klippy_virtual_print_3d_state_shape_improves_holes_and_speed() -> 
     assert vp_full.scorecard.overall_score_pct > vp_stock.scorecard.overall_score_pct
 
 
+@pytest.mark.realtime
 def test_live_klippy_virtual_print_3d_fleet_global_c2_and_power_law_pa() -> None:
     """Verify Global C^2 + State+Shape beats stock across Bedslinger and Voron 2.4
     and that pa_model='power_law' wires Kalico's power_law_exponent cleanly."""
@@ -894,6 +896,7 @@ def test_live_klippy_virtual_print_3d_fleet_global_c2_and_power_law_pa() -> None
         assert vp_c2.scorecard.overall_score_pct > vp_stock.scorecard.overall_score_pct
 
 
+@pytest.mark.realtime
 def test_live_klippy_virtual_print_3d_48v_foc_50k_80k_planned_load_ff() -> None:
     """Compare the 48 V FOC plant with and without planned-load feedforward.
 

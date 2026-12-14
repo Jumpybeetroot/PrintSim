@@ -275,6 +275,7 @@ def test_api_virtual_printer_missing_kalico_returns_400(tmp_path: pathlib.Path) 
     not is_klippy_batch_available(KALICO_REPO),
     reason="Local Kalico checkout unavailable",
 )
+@pytest.mark.realtime
 def test_api_virtual_printer_live_session() -> None:
     client = TestClient(create_app())
     resp = client.post(

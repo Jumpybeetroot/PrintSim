@@ -6,6 +6,7 @@ import pytest
 
 from printsim.fea.components import _G_ACC, _RAIL_BLOCK_MASS_G, _RAIL_CARRIAGE_CATALOG
 from printsim.fea.klipper_shaper import DEFAULT_SHAPER_DAMPING_RATIO, EI_SHAPER_VIB_TOL
+from printsim.schema import printer
 from printsim.schema import (
     BED_MOUNT_CATALOG,
     BELT_CATALOG,
@@ -206,7 +207,7 @@ def test_pa12_cf_modulus_and_layer_ratio_trace_to_one_datasheet() -> None:
         assert fallback_e == pytest.approx(generic["tensile_modulus_pa"]), f"{key} fallback E != PrintDB"
 
 
-def test_printdb_100pct_catalog_parity_and_no_unpromoted_local_drift() -> None:
+def test_printdb_catalog_parity_and_community_provenance() -> None:
     """Enforce that every PrintSim catalog item is backed by a tracked community record in PrintDB/data/."""
     if not is_printdb_available():
         pytest.skip("PrintDB repository not accessible in this sandbox")
@@ -246,14 +247,30 @@ def test_printdb_100pct_catalog_parity_and_no_unpromoted_local_drift() -> None:
             rec = db.get(rid)
             assert rec.origin == "community", f"PrintDB record {rid!r} is still in local/ — promote it to data/"
 
-    # 3. No unpromoted records left stranded in PrintDB/local/ (ignoring local/inbox/)
-    from printdb.loader import discover_record_files  # type: ignore[import-not-found]
+    # Optional hardware catalogs contain sentinels such as "none". Verify
+    # every populated ID too, regardless of unrelated private work in local/.
+    _check_published_catalog_ids(db, vars(printer))
 
-    stranded = [p.relative_to(db.paths.local_dir).as_posix() for p in discover_record_files(db.paths.local_dir)]
-    assert stranded == [], (
-        f"Found unpromoted records in PrintDB/local/: {stranded}. "
-        "Run printdb_promote(all_local=True) or `printdb promote` so they are tracked in PrintDB/data/."
-    )
+
+def _check_published_catalog_ids(db, catalogs):
+    for name, entries in catalogs.items():
+        if not name.endswith("_CATALOG") or not isinstance(entries, dict):
+            continue
+        for key, entry in entries.items():
+            if isinstance(entry, dict) and (rid := entry.get("printdb_id")):
+                assert db.get(rid).origin == "community", f"{name}[{key!r}] uses a private record"
+
+
+def test_private_records_are_allowed_only_outside_catalog_dependencies():
+    from types import SimpleNamespace
+
+    records = {id_: SimpleNamespace(origin=id_) for id_ in ("community", "local")}
+    db = SimpleNamespace(get=records.__getitem__)
+    catalog = {"TEST_CATALOG": {"none": {}, "part": {"printdb_id": "community"}}}
+    _check_published_catalog_ids(db, catalog)
+    catalog["TEST_CATALOG"]["part"]["printdb_id"] = "local"
+    with pytest.raises(AssertionError, match="uses a private record"):
+        _check_published_catalog_ids(db, catalog)
 
 
 def test_builtin_fallbacks_match_printdb_hydrated_values() -> None:

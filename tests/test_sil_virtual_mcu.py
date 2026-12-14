@@ -539,6 +539,7 @@ max_temp: 130
 """
 
 
+@pytest.mark.realtime
 def test_live_klippy_homing_qgl_probe_accuracy_and_bed_mesh() -> None:
     """Boot real klippy.py and execute G28, QUAD_GANTRY_LEVEL, PROBE_ACCURACY, and BED_MESH_CALIBRATE."""
     repo = _require_kalico()
@@ -656,6 +657,7 @@ pin: PD2
 """
 
 
+@pytest.mark.realtime
 def test_live_klippy_thermal_pid_mpc_and_runaway() -> None:
     """Boot real klippy.py and verify closed-loop PID_CALIBRATE, MPC_CALIBRATE, and thermal runaway."""
     repo = _require_kalico()
@@ -798,6 +800,7 @@ hz_per_sec: 2.0
 """
 
 
+@pytest.mark.realtime
 def test_live_klippy_adxl345_and_shaper_calibrate() -> None:
     """Boot real klippy.py and verify ACCELEROMETER_QUERY and live SHAPER_CALIBRATE peak recovery."""
     repo = _require_kalico()
@@ -901,6 +904,7 @@ homing_speed: 15
 """
 
 
+@pytest.mark.realtime
 def test_live_klippy_tmc2209_uart_and_sensorless_homing() -> None:
     """Boot real klippy.py and verify TMC2209 UART DUMP_TMC (SG_RESULT/IFCNT) and sensorless G28 X."""
     repo = _require_kalico()
@@ -927,6 +931,7 @@ def test_live_klippy_tmc2209_uart_and_sensorless_homing() -> None:
         assert abs(float(st["toolhead"]["position"][0])) < 1.0
 
 
+@pytest.mark.realtime
 def test_live_klippy_full_stack_state_shape_and_ring_trim_drift_recovery() -> None:
     """Boot real klippy.py with the full State+Shape+MPC stack over live UDS,
     let statistics.py tick, and verify BELT_RING_TRIM_SAMPLE recovers a planted -4.5% drift."""
@@ -985,6 +990,7 @@ def test_live_klippy_full_stack_state_shape_and_ring_trim_drift_recovery() -> No
         assert st["shape_aware_shaping"]["enabled"] is True
 
 
+@pytest.mark.realtime
 def test_live_klippy_dual_ouroboros_3mcu_awd_full_stack() -> None:
     """Boot real klippy.py across 3 live VirtualMCUs (mcu + ouroboros_a + ouroboros_b)
     with 4x TMC4671, dual followers, host_table FF, iq_logger, crash_guard, rls_drift,
@@ -1259,6 +1265,7 @@ auto_trim: True
             assert syncs[0].ff_table_applied[0] >= 100
 
 
+@pytest.mark.realtime
 def test_live_klippy_against_compiled_c_core_kalico_elf() -> None:
     """Boot unmodified klippy.py directly against TWO real host-compiled C-core
     kalico.elf MCUs (ouroboros_a + ouroboros_b) executing real src/stepper.c,
@@ -1508,6 +1515,7 @@ corner_flare_auto_lead: True
             assert st["tim6_overlaps"] == 0
 
 
+@pytest.mark.realtime
 def test_live_klippy_control_mpc_power_law_pa_and_cpap_lookahead_droop() -> None:
     """Verify live klippy.py ControlMPC + power_law PA + [cpap_lookahead] cuts
     dynamic-flow nozzle droop vs PID and never deadlocks objects/query."""
@@ -1672,6 +1680,7 @@ pin: PE5
     assert r_mpc["cpap_updates"] >= 2.0
 
 
+@pytest.mark.realtime
 def test_live_ouroboros_verbatim_example_macros_and_ccore_fault_estops() -> None:
     """Boot verbatim Kalico config/example-awd-ouroboros.cfg against 2x real compiled C-core
     kalico.elf MCUs: exercise all 8 AWD_STAGE_* macros, live mid-sync current burst re-trim,
@@ -1825,6 +1834,7 @@ def test_live_ouroboros_verbatim_example_macros_and_ccore_fault_estops() -> None
         assert h_a.stats()["shutdown"] == 1
 
 
+@pytest.mark.realtime
 def test_live_full_slicer_stack_bed_mesh_arcs_retract_mpc_pause_resume() -> None:
     """Boot real klippy.py with ALL production slicer modules active simultaneously:
     bed_mesh, feature_accel, firmware_retraction (G10/G11 + z_hop), gcode_arcs (G2/G3),
@@ -2113,6 +2123,7 @@ M400
         assert "thermal_margin" in objs["extruder"].get("control_stats", {})
 
 
+@pytest.mark.realtime
 def test_live_ccore_mode2_feedforward_dual_cq_and_field_weakening() -> None:
     """Run the compiled virtual MCU with two independent feedforward streams.
 
