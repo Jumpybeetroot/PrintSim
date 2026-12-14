@@ -103,8 +103,8 @@ class PlantParams:
         )
 
     @classmethod
-    def from_printer_spec(cls, spec: Any) -> "PlantParams":
-        """Extract coupled plant parameters directly from a PrintSim `PrinterSpec`."""
+    def from_printer_spec(cls, spec: Any, *, explicit_rail_friction: bool = False) -> "PlantParams":
+        """Use the shaker damping unless the plant integrates rail drag explicitly."""
         from printsim.engine.evaluator import evaluate_printer
 
         res = evaluate_printer(spec)
@@ -114,6 +114,11 @@ class PlantParams:
         f_y = float(sy.effective_freq_hz or 112.0)
         z_x = float(sx.damping_ratio or 0.08)
         z_y = float(sy.damping_ratio or 0.065)
+        if explicit_rail_friction:
+            if sx.damping_ratio_without_rail_friction is None or sy.damping_ratio_without_rail_friction is None:
+                raise ValueError("Explicit rail friction requires separate modal losses on both axes")
+            z_x = sx.damping_ratio_without_rail_friction
+            z_y = sy.damping_ratio_without_rail_friction
         m_x = float(sx.moving_mass_kg or 0.2036)
         m_y = float(sy.moving_mass_kg or 0.7124)
 

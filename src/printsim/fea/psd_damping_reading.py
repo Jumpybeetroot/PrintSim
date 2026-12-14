@@ -75,8 +75,15 @@ def _window_power_kernel(sample_rate_hz: float) -> np.ndarray:
     w = np.kaiser(n, KLIPPER_KAISER_BETA)
     half = int(round(_KERNEL_HALF_WIDTH_HZ / _FINE_STEP_HZ))
     df = np.arange(-half, half + 1) * _FINE_STEP_HZ
-    phase = np.exp(-2j * np.pi * np.outer(df, np.arange(n)) / float(sample_rate_hz))
-    k = np.abs(phase @ w) ** 2
+    # A raw log can have a much higher sample rate than an ADXL345. Bound the
+    # temporary phase matrix to the size used for a standard 2048-sample window.
+    indices = np.arange(n)
+    rows = max(1, df.size * 2048 // n)
+    k = np.empty_like(df)
+    for start in range(0, df.size, rows):
+        band = slice(start, start + rows)
+        phase = np.exp(-2j * np.pi * np.outer(df[band], indices) / float(sample_rate_hz))
+        k[band] = np.abs(phase @ w) ** 2
     return k / k.sum()
 
 

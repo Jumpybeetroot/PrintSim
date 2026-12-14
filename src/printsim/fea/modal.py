@@ -182,6 +182,8 @@ class InputShaperRecommendation:
     drive_second_mode: tuple[float, float] | None = None
     locked_rotor_stiffness_n_m: float = 0.0
     damping_breakdown: dict[str, Any] = field(default_factory=dict)
+    # Internal handoff for time-domain plants which apply rail friction as a force.
+    damping_ratio_without_rail_friction: float | None = None
 
 
 @dataclass
@@ -1092,7 +1094,11 @@ def _recommend_shaper(
             mass_ratio_total=mount_mass_ratio,
         )
         dz_mount_pre = float(mount_damp_pre["delta_zeta"]) + float(feet_override_damping_delta)
-        zeta_other_lin_eff = max(1e-4, zeta_other_lin + dz_mount_pre + zeta_viscous_drag)
+        # Dissipation at the carriage changes the resonant stroke, and therefore the
+        # equivalent Coulomb loss. Include the hose/umbilical and pulley slip in both
+        # the friction balance and the nonlinear shaker, just as in the final PSD.
+        zeta_direct = zeta_viscous_drag + delta_zeta_umbilical + delta_zeta_grub
+        zeta_other_lin_eff = max(1e-4, zeta_other_lin + dz_mount_pre + zeta_direct)
         pulse_accel = spec.kinematics.shaper_accel_per_hz_mm_s2
         nominal_accel = KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2
         eff_pulse_accel = nominal_accel if pulse_accel is None else pulse_accel
@@ -1153,7 +1159,7 @@ def _recommend_shaper(
                 pulley_eccentricity_m=0.0,
                 zeta_belt_base=zeta_belt_mat,
                 zeta_motor=zeta_motor_lin,
-                zeta_car=max(0.0, zeta_friction_stroke + zeta_viscous_drag + dz_mount_pre),
+                zeta_car=max(0.0, zeta_friction_stroke + zeta_direct + dz_mount_pre),
                 zeta_series_eff=zeta_series_eff,
             )
             nl_res = solve_nonlinear_belt_shaker_response(
@@ -1252,9 +1258,7 @@ def _recommend_shaper(
             zeta_internal
             + delta_zeta_mount
             + zeta_friction  # rail friction acts on the carriage directly, not through a series share
-            + zeta_viscous_drag  # lubricated guideway & idler-bearing viscous drag (amplitude-independent)
-            + delta_zeta_umbilical
-            + delta_zeta_grub
+            + zeta_direct
         )
         # 1e-3 is a numerical guard for the PSD grid only, not a damping assumption
         zeta_base = float(min(0.25, max(1e-3, zeta_lin + nl_zeta_delta)))
@@ -1283,6 +1287,14 @@ def _recommend_shaper(
     # The shaper is fitted with the active-damping loop off; a passive bolt-on TMD is physically
     # present during the sweep so it damps the measured belt peak directly.
     zeta_fit = float(min(0.25, zeta_base + delta_zeta_awd + delta_zeta_tmd))
+    # A plant with a separate Coulomb force must not also pay its equivalent
+    # half-power loss. Remove only that term *before* the numerical bounds.
+    # Retain viscous drag and the belt response at the actual shaker stroke.
+    zeta_without_rail_friction = zeta_fit
+    if assembly is not None:
+        residual = zeta_internal + delta_zeta_mount + zeta_direct + nl_zeta_delta
+        bounded = min(0.25, max(1e-3, residual))
+        zeta_without_rail_friction = float(min(0.25, bounded + delta_zeta_awd + delta_zeta_tmd))
     zeta_eff = float(min(0.25, zeta_fit + delta_zeta_active))
     shaper_damping = float(min(0.25, DEFAULT_SHAPER_DAMPING_RATIO + delta_zeta_awd + 0.5 * delta_zeta_tmd))
 
@@ -1465,6 +1477,7 @@ def _recommend_shaper(
         # nonlinear belt correction. A weighted modal frequency is not a spring.
         locked_rotor_stiffness_n_m=1.0 / (c_struct + 1.0 / k_belt_eff + 1.0 / k_bracket_eff),
         damping_ratio=zeta_fit,
+        damping_ratio_without_rail_friction=zeta_without_rail_friction,
         drive_second_mode=drive_second_mode,
         damping_breakdown=damping_breakdown,
     )

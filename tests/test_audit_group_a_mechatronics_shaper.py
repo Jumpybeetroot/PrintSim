@@ -86,9 +86,11 @@ def test_a20_raw_adxl_sums_axes_and_applies_klipper_normalization() -> None:
 
     # Compare raw unnormalized sum-Welch vs parse_adxl_csv Klipper-normalized output
     nperseg = _compute_welch_nperseg(len(t), fs_hz)
-    f_w, px = welch(sig_x, fs=fs_hz, window="hann", nperseg=nperseg, detrend="constant", scaling="density")
-    _, py = welch(sig_y, fs=fs_hz, window="hann", nperseg=nperseg, detrend="constant", scaling="density")
-    _, pz = welch(sig_z, fs=fs_hz, window="hann", nperseg=nperseg, detrend="constant", scaling="density")
+    assert nperseg == 1024  # Klipper rounds 0.5 * 1600 samples up to a power of two.
+    window = np.kaiser(nperseg, 6.0)
+    f_w, px = welch(sig_x, fs=fs_hz, window=window, nperseg=nperseg, detrend="constant", scaling="density")
+    _, py = welch(sig_y, fs=fs_hz, window=window, nperseg=nperseg, detrend="constant", scaling="density")
+    _, pz = welch(sig_z, fs=fs_hz, window=window, nperseg=nperseg, detrend="constant", scaling="density")
     raw_sum = np.maximum(px, 0.0) + np.maximum(py, 0.0) + np.maximum(pz, 0.0)
 
     lines = ["time,accel_x,accel_y,accel_z"]

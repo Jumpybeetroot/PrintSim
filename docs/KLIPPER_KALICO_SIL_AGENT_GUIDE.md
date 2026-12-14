@@ -19,6 +19,12 @@ This guide is designed so **any Klipper/Kalico developer or AI coding agent** (A
 
 ## Paired Kalico firmware lab
 
+As of December 13, the host feedforward table and the replay plant use the
+same [modal losses with explicit rail friction](physics/02_modal_adjoint_shaper.md#13-carriage-losses-during-the-shaker-sweep).
+Both already apply rail drag as a force. Rebuild both plans before comparing
+controllers across this change. Older plans include an extra damping term
+from the shaker's estimate of that force.
+
 The paired GitHub Actions workflow is manual until the Kalico capture plugin and companion tests are published together. Select a compatible Kalico commit when starting it.
 
 For automated screening, use the [controller research workflow](firmware_research.md). `uv run printsim firmware-research --kalico ../kalico --trials 2 --stress 0 --jobs 2 --out reports/smoke` checks one challenger through the complete selection process. Use `--gcode part.gcode --all-windows` to evaluate a selected sliced job in independent windows. Keep the database and report together.

@@ -164,7 +164,8 @@ def prepare_lab(
             f"Estimated H723 SPI and control load {estimate.cpu_utilization_pct:.3f}% "
             f"exceeds the {budget.max_cpu_utilization_pct:g}% budget at {sync_hz} Hz"
         )
-    p = PlantParams.from_printer_spec(spec)
+    # Both the host table and CoreXYFeedback already apply the rail force.
+    p = PlantParams.from_printer_spec(spec, explicit_rail_friction=True)
     if p.motors_per_belt != 2 or not p.locked_rotor_x_hz or not p.locked_rotor_y_hz:
         raise ValueError("Expected two motors per belt and both locked-rotor frequencies")
     sync = load_kalico_tmc_sync_module(repo)

@@ -634,15 +634,10 @@ def _parse_klipper_psd_rows(
 
 
 def _compute_welch_nperseg(n_samples: int, fs_hz: float) -> int:
-    """Select Hann-window `nperseg` tuned for ~1-2 Hz frequency resolution."""
-    if n_samples >= int(round(1.5 * fs_hz)):
-        target_df = 1.0
-    elif n_samples >= int(round(fs_hz)):
-        target_df = 1.5
-    else:
-        target_df = 2.0
-    nperseg = int(round(fs_hz / target_df))
-    return max(min(n_samples, 32), min(n_samples, nperseg))
+    """Klipper's power-of-two segment length, truncated for short captures."""
+    from printsim.fea.psd_damping_reading import klipper_window_samples
+
+    return min(n_samples, klipper_window_samples(fs_hz))
 
 
 def _parse_raw_accel_rows(
@@ -738,20 +733,29 @@ def _parse_raw_accel_rows(
         }
     else:
         resampled_arrays = series_arrays
+        # A constant 3200 Hz logged with microsecond timestamps alternates
+        # 312 and 313 µs. Use the full interval to avoid bias from timestamp rounding.
+        fs_hz = (sample_count - 1) / float(t_arr[-1] - t_arr[0])
 
     n_sig = len(next(iter(resampled_arrays.values())))
-    nperseg = _compute_welch_nperseg(n_sig, fs_hz)
-
     from scipy.signal import welch  # lazy: see module-level import note
 
+    from printsim.fea.psd_damping_reading import KLIPPER_KAISER_BETA
+
+    # Use the same symmetric Kaiser window as Klipper and the damping inversion.
+    # A shorter capture still gives a useful spectrum, but cannot be de-windowed
+    # with the nominal Klipper segment length.
+    nperseg = _compute_welch_nperseg(n_sig, fs_hz)
+    window = np.kaiser(nperseg, KLIPPER_KAISER_BETA)
     welch_freqs: np.ndarray | None = None
     psd_sum: np.ndarray | None = None
     for col_sig in resampled_arrays.values():
         col_freqs, col_psd = welch(
             col_sig,
             fs=fs_hz,
-            window="hann",
+            window=window,
             nperseg=nperseg,
+            noverlap=nperseg // 2,
             detrend="constant",
             scaling="density",
         )
@@ -796,6 +800,7 @@ class ShaperFitPsd:
     column: str
     divided_by_frequency: bool  # True: divided here; False: the CSV already was (it carries shaper columns)
     sample_count: int = 0  # frequency rows read (PSD CSV) or time samples (raw log), before the band cut
+    sample_rate_hz: float | None = None  # recoverable only for raw accelerometer logs
 
 
 def _normalize_to_frequencies(freqs: np.ndarray, psd: np.ndarray, firmware: str) -> np.ndarray:
@@ -833,6 +838,7 @@ def load_shaper_fit_psd(
     lines = csv_text.lstrip("\ufeff").splitlines()
     header_idx, cols, delim, source_format = _detect_csv_header(lines)
     data_lines = lines[header_idx + 1 :]
+    sample_rate_hz = None
     if source_format == "klipper_psd_csv":
         freq_col = next(i for i, c in enumerate(cols) if c in _FREQ_COL_NAMES)
         psd_cols = {c: i for i, c in enumerate(cols) if _is_psd_col(c)}
@@ -876,6 +882,7 @@ def load_shaper_fit_psd(
         column = "sum of accelerometer axes"
         divided = True
         sample_count = parsed.sample_count
+        sample_rate_hz = parsed.sample_rate_hz
     band = (freqs >= MIN_FREQ_HZ - 1e-9) & (freqs <= max_freq_hz + 1e-9)
     if int(np.sum(band)) < 3:
         raise ValueError(f"Axis {axis} CSV has fewer than 3 samples in [{MIN_FREQ_HZ}, {max_freq_hz}] Hz.")
@@ -888,6 +895,7 @@ def load_shaper_fit_psd(
         column=column,
         divided_by_frequency=divided,
         sample_count=int(sample_count),
+        sample_rate_hz=sample_rate_hz,
     )
 
 
@@ -1305,8 +1313,10 @@ def _build_axis_result_from_context(
     sim_rec: Any = None,
 ) -> tuple[AxisCalibrationResult, list[str]]:
     from printsim.fea.psd_damping_reading import (
+        ACCELEROMETER_RATE_HZ,
         KLIPPER_TEST_MAX_FREQ_HZ,
         damping_ratio_from_reading,
+        klipper_bin_hz,
     )
 
     simulated_peak_hz, grid_freqs, sim_psd_grid = _sim_peak_within_band(sim_graph, max_freq_hz)
@@ -1335,12 +1345,16 @@ def _build_axis_result_from_context(
         if st_max is not None and float(st_max) > 0.0
         else KLIPPER_TEST_MAX_FREQ_HZ
     )
-    measured_damping_true = damping_ratio_from_reading(
-        ctx.measured_damping,
-        measured_peak_hz,
-        "half_power",
-        test_max_freq_hz=test_max_freq_hz,
-    )
+    fs = ctx.fit_psd.sample_rate_hz
+    measured_damping_true = None
+    if fs is None or math.isclose(float(ctx.meas_freqs_band[1] - ctx.meas_freqs_band[0]), klipper_bin_hz(fs)):
+        measured_damping_true = damping_ratio_from_reading(
+            ctx.measured_damping,
+            measured_peak_hz,
+            "half_power",
+            test_max_freq_hz=test_max_freq_hz,
+            sample_rate_hz=fs if fs is not None else ACCELEROMETER_RATE_HZ,
+        )
     rec_zeta = float(getattr(sim_rec, "damping_ratio", 0.0) or 0.0) if sim_rec is not None else 0.0
     if rec_zeta > 0.0:
         simulated_damping_true: float | None = rec_zeta
