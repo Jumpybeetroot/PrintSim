@@ -3050,6 +3050,8 @@ const MetricsPanelInner: React.FC<Props> = ({
     vp.step_skip_segments +
     (vp.smoothing_segments ?? 0) +
     (vp.belt_slip_segments ?? 0);
+  const scoredJob = vp.limits?.source === "benchmark" ? "Recommended cube"
+    : vp.limits?.source === "gcode" ? "Configured G-code" : "Simulated job";
 
   const changedImpactMetrics = impactMetrics.filter((m) => m.status !== "same");
   const impactByKey = Object.fromEntries(impactMetrics.map((m) => [m.key, m])) as Partial<
@@ -3899,14 +3901,12 @@ const MetricsPanelInner: React.FC<Props> = ({
                     title={
                       vp.total_moves === 0
                         ? "No motion segments were executed in the simulated G-code job."
-                        : `${totalDefects} flagged across ${vp.total_moves.toLocaleString()} simulated moves (checks flow limit, ringing, corner smoothing, step skip, and belt slip — simulated test job only, not a physical print guarantee).`
+                        : `${scoredJob} has ${totalDefects} warnings across ${vp.total_moves.toLocaleString()} moves. Checks include flow, ringing, smoothing, step skip and belt slip. Print previews are separate.`
                     }
                   >
                     {vp.total_moves === 0
                       ? "No sim moves"
-                      : totalDefects === 0
-                        ? "0 flagged in sim job"
-                        : `${totalDefects} flagged in sim job`}
+                      : `${totalDefects} ${totalDefects === 1 ? "flag" : "flags"} · ${scoredJob}`}
                   </span>
                   {detailLevel !== "engineer" && (
                     <span className="kpi-plain-hint">

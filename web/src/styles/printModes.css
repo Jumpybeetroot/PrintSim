@@ -1,0 +1,23 @@
+.print-mode-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+
+.print-mode-actions,
+.print-mode-stress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 4px;
+}
+
+.print-mode-actions .hud-pill { flex: 1 1 auto; min-height: 28px; }
+.print-mode-stress label { display: grid; flex: 1 1 96px; gap: 4px; font-size: var(--fs-xs); }
+.print-mode-stress input { min-width: 0; width: 100%; }
+.print-mode-stress .btn { flex: 1 1 100%; }
+.print-mode-summary strong { color: var(--text); }

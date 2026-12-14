@@ -1,0 +1,93 @@
+.hud-card.print-map {
+  display: grid;
+  gap: 6px;
+  width: min(408px, 100%);
+  max-height: 42vh;
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.print-map-row,
+.print-map-layers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.print-map-layers {
+  color: var(--text-2);
+  flex: 1;
+}
+
+.print-map-layers input {
+  min-width: 68px;
+  flex: 1;
+}
+
+.print-map .print-map-fit {
+  color: var(--accent-text);
+  border: 1px solid var(--border-strong);
+}
+
+.print-map-channels {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.print-map-channels .hud-pill {
+  padding-inline: 6px;
+}
+
+.print-map-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.print-map-limit select {
+  width: auto;
+  padding: 4px 6px;
+  font-size: var(--fs-sm);
+}
+
+.print-map-scale {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto auto minmax(44px, 1fr) auto;
+  gap: 6px;
+}
+
+.print-map-scale .legend-gradient {
+  width: 100%;
+}
+
+.print-map .hud-pill[aria-pressed="true"] {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.print-map-readout {
+  display: grid;
+  gap: 4px;
+  border-block: 1px solid var(--border);
+  padding-block: 6px;
+  color: var(--text-2);
+}
+
+.print-map-readout strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.print-map-note {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.print-map-note strong,
+.print-map-red { color: var(--red-text); }
+.print-map-blue { color: var(--accent-text); }
+.print-map-purple { color: var(--purple-text); }

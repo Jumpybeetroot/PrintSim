@@ -42,6 +42,8 @@ const ParetoModal = lazy(() =>
   import("./components/ParetoModal").then((m) => ({ default: m.ParetoModal }))
 );
 import { PrinterViewport } from "./components/PrinterViewport";
+import { PrintModeControls } from "./components/PrintModeControls";
+import { usePrintPreview } from "./utils/printPreview";
 import { MotionAmpViewLevel } from "./viewport/motionAmplification";
 const SavedBuildsDrawer = lazy(() =>
   import("./components/SavedBuildsDrawer").then((m) => ({ default: m.SavedBuildsDrawer }))
@@ -1062,6 +1064,8 @@ export default function App() {
   const [baselineSim, setBaselineSim] = useState<SimulationResponse | null>(null);
   const [baselineBom, setBaselineBom] = useState<PrinterBOMResponse | null>(null);
   const [baselineSpec, setBaselineSpec] = useState<PrinterSpecData | null>(null);
+  const baselineReading = useRef<import("./components/MeasuredUpgrade").SavedReading | null>(null);
+  useEffect(() => { baselineReading.current = null; }, [baselineSpec]);
   const [baselineInputs, setBaselineInputs] = useState<SimulationInputs>({
     filamentId: "pla", toolheadRelPos: [0.5, 0.5, 0.5], panelMeshN: 3, gcodeText: "",
   });
@@ -3201,6 +3205,13 @@ export default function App() {
   const upgradeInputsCurrent = !loading && !viewingDeepSim && Boolean(
     sim && spec === sim.spec && sim.thermal.filament_id === filamentId
   );
+  const printInputs = committedInputs.current;
+  const printDisabled = !upgradeInputsCurrent
+    ? "Run the current build in standard simulation view to preview print settings."
+    : gcodeText !== printInputs.gcodeText
+      ? "Run Print Sim to use the edited G-code."
+      : null;
+  const printPreview = usePrintPreview(viewMode === "toolpath" ? displaySim : null, printInputs, printDisabled);
   const appliedPrintNotice = upgradeInputsCurrent && prevSnapshot?.printPayoff
     ? <PrintUpgradePayoffCard payoff={prevSnapshot.printPayoff} onUndo={() => handleUndoRef.current(prevSnapshot)} />
     : null;
@@ -4100,6 +4111,8 @@ export default function App() {
         {studioMode === "guided" ? (
           <Suspense fallback={<aside className="sidebar" aria-busy="true" />}>
             <GuidedWizardPanel
+            optimizerInputs={committedInputs.current}
+            optimizerProgress={IS_STATIC_PAGES ? pagesProgress : localJobProgress}
             catalog={catalog}
             sim={displaySim}
             baselineSim={baselineSim}
@@ -4186,6 +4199,10 @@ export default function App() {
 
         <PrinterViewport
           sim={displaySim}
+          printPreview={printPreview.report}
+          modeControls={viewMode === "toolpath" && displaySim
+            ? <PrintModeControls {...printPreview} sim={displaySim} />
+            : undefined}
           solidFea={solidFea}
           tetFea={tetFea}
           activeSolidEngine={activeSolidEngine}
@@ -4359,6 +4376,7 @@ export default function App() {
       {compareDrawerOpen && (
         <Suspense fallback={null}>
           <BaselineCompareDrawer
+            readingMemory={baselineReading}
             open={compareDrawerOpen}
             appliedPrintNotice={appliedPrintNotice}
             onClose={() => setCompareDrawerOpen(false)}
@@ -4367,6 +4385,8 @@ export default function App() {
             baselineBom={baselineBom}
             baselineLabel={baselineLabel}
             currentSim={displaySim}
+            comparisonInputs={committedInputs.current}
+            jobProgress={IS_STATIC_PAGES ? pagesProgress : localJobProgress}
             currentSpec={spec}
             currentBom={bom}
             catalog={catalog}

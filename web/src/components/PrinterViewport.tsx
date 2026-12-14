@@ -101,6 +101,9 @@ import {
 } from "../viewport/beltPaths";
 import { BeltFrameSample, BeltPlaybackStore, sampleBeltFrame } from "../viewport/beltPlayback";
 import { BeltPlaybackHud } from "./BeltSimPanel";
+import { PrintDefectHud } from "./PrintDefectHud";
+import { mapPrintDefects, type PrintChannel } from "../utils/printDefects";
+import { buildPrintDefectGroup, printCameraFrame, renderPrintOverlay } from "../viewport/printDefects";
 import { virtualPrintViewportStore } from "../utils/silBenchApi";
 import {
   buildVirtualPrintBeadGroup,
@@ -197,6 +200,8 @@ import {
 
 interface Props {
   sim: SimulationResponse | null;
+  modeControls?: React.ReactNode;
+  printPreview?: SimulationResponse["virtual_print"] | null;
   solidFea: SolidFEAResponse | null;
   tetFea: TetFEAResponse | null;
   activeSolidEngine: SolidFeaEngine;
@@ -405,6 +410,8 @@ const ViewportHoverPill: React.FC<{
 
 const PrinterViewportInner: React.FC<Props> = ({
   sim,
+  modeControls,
+  printPreview,
   solidFea,
   tetFea,
   activeSolidEngine,
@@ -450,6 +457,10 @@ const PrinterViewportInner: React.FC<Props> = ({
   onOpenShaperTab,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const hudTopRef = useRef<HTMLDivElement>(null);
+  const hudBottomRef = useRef<HTMLDivElement>(null);
+  const autoFitPrintRef = useRef(false);
+  const printGroupRef = useRef<THREE.Group | null>(null);
   const beltSimRef = useRef<BeltSimRun | null>(beltSim);
   beltSimRef.current = beltSim;
   const beltPlaybackRef = useRef<BeltPlaybackStore | undefined>(beltPlayback);
@@ -1064,6 +1075,7 @@ const PrinterViewportInner: React.FC<Props> = ({
   );
 
   const resetPrinterCameraView = useCallback(() => {
+    autoFitPrintRef.current = false;
     if (savedIsoCameraRef.current) {
       cameraAnimRef.current.targetPos.copy(savedIsoCameraRef.current.pos);
       cameraAnimRef.current.targetLook.copy(savedIsoCameraRef.current.target);
@@ -1699,7 +1711,7 @@ const PrinterViewportInner: React.FC<Props> = ({
         window.clearTimeout(camPersistTimerId);
         camPersistTimerId = null;
       }
-      // Do not overwrite the saved printer camera while viewing an auto-framed solid part
+      // Auto-framed parts and G-code prints have a separate scale from the printer.
       const framedKey = stateRef.current.lastFramedKey;
       if (framedKey && framedKey !== "printer") return;
       saveViewportCameraPose({
@@ -3133,6 +3145,10 @@ const PrinterViewportInner: React.FC<Props> = ({
       }
 
       renderer.render(scene, camera);
+      // Hardware can sit between the camera and the print on narrow screens.
+      // Draw the path and its annotations together after the assembly pass.
+      const printGroup = printGroupRef.current;
+      if (printGroup) renderPrintOverlay(renderer, printGroup, camera);
     };
 
     function scheduleModalTick(): void {
@@ -3208,6 +3224,7 @@ const PrinterViewportInner: React.FC<Props> = ({
     requestRenderRef.current = requestRender;
 
     const onControlsStart = () => {
+      autoFitPrintRef.current = false;
       cameraAnimRef.current.active = false;
       prevCamAnimMs = null;
       userOrbiting = true;
@@ -3683,8 +3700,9 @@ const PrinterViewportInner: React.FC<Props> = ({
 
     if (!sim) return;
 
-    // Restore full-printer camera framing when returning from a solid part view
-    if (stateRef.current.lastFramedKey && stateRef.current.lastFramedKey !== "printer") {
+    // Keep the print zoom when the surrounding printer geometry is rebuilt.
+    const framedKey = stateRef.current.lastFramedKey;
+    if (framedKey && framedKey !== "printer" && !(framedKey === "toolpath" && viewMode === "toolpath")) {
       const cam = stateRef.current.camera;
       const ctrl = stateRef.current.controls;
       if (cam && ctrl) {
@@ -12145,48 +12163,6 @@ const PrinterViewportInner: React.FC<Props> = ({
       }
     }
 
-    // Virtual Print Toolpath overlay
-    if (viewMode === "toolpath" && sim.virtual_print.segments.length > 0) {
-      const positions: number[] = [];
-      const colors: number[] = [];
-      const defectHex: Record<string, string> = {
-        ok: "#22c55e",
-        ringing: "#f59e0b",
-        smoothing: "#fb923c",
-        underextrusion: "#ef4444",
-        step_skip: "#d946ef",
-        belt_slip: "#f43f5e",
-        cooling: "#38bdf8",
-        travel: "#475569",
-      };
-
-      for (const seg of sim.virtual_print.segments) {
-        if (seg.layer_index > layerLimit) continue;
-        if (!seg.is_extrusion) continue; // keep view crisp with extrusion moves
-        const p0 = toThree(
-          [orig[0] + seg.start_mm[0], orig[1] + seg.start_mm[1], orig[2] + seg.start_mm[2]],
-          cx,
-          cy
-        );
-        const p1 = toThree(
-          [orig[0] + seg.end_mm[0], orig[1] + seg.end_mm[1], orig[2] + seg.end_mm[2]],
-          cx,
-          cy
-        );
-        positions.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
-        const col = new THREE.Color(defectHex[seg.defect] || "#22c55e");
-        colors.push(col.r, col.g, col.b, col.r, col.g, col.b);
-      }
-
-      if (positions.length > 0) {
-        const tpGeo = new THREE.BufferGeometry();
-        tpGeo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-        tpGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-        const tpMat = new THREE.LineBasicMaterial({ vertexColors: true });
-        group.add(new THREE.LineSegments(tpGeo, tpMat));
-      }
-    }
-
     // Reconcile pinned Part Inspector selection with newly built meshes after spec/mode change
     if (stateRef.current.pinnedKey) {
       const matched = stateRef.current.inspectableMeshes.find(
@@ -12223,7 +12199,6 @@ const PrinterViewportInner: React.FC<Props> = ({
     selectedModeIdx,
     feaScale,
     feaLoadCase,
-    layerLimit,
     adjointLens,
     modalColorMode,
     modalScaleMode,
@@ -12342,7 +12317,67 @@ const PrinterViewportInner: React.FC<Props> = ({
     }
   }, [toolheadPunchIn, sim]);
 
-  const maxLayers = Math.max(0, (sim?.virtual_print.layer_count ?? 1) - 1);
+  // Scrubbing layers or changing the defect channel only rebuilds the path.
+  const [printChannel, setPrintChannel] = useState<PrintChannel>("ringing");
+  const [printToleranceUm, setPrintToleranceUm] = useState(100);
+  // null hides stale maps during a mode change. undefined uses the solved report.
+  const printReport = viewMode === "toolpath" ? (printPreview === undefined ? sim?.virtual_print : printPreview) : null;
+  const printMap = useMemo(
+    () => printReport ? mapPrintDefects(printReport, printChannel, layerLimit, printToleranceUm) : null,
+    [printReport, printChannel, layerLimit, printToleranceUm]
+  );
+  useEffect(() => {
+    const geom = sim?.geometry;
+    if (!stateRef.current.renderer || !geom || !printMap) return;
+    const [width, depth] = geom.frame_dims_mm;
+    const group = buildPrintDefectGroup(printMap, geom.build_origin_mm, width / 2, depth / 2);
+    printGroupRef.current = group;
+    requestRenderRef.current?.();
+    return () => {
+      printGroupRef.current = null;
+      disposeGroupChildren(group);
+    };
+  }, [printMap, sim?.geometry]);
+
+  const focusPrint = useCallback(() => {
+    const { camera, controls } = stateRef.current;
+    const group = printGroupRef.current;
+    const el = containerRef.current;
+    if (!camera || !controls || !group || !el) return;
+    const top = hudTopRef.current;
+    const frame = printCameraFrame(
+      new THREE.Box3().setFromObject(group), camera.getEffectiveFOV(), el.clientWidth, el.clientHeight,
+      top ? top.offsetTop + top.offsetHeight : 0, hudBottomRef.current?.offsetTop ?? el.clientHeight
+    );
+    if (!frame) return;
+    autoFitPrintRef.current = true;
+    stateRef.current.lastFramedKey = "toolpath";
+    cameraAnimRef.current.active = false;
+    camera.position.copy(frame.position);
+    controls.target.copy(frame.target);
+    controls.update();
+    requestRenderRef.current?.();
+  }, []);
+  // Track the usable canvas as toolbars wrap or side panels change width. Manual
+  // orbit, pan and zoom keep their framing until Fit print or a new simulation.
+  useEffect(() => {
+    if (!printReport) return;
+    // The mobile Design tab may hide the canvas while the preview completes.
+    // Let the first nonzero resize frame the part when the 3D tab opens.
+    autoFitPrintRef.current = true;
+    focusPrint();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      if (autoFitPrintRef.current) focusPrint();
+    });
+    for (const el of [containerRef.current, hudTopRef.current, hudBottomRef.current]) {
+      if (el) observer?.observe(el);
+    }
+    return () => {
+      observer?.disconnect();
+      autoFitPrintRef.current = false;
+    };
+  }, [printReport, focusPrint]);
+
   const clampedModeIdx =
     sim && sim.modal_fea.modes.length > 0
       ? Math.min(selectedModeIdx, sim.modal_fea.modes.length - 1)
@@ -13216,7 +13251,7 @@ const PrinterViewportInner: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="viewport-hud-top">
+      <div className="viewport-hud-top" ref={hudTopRef}>
         <div className="viewport-hud-top-left">
           {onToggleLeftSidebar && (
             <button
@@ -13237,6 +13272,7 @@ const PrinterViewportInner: React.FC<Props> = ({
                     ["assembly", "3D Printer", "Interactive 3D printer assembly — click any part to inspect or edit it"],
                     ["fea_stress", "Flex", "See where the frame and gantry bend under load"],
                     ["modal", "Vibration", "Animated 3D vibration modes that cause ringing"],
+                    ["toolpath", "Print", "Inspect predicted surface defects, ringing and corner error"],
                   ]
                 : motionAmpLevel === "advanced"
                   ? [
@@ -14480,7 +14516,7 @@ const PrinterViewportInner: React.FC<Props> = ({
         />
       )}
 
-      <div className="viewport-hud-bottom">
+      <div className="viewport-hud-bottom" ref={hudBottomRef}>
         {toolheadPunchIn && sim && motionAmpLevel === "simple" && (
           <div className="hud-card">
             <span className="hud-inline-label">Toolhead Focus</span>
@@ -16005,25 +16041,22 @@ const PrinterViewportInner: React.FC<Props> = ({
           );
         })()}
 
-        {viewMode === "toolpath" && sim && (
-          <div className="hud-card">
-            <span className="tag-ok">● OK</span>
-            <span className="tag-warn">● Ringing</span>
-            <span className="tag-bad">● Under-extrusion</span>
-            <span style={{ color: "#d946ef" }}>● Step skip</span>
-            <span style={{ color: "var(--muted)" }}>|</span>
-            <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
-              Layer {Math.min(layerLimit, maxLayers) + 1}/{maxLayers + 1}
-              <input
-                type="range"
-                min={0}
-                max={maxLayers}
-                value={Math.min(layerLimit, maxLayers)}
-                onChange={(e) => onLayerLimitChange(Number(e.target.value))}
-                style={{ width: 110 }}
-              />
-            </label>
-          </div>
+        {viewMode === "toolpath" && !printReport && modeControls && (
+          <section className="hud-card print-map" aria-label="Print setup">{modeControls}</section>
+        )}
+        {printReport && printMap && (
+          <PrintDefectHud
+            modeControls={modeControls}
+            report={printReport}
+            map={printMap}
+            channel={printChannel}
+            flowCapacityMm3S={sim?.thermal.max_volumetric_flow_mm3_s}
+            onToleranceChange={setPrintToleranceUm}
+            layerLimit={layerLimit}
+            onChannelChange={setPrintChannel}
+            onLayerChange={onLayerLimitChange}
+            onFocus={focusPrint}
+          />
         )}
 
         {isPrinterAssemblyView && virtualPrintState.result?.mesh && (
