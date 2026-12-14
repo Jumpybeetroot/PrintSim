@@ -52,7 +52,7 @@ The native [research runner](docs/firmware_research.md) reuses `firmware_inputs`
 
 Within [the five studies](docs/firmware_research.md#five-parallel-studies), `firmware_attribution` reuses the campaign scheduler. `firmware_tracking` sees only plans. `firmware_challenges` supplies validation paths. `firmware_diagnostics` reads verified archives and can carry `firmware_material` state between adjacent recorded windows. `firmware_evidence` renders static tables.
 
-In the [friction study](docs/firmware_research.md#friction-and-extrusion), the predictor reads the planned belts. After replay, `firmware_extrusion` schedules filament from the same plan. Only the material scorer sees the resulting nozzle trajectory. Resolved material properties enter the replay key.
+In the [friction study](docs/firmware_research.md#friction-and-extrusion), the predictor reads the planned belts. The paired firmware lab [excludes equivalent Coulomb damping](docs/physics/02_modal_adjoint_shaper.md#13-carriage-losses-during-the-shaker-sweep) from both plans because the controller and the plant model rail friction explicitly. After replay, `firmware_extrusion` schedules filament from the same plan. Only the material scorer sees the resulting nozzle trajectory. Resolved material properties enter the replay key.
 
 For [adaptive drag](docs/firmware_control.md#adaptive-rail-drag), the sampled drive supplies interval ADC means and encoder counts. A delayed Kalico estimator selects velocity corrections from a frozen table bank only when the board submits a new knot.
 
@@ -67,6 +67,18 @@ The [transition experiment](docs/firmware_research.md#rapid-withdrawal-after-a-l
 With `--precision`, `sil/firmware_board.py` uses the guard values loaded by `firmware_inputs.py` from the paired host. Each d/q substep exchanges signed terminal work with one `firmware_supply.py` link. A passive `firmware_observer.py` callback records existing solver boundaries and calls `firmware_metrology.py` after replay. It never schedules an extra event. The optimizer can freeze one point for independent motion and machine perturbations on three jobs. The [experiment guide](docs/KLIPPER_KALICO_SIL_AGENT_GUIDE.md#precision-experiments) covers the data and failure conditions.
 
 The optional `firmware_advanced` configuration joins the d/q drive and flexible frame with per-board packet queues. `firmware_duty` advances eight thermal states between compiled motion probes. `firmware_tuning` reuses captured motion, recomputes controller settings and verifies a selected point on a second trajectory. The original motion model remains available for baseline compatibility.
+
+## Upgrade comparisons and measurement provenance
+
+The Compare drawer owns an on-demand paired study. Both FastAPI and the Pyodide worker route `POST /api/compare-ab` to `engine.signoff.compare_designs_with_uncertainty` and `POST /api/next-measurement` to `engine.voi.rank_next_measurements`. Both accept `position_ref` (default `gantry`). Studio sends `nozzle` with the position, mesh and filament used for the comparison. A change of request invalidates the result. Flow and budget have no matching paired metric.
+
+`engine/shaper_calibration.json` ships in the Python package and browser bundle. It freezes the original 50 configuration residuals and 22 ratios separately from the two [regression baselines](docs/GOLD_STANDARD_MACHINES.md#regression-coverage). Replacing a CI baseline cannot change user intervals. The model error scale retains historical weighting. Retrospective coverage holds out whole identified printers and weights each printer equally. Report fields `benchmark_machines_n` and `machines_evaluated` remain legacy configuration counts. Use `physical_machines_n` for calibration and `physical_machines` for the benchmark.
+
+`kb/shaper_holdout.py` stores a complete prediction, manifest and predeclared observable per condition. Scoring uses only the frozen numbers. See the [blind protocol](docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md#freeze-and-score-a-new-printer).
+
+`engine/measured_upgrade.py` reuses the ADXL reader and [shared firmware observables](src/printsim/fea/shaper_observables.py). It computes a same-axis frequency ratio separately from the paired uncertainty and VoI runs. Studio retains the reading in memory for the pinned baseline and position. [Budget optimization](docs/UPGRADE_OPTIMIZER.md) enumerates compatible packages, prices the required purchases and ranks supported combinations by the lower bound on improvement. For deflection, improvement means a decrease.
+
+The [Print overlay](docs/PRINT_DEFECTS.md) defaults to Configured. It reuses a matching solved job or calls `POST /api/print/preview` on FastAPI or the Pyodide worker. `engine/print_preview.py` runs the evaluator with a separate `PrintProfile`. `gcode/print_modes.py` applies limits to the parsed job before lookahead while drive and hotend checks use the original hardware. Previews never replace the dashboard scorecard or publish a new session. Whole-job tolerance counts precede sampling. The layer, channel and inspection tolerance affect only rendering, which owns its GPU resources separately from the printer scene.
 
 ## Evaluation Pipeline Performance
 

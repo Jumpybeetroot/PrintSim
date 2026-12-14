@@ -2975,11 +2975,13 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
                 "Exact generalized matrix eigensolver (K·φ = ω²·M·φ), coupled nonlinear belt-drive harmonic-balance "
                 "shaker dynamics (unilateral tension-only branches + Beikmann–Perkins–Ulsoy transverse whip), & "
                 "upstream Klipper shaper_defs.py convolution math. The regression gate pairs the same "
-                "machine, axis, shaper and measured frequency across benchmark revisions."
+                "configuration, axis, shaper and measured frequency across revisions and checks damping separately. "
+                "Repeated configurations share a physical printer ID in coverage checks."
             ),
             caveat=(
-                "Solver & shaper math are exact for the assembled model; real print ringing inherits upstream "
-                "structural/belt estimates. The simulated shaper graph includes 3-axis (psd_xyz) FE toolhead "
+                "The gold observations share one testbed. Real print ringing inherits upstream "
+                "structural/belt estimates. Print tolerances flag simulated corner offsets only. "
+                "Finished dimensions require measurements. The simulated shaper graph includes 3-axis (psd_xyz) FE toolhead "
                 "Z-pitch modes (capped at 25 %) plus a hardware-derived unresolved upper-band residual at 1.4x "
                 "(0 % on rigid metal CNC/SLM monoblock fixed-gantry AWD builds with rigid probes, scaling in "
                 "quadrature up to 15 % with multi-piece polymer shrouds, sliding Tap rails, printed/single-shear "

@@ -10,6 +10,10 @@
 ### What You Can Try in Your Browser (Zero Install)
 
 - **Find your printer’s limits in Guided mode.** Choose a kit, optionally import Klipper `printer.cfg`, and edit any parts you changed. Select your filament and goal, then choose **See my limits**. Enter a target acceleration or print speed to see how much headroom you have or how far you fall short.
+- **Check whether an upgrade matters.** Pin a baseline, change a component and open Compare. For acceleration, quality or stiffness, select **Check uncertainty** to see the estimated 90% interval and probability of improvement. **Find next measurement** suggests a baseline test that could clarify the choice. Both builds use the current filament, mesh and nozzle position.
+- **Use your own measurement.** In Compare, [import an accelerometer CSV or enter Hz](docs/MEASURED_UPGRADES.md) to estimate how a hardware change shifts one frequency on your printer.
+- **Set an upgrade budget.** In Guided → Compare Parts, [rank combinations](docs/UPGRADE_OPTIMIZER.md) on supported CoreXY printers with 2020 frames. Check the purchase list and the gain interval before applying changes.
+- **Inspect the printed part.** [Print](docs/PRINT_DEFECTS.md) starts at your configured speeds and acceleration. Compare Recommended or run a stress test. Map ringing, flow and corner offsets by layer and G-code line, with inspection tolerances from 20 to 200 µm.
 - **Compare CAD-Backed Printer Kits**: Switch between **Voron 2.4r2 / Trident / 0.2**, **Monolith AWD/2WD** (printed, laser-cut 5052/6061/7075 sheet metal, or LDO CNC), **Siboor CNC**, **LDO Rev D**, and **VzBoT 330 AWD** builds backed by Craig–Bampton superelements condensed from `.STEP` assemblies.
 - **Full Monolith Gantry Options**: Compare 2WD vs. AWD, 6 mm vs. 9/10 mm belts, Voron 2.4 vs. Trident mounts, Full Travel vs. No Protrusion layouts, and printed / hybrid / SLM / CNC Z-joints — all **177 CAD-baked Monolith variants** load on demand in both the browser Studio and local server.
 - **Interactive 3D FEA, Modal & Motion Amplification**: Inspect static deflection, stress heatmaps, X/Y resonance mode shapes, motion amplification, and soft-body umbilical/CPAP hose routing in Three.js as you swap extrusions, rails, brackets, panel spacers/gaskets, belts, motors, toolheads, extruders, probes, and toolhead boards.
@@ -48,7 +52,7 @@ Add `--advanced` for the two-phase d/q drive, frame reaction, copper heating and
 > [!NOTE]
 > **Active Calibration — Treat Predictions as Engineering Estimates, Not Guarantees**
 >
-> - **Input-shaper accuracy.** Across 91 benchmark entries and 162 measured axes, mean absolute frequency error is **6.83%**. Of those axes, **111** are within 10% and **156** are within 20%. All **50** controlled comparisons predict the measured direction, with **4.02%** mean frequency-ratio error. The regression gate compares matching measurements across revisions. [Verification and coverage](docs/CODE_AND_MATH_REVIEW_2026-12-11.md#repair-verification)
+> - **Input-shaper accuracy.** Mean absolute frequency error is **7.44%** over 173 axes in 97 configurations. The original 162 axes average 6.86% with the corrected Kalico fit list. All 50 comparisons have the observed direction, with 4.01% mean ratio error. The six additional printers average **16.04%** on 11 axes. Of 35 identified printers, 34 contribute absolute frequencies. The 19 gold configurations all come from one testbed. See [evidence](docs/SHAPER_EVIDENCE.md), [X error and damping](docs/SHAPER_PHYSICS_REVIEW.md) and [what CI checks](docs/GOLD_STANDARD_MACHINES.md#regression-coverage).
 > - **Well-grounded subsystems**: 12-DOF 3D beam/frame FEA, MITC4 bolted enclosure panels (with optional gaskets/spacers/strips), CAD-baked linear-elastic Craig–Bampton superelements (`298` CMS bundles + `42` visual-only GLBs = `340` baked assets), analytic FK/IK, and upstream Klipper input-shaper math.
 > - **Lumped or simplified subsystems**: Bolted-joint seam compliance, joint/belt-cord/motor damping (modal damping is otherwise computed from cited part loss factors by strain energy, `fea/modal_damping.py`), belt dynamic stiffening, chamber thermal coupling, and part-cooling/overhang estimates use calibrated lumped or empirical models (not nonlinear contact FEA or 3D CFD). All structural solves assume linear elasticity and small deflections.
 > - **Inspect confidence & uncertainty**: Click **WIP · Model Trust?** in the Studio header to see the 0–100% confidence rating and citations behind every active parameter, or run `printsim signoff` (`run_signoff_verification`) for 3-level mesh convergence order/GCI (explicitly flagging non-monotone or modal-crossing sequences as `unresolved`), adaptive workspace mode-crossing scans, 90% parametric uncertainty bands, correlated paired A/B uncertainty with calibrated model-form discrepancy (`compare_designs_with_uncertainty`), and decision-driven next-measurement Value of Information ranking (`printsim.engine.voi`).
@@ -193,7 +197,7 @@ uv run printsim cad fetch-onshape "https://cad.onshape.com/documents/<did>/w/<wi
 # Zero-LLM diagnostics, A/B comparisons, real-machine shaper benchmarks & parallel SQLite-cached sweeps
 uv run printsim diagnose examples/corexy_voron_style.yaml
 uv run printsim compare examples/corexy_voron_style.yaml -O frame.bracing=gussets_and_flat_bars
-uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
+uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3 --require-complete
 uv run printsim shaper-benchmark --gold-audit                 # what each machine lacks to be gold standard
 uv run printsim parse-shaper-output pasted.txt                # Klipper/Kalico output -> every fitted shaper as YAML
 uv run printsim belt-rig-fit belt_rig.csv --ea-static-n 16900 # Two-length bench rig -> pure EA_dyn, tan(delta), C_clamp
@@ -244,5 +248,7 @@ Changing the studio UI? Follow [docs/STUDIO_STYLE_GUIDE.md](docs/STUDIO_STYLE_GU
 ```bash
 uv run pytest -n auto -q --tb=short
 ```
+
+Local POSIX xdist runs isolate the 15 live firmware sessions from other tests, limit math libraries to one thread per worker and cap automatic selection at six workers. Use `-n N` or `PYTEST_XDIST_AUTO_NUM_WORKERS` to choose another count. Select `-m realtime` for just the live lane or `-m "not realtime"` for the other checks. PrintDB tests require community provenance for catalog dependencies. Unrelated private records can remain in `local/`.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for architecture details, [docs/CODEBASE_MAP.md](docs/CODEBASE_MAP.md) for the auto-generated symbol/line-range map, [docs/MODEL_CONFIDENCE_AND_REFERENCES.md](docs/MODEL_CONFIDENCE_AND_REFERENCES.md) for the full 0–100% physics confidence ledger & engineering references, and [docs/monolith_discord_benchmarks.md](docs/monolith_discord_benchmarks.md) for empirical CoreXY input-shaper calibration benchmarks.

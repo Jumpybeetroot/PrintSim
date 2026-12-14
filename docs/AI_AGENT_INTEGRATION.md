@@ -26,6 +26,12 @@ Prefer [precision experiments](KLIPPER_KALICO_SIL_AGENT_GUIDE.md#precision-exper
 
 Use the [advanced lab](KLIPPER_KALICO_SIL_AGENT_GUIDE.md#coupled-dq-drive-frame-temperature-and-packet-timing) for controlled firmware experiments. Keep the validation path independent of training. Report trial constraints, thermal assumptions, transport settings and validation results before interpreting a proposed gain change.
 
+## Measurement and upgrade workflows
+
+Use [`printsim compare-measured` or `POST /api/upgrades/measured`](MEASURED_UPGRADES.md) with an original measurement on a declared axis and observable. Use [`POST /api/upgrades/optimize`](UPGRADE_OPTIMIZER.md) to rank priced hardware combinations within a USD budget. Preserve the scope of quick results. In [virtual print reports](PRINT_DEFECTS.md), separate local smoothing displacement and flow warnings from measured finished dimensions.
+
+Use [`POST /api/print/preview`](PRINT_DEFECTS.md#data-and-limits) for isolated `configured` (default), `recommended` and `stress` runs with the same printer and optional G-code. Quote the mode, source, requested limits and achieved peaks. `/api/simulate` scores the Recommended reference cube or the original Configured file. Changing the inspection tolerance leaves both scores and simulations untouched.
+
 ## 1. Plug-and-Play MCP Server Setup
 
 All MCP clients talk to PrintSim over line-delimited JSON-RPC 2.0 on `stdin`/`stdout` via:
@@ -163,6 +169,8 @@ Key endpoints for programmatic agents:
 
 | Method & Path | Purpose |
 | :--- | :--- |
+| `POST /api/compare-ab` | Pass `baseline_spec`, `candidate_spec`, `primary_metric`, and optionally `n_samples` (24 by default). Read the paired interval and verdict for that metric. |
+| `POST /api/next-measurement` | Pass the same designs, metric, filament, mesh and toolhead position. Rank applicable measurements by expected benefit per effort. Both routes default to `position_ref=gantry`. Use `nozzle` for Studio positions. |
 | `GET /api/catalog` | Full materials, profiles, steppers, toolheads, fillings, brackets, rail mounts & presets. A sandwich panel material (`acm_dibond`) also carries `sandwich` (skin thickness / modulus / yield, core shear modulus / density / conductivity); its single-number `youngs_modulus_pa`, `shear_modulus_pa`, `density_kg_m3` and `thermal_conductivity_w_mk` describe a `sandwich.reference_thickness_m` (3 mm) sheet, while the solvers evaluate the section at `frame.panel_thickness_mm` |
 | `GET /api/presets/{preset_id}` | Preset JSON spec + `yaml_text` |
 | `POST /api/simulate` | Full multiphysics simulation (`yaml_text` or `spec`, `filament_id`, `toolhead_rel_pos`). Set `record_studio_session` to `false` for a what-if run to keep the active build and its telemetry in the live Studio bridge. |
@@ -504,15 +512,11 @@ uv run printsim studio-state --json                          # -> scene_state, s
 uv run printsim cad preview --asset toolheads/my_toolhead -o /tmp/my_toolhead_sheet.png
 uv run printsim cad parts toolheads/my_toolhead --json
 
-# 2f. Accuracy against the 46 measured machines and 21 controlled sweeps as a pass/fail verdict (exit 1
-#     if overall MAPE rose > 0.3 pp, a controlled sweep stopped matching direction, or the gold-standard
-#     machines' MAPE rose > 0.3 pp). The JSON also scores the shaper type: `summary.type_agreement`
-#     (recorded recommendations, by firmware rule) and `summary.type_agreement_all_rows` (every named
-#     axis, under each row's own rule and under each rule), and `summary.damping` (measured damping
-#     ratio vs PrintSim's PSD put through Klipper's Welch window and the end of the test, then read
-#     the same way: Shake&Tune's peak/sqrt(2) reading or the half-power band, per row
-#     `damping_estimator`; `fea/psd_damping_reading.py`). None of these is gated.
-uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
+# 2f. Full paired coverage and a 0.3 percentage-point maximum MAPE increase.
+# Use summary.by_cohort, summary.by_architecture and the physical_machines count.
+# New or revised observations require independent baseline review. For new printers
+# see docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md for shaper-freeze and shaper-score.
+uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3 --require-complete
 
 # 2g. Adding real-machine shaper data: paste the owner's SHAPER_CALIBRATE console text or graph legend
 #     into a file and turn it into every fitted shaper + the recommendation; then see what the row still
