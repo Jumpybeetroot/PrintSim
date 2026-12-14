@@ -33,6 +33,25 @@ Field-ready protocol for one unified physical measurement campaign serving Resea
 
 ---
 
+### Freeze and score a new printer
+
+Before opening the measurement files, use an unseen physical ID, a clean solver revision and one spec per condition. File stems must be unique. The first spec is the baseline. Choose a fixed observable (`RAW` spectral peak by default, or a specific fitted shaper such as `MZV`) and axes in advance. Both conditions use the center position. Set the firmware rule in each spec. Use the actual commit SHA in place of `<revision>`.
+
+```sh
+uv run printsim shaper-freeze before.yaml after.yaml --machine-id lab01 --revision <revision> --axes x --observable MZV --out lab01.json
+```
+
+Store the printed SHA-256 digest separately with the date. The freeze contains the full simulation and bundled specs, so keep it private if needed. After freezing, extract the same observable from each log using `printsim parse-shaper-output` or the measured PSD. Example `readings.yaml` with synthetic frequencies follows.
+
+```yaml
+machine_id: lab01
+conditions:
+  before: {source: before-x.csv, x_freq_hz: 50, x_shaper: MZV}
+  after: {source: after-x.csv, x_freq_hz: 55, x_shaper: MZV}
+```
+
+`uv run printsim shaper-score lab01.json readings.yaml` validates the checksum and matching conditions, then writes `lab01.json.score.json` once. The report includes the original revision, both digests, signed frequency errors and each ratio against the first condition. The paired band reflects only historical model discrepancy. Record the source evidence alongside the report. A checksum detects accidental edits. Independent custody of the digest and unseen data establishes the chronology. The tool cannot establish that the operator never opened a log or used a different name for a known machine.
+
 ## 3. Core ADXL Sweep & Mass-Perturbation Protocol (Ranks 3, 5, 21)
 
 Run this sequence for each tested machine and condition:

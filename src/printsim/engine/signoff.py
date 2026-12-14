@@ -20,6 +20,7 @@ and browser Pyodide WASM.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import heapq
 import json
 import math
@@ -30,7 +31,6 @@ from typing import Any
 
 import numpy as np
 
-from printsim.resources import RESOURCE_ROOT
 from printsim.engine.evaluator import (
     SimulationReport,
     _extract_verify_summary,
@@ -2016,48 +2016,6 @@ def run_signoff_verification(
 # Correlated A/B Uncertainty & Calibrated Model-Form Discrepancy (Rank 6)
 # ---------------------------------------------------------------------------
 
-# Fallback model-form discrepancy statistics computed from data/touchstones/shaper_baseline.json
-# (50 machines / 91 axes + 22 controlled hardware/condition sweeps). Used only when the JSON
-# touchstone file is unavailable at runtime (e.g. packaged Pyodide WASM without data/touchstones/).
-_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION: dict[str, Any] = {
-    "source": "embedded_shaper_baseline_snapshot",
-    "benchmark_machines_n": 50,
-    "all_axes_n": 91,
-    "all_abs_sigma_log_freq": 0.112823,
-    "by_architecture": {
-        "corexy": {
-            "axes_n": 85,
-            "machines_n": 45,
-            "rms_log_freq": 0.092231,
-            "mean_log_freq": -0.002274,
-            "lomo_90_coverage": 72 / 85,
-            "lomo_90_coverage_se": math.sqrt((72 / 85) * (1.0 - 72 / 85) / 85),
-        },
-        "delta": {
-            "axes_n": 4,
-            "machines_n": 4,
-            "rms_log_freq": 0.233847,
-            "mean_log_freq": -0.228996,
-            "lomo_90_coverage": 0.75,
-            "lomo_90_coverage_se": math.sqrt(0.75 * 0.25 / 4),
-        },
-        "cartesian_bedslinger": {
-            "axes_n": 2,
-            "machines_n": 1,
-            "rms_log_freq": 0.329042,
-            "mean_log_freq": 0.320776,
-            "lomo_90_coverage": 0.5,
-            "lomo_90_coverage_se": math.sqrt(0.5 * 0.5 / 2),
-        },
-    },
-    "controlled_sweeps_n": 22,
-    "sweep_paired_sigma_log_freq": 0.056393,
-    "sweep_loo_90_coverage": 20 / 22,
-    "sweep_loo_90_coverage_se": math.sqrt((20 / 22) * (1.0 - 20 / 22) / 22),
-}
-
-_CACHED_DISCREPANCY_CALIBRATION: dict[str, Any] | None = None
-
 _AB_METRIC_SPECS: dict[str, tuple[str, bool, int, bool]] = {
     # metric_key -> (unit, higher_is_better, round_digits, direct_shaper_benchmark)
     "achievable_max_accel_mm_s2": ("mm/s^2", True, 0, True),
@@ -2137,117 +2095,68 @@ def _sample_lhs_normal(
     return out
 
 
-def _load_shaper_discrepancy_calibration() -> dict[str, Any]:
-    """Load held-out shaper benchmark residuals from ``data/touchstones/shaper_baseline.json``.
+def _grouped_discrepancy_stats(rows: list[tuple[str | None, float]]) -> dict[str, Any]:
+    """Keep historical RMS scales. Validate interval coverage on whole identified printers.
 
-    Falls back to the verified embedded snapshot when running in an environment where the
-    touchstone data directory is not packaged (e.g. Pyodide WASM).
+    A held-out printer contributes one fraction regardless of how many axes or swaps it has.
+    Unknown identities cannot be assigned to independent folds and only enter the historical RMS.
     """
-    global _CACHED_DISCREPANCY_CALIBRATION
-    if _CACHED_DISCREPANCY_CALIBRATION is not None:
-        return _CACHED_DISCREPANCY_CALIBRATION
+    groups: dict[str, list[float]] = {}
+    for machine, error in rows:
+        if machine:
+            groups.setdefault(machine, []).append(error)
+    coverage = []
+    if len(groups) > 1:
+        for machine, errors in groups.items():
+            train = [e for group, values in groups.items() if group != machine for e in values]
+            limit = _Z_90 * math.sqrt(sum(e * e for e in train) / len(train))
+            coverage.append(sum(abs(e) <= limit for e in errors) / len(errors))
+    return {
+        "axes_n": len(rows),
+        "machines_n": len(groups),
+        "rms_log_freq": math.sqrt(sum(e * e for _, e in rows) / len(rows)),
+        "lomo_90_coverage": float(np.mean(coverage)) if coverage else None,
+        "lomo_90_coverage_se": (
+            float(np.std(coverage, ddof=1) / math.sqrt(len(coverage))) if coverage else None
+        ),
+    }
 
-    candidate_paths = (
-        RESOURCE_ROOT / "data" / "touchstones" / "shaper_baseline.json",
-        Path("data/touchstones/shaper_baseline.json"),
-    )
-    baseline_path = next((p for p in candidate_paths if p.is_file()), None)
-    if baseline_path is None:
-        _CACHED_DISCREPANCY_CALIBRATION = dict(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION)
-        return _CACHED_DISCREPANCY_CALIBRATION
 
-    try:
-        raw = json.loads(baseline_path.read_text(encoding="utf-8"))
-        machines = raw.get("machines") or []
-        sweeps = raw.get("controlled_sweeps") or []
+@lru_cache(maxsize=1)
+def _load_shaper_discrepancy_calibration() -> dict[str, Any]:
+    """Use the same versioned calibration in native, wheel and Pyodide runs.
 
-        by_arch_rows: dict[str, list[tuple[str, float]]] = {}
-        all_log_errs: list[float] = []
-        for row in machines:
-            arch = str(row.get("architecture") or "unknown")
-            mid = str(row.get("id") or "")
-            for err_key in ("x_error_pct", "y_error_pct"):
-                val = row.get(err_key)
-                if val is None:
-                    continue
-                ratio = 1.0 + float(val) / 100.0
-                if ratio > 0.05:
-                    le = math.log(ratio)
-                    by_arch_rows.setdefault(arch, []).append((mid, le))
-                    all_log_errs.append(le)
-
-        by_arch: dict[str, dict[str, Any]] = {}
-        for arch, rows in by_arch_rows.items():
-            errs = [e for _, e in rows]
-            n_ax = len(errs)
-            mids = sorted({m for m, _ in rows})
-            rms = math.sqrt(sum(e * e for e in errs) / max(n_ax, 1))
-            mean_le = sum(errs) / max(n_ax, 1)
-            # Leave-one-machine-out (LOMO) empirical 90% coverage when >= 2 machines exist.
-            if len(mids) >= 2:
-                covered = 0
-                for mid in mids:
-                    train = [e for m, e in rows if m != mid]
-                    sig_loo = math.sqrt(sum(e * e for e in train) / max(len(train), 1))
-                    for m, e in rows:
-                        if m == mid and abs(e) <= _Z_90 * sig_loo:
-                            covered += 1
-                cov = covered / float(n_ax)
-            else:
-                covered = sum(1 for e in errs if abs(e) <= _Z_90 * rms)
-                cov = covered / float(max(n_ax, 1))
-            cov_se = math.sqrt(max(0.0, cov * (1.0 - cov) / max(n_ax, 1)))
-            by_arch[arch] = {
-                "axes_n": n_ax,
-                "machines_n": len(mids),
-                "rms_log_freq": rms,
-                "mean_log_freq": mean_le,
-                "lomo_90_coverage": cov,
-                "lomo_90_coverage_se": cov_se,
-            }
-
-        sweep_log_errs: list[float] = []
-        for sw in sweeps:
-            pr = sw.get("predicted_ratio")
-            mr = sw.get("measured_ratio")
-            if pr is not None and mr is not None and float(pr) > 0.0 and float(mr) > 0.0:
-                sweep_log_errs.append(math.log(float(pr) / float(mr)))
-
-        n_sw = len(sweep_log_errs)
-        if n_sw >= 2:
-            rms_sw = math.sqrt(sum(e * e for e in sweep_log_errs) / n_sw)
-            sw_covered = 0
-            for idx in range(n_sw):
-                others = [sweep_log_errs[j] for j in range(n_sw) if j != idx]
-                sig_loo = math.sqrt(sum(e * e for e in others) / len(others))
-                if abs(sweep_log_errs[idx]) <= _Z_90 * sig_loo:
-                    sw_covered += 1
-            sw_cov = sw_covered / float(n_sw)
-            sw_cov_se = math.sqrt(max(0.0, sw_cov * (1.0 - sw_cov) / n_sw))
-        else:
-            rms_sw = float(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION["sweep_paired_sigma_log_freq"])
-            sw_cov = float(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION["sweep_loo_90_coverage"])
-            sw_cov_se = float(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION["sweep_loo_90_coverage_se"])
-
-        all_rms = (
-            math.sqrt(sum(e * e for e in all_log_errs) / len(all_log_errs))
-            if all_log_errs
-            else float(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION["all_abs_sigma_log_freq"])
-        )
-        _CACHED_DISCREPANCY_CALIBRATION = {
-            "source": "data/touchstones/shaper_baseline.json",
-            "benchmark_machines_n": len(machines),
-            "all_axes_n": len(all_log_errs),
-            "all_abs_sigma_log_freq": all_rms,
-            "by_architecture": by_arch,
-            "controlled_sweeps_n": n_sw,
-            "sweep_paired_sigma_log_freq": rms_sw,
-            "sweep_loo_90_coverage": sw_cov,
-            "sweep_loo_90_coverage_se": sw_cov_se,
-        }
-    except Exception:
-        _CACHED_DISCREPANCY_CALIBRATION = dict(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION)
-    return _CACHED_DISCREPANCY_CALIBRATION
+    Missing or invalid calibration is an error. Never substitute the current regression
+    benchmark or load calibration from the caller's working directory.
+    """
+    raw = json.loads(Path(__file__).with_name("shaper_calibration.json").read_text(encoding="utf-8"))
+    if raw["version"] != 1:
+        raise ValueError("Unsupported shaper discrepancy calibration version")
+    by_arch: dict[str, list[tuple[str | None, float]]] = {}
+    for row in raw["configurations"].values():
+        for key in ("x_error_pct", "y_error_pct"):
+            if row[key] is not None:
+                by_arch.setdefault(row["architecture"], []).append(
+                    (row["machine_id"], math.log1p(row[key] / 100.0))
+                )
+    pooled = _grouped_discrepancy_stats([pair for rows in by_arch.values() for pair in rows])
+    sweeps = _grouped_discrepancy_stats([
+        (sw["machine_id"], math.log(sw["predicted_ratio"] / sw["measured_ratio"]))
+        for sw in raw["sweeps"].values()
+    ])
+    return {
+        "source": "engine/shaper_calibration.json",
+        "source_revision": raw["source_revision"],
+        "benchmark_configurations_n": len(raw["configurations"]),
+        "physical_machines_n": pooled["machines_n"],
+        "all_abs_sigma_log_freq": pooled["rms_log_freq"],
+        "by_architecture": {arch: _grouped_discrepancy_stats(rows) for arch, rows in by_arch.items()},
+        "controlled_sweeps_n": len(raw["sweeps"]),
+        "sweep_machines_n": sweeps["machines_n"],
+        "sweep_paired_sigma_log_freq": sweeps["rms_log_freq"],
+        "sweep_loo_90_coverage": sweeps["lomo_90_coverage"],
+        "sweep_loo_90_coverage_se": sweeps["lomo_90_coverage_se"],
+    }
 
 
 def estimate_model_discrepancy(
@@ -2261,8 +2170,8 @@ def estimate_model_discrepancy(
     Follows the Brynjarsdottir & O'Hagan (2014) formulation where model-form discrepancy is a
     correlated error term ``delta(x)`` in log-frequency space:
       - Identical designs share the exact same model-form bias (``rho = 1.0``, paired discrepancy 0).
-      - Same-architecture hardware modifications inherit paired discrepancy from held-out
-        controlled hardware sweeps (22 pairs in ``shaper_baseline.json``), conservatively scaled
+      - Same-architecture hardware modifications inherit paired discrepancy from historical
+        controlled hardware sweeps, conservatively scaled
         for sparse non-CoreXY architectures.
       - Cross-architecture comparisons assume uncorrelated model-form discrepancies (``rho = 0.0``).
     """
@@ -2276,23 +2185,18 @@ def estimate_model_discrepancy(
     if is_identical is None:
         is_identical = baseline_spec.model_dump(mode="json") == candidate_spec.model_dump(mode="json")
 
-    def _arch_stats(arch: str) -> tuple[float, int, float, float]:
-        info = by_arch.get(arch)
-        if info and int(info.get("axes_n", 0)) > 0:
-            return (
-                float(info["rms_log_freq"]),
-                int(info["axes_n"]),
-                float(info.get("lomo_90_coverage", 0.0)),
-                float(info.get("lomo_90_coverage_se", 0.0)),
-            )
-        return all_abs, 0, float(corexy_info.get("lomo_90_coverage", 0.85)), float(
-            corexy_info.get("lomo_90_coverage_se", 0.04)
-        )
+    def _arch_stats(arch: str) -> tuple[float, int, int]:
+        info = by_arch.get(arch, {})
+        return float(info.get("rms_log_freq", all_abs)), info.get("axes_n", 0), info.get("machines_n", 0)
+
+    def _coverage(info: dict[str, Any], key: str) -> float | None:
+        return round(info[key], 4) if info.get(key) is not None else None
 
     b_arch = str(baseline_spec.architecture)
     c_arch = str(candidate_spec.architecture)
-    sig_b, n_ax_b, cov_b, cov_se_b = _arch_stats(b_arch)
-    sig_c, n_ax_c, _cov_c, _cov_se_c = _arch_stats(c_arch)
+    sig_b, n_ax_b, machines_b = _arch_stats(b_arch)
+    sig_c, n_ax_c, machines_c = _arch_stats(c_arch)
+    baseline_stats = by_arch.get(b_arch, {})
     naive_indep_sig = math.hypot(sig_b, sig_c)
 
     if is_identical:
@@ -2309,9 +2213,9 @@ def estimate_model_discrepancy(
         rho = 0.0
 
     note = (
-        "Model-form discrepancy estimated separately from parametric uncertainty using held-out "
-        "shaper benchmark residuals (machines for single-build error; controlled hardware sweeps "
-        "for paired A/B error)."
+        "Error scales use frozen historical configurations and sweeps. Coverage checks leave "
+        "out one identified physical printer at a time, excluding unknown identities. "
+        "These retrospective checks do not establish blind predictive accuracy."
     )
     if b_arch != "corexy" or c_arch != "corexy":
         note += (
@@ -2332,14 +2236,20 @@ def estimate_model_discrepancy(
         "naive_independent_sigma_log_freq": round(naive_indep_sig, 5),
         "naive_independent_sigma_pct": round((math.exp(naive_indep_sig) - 1.0) * 100.0, 2),
         "discrepancy_correlation": round(rho, 4),
-        "benchmark_machines_n": int(cal["benchmark_machines_n"]),
+        "calibration_revision": cal["source_revision"],
+        "benchmark_machines_n": cal["benchmark_configurations_n"],  # legacy configuration count
+        "benchmark_configurations_n": cal["benchmark_configurations_n"],
+        "physical_machines_n": cal["physical_machines_n"],
+        "baseline_arch_machines_n": machines_b,
+        "candidate_arch_machines_n": machines_c,
         "baseline_arch_axes_n": n_ax_b,
         "candidate_arch_axes_n": n_ax_c,
-        "controlled_sweeps_n": int(cal["controlled_sweeps_n"]),
-        "heldout_sweep_nominal_90_coverage": round(float(cal["sweep_loo_90_coverage"]), 4),
-        "heldout_sweep_coverage_se": round(float(cal["sweep_loo_90_coverage_se"]), 4),
-        "heldout_single_build_nominal_90_coverage": round(cov_b, 4),
-        "heldout_single_build_coverage_se": round(cov_se_b, 4),
+        "controlled_sweeps_n": cal["controlled_sweeps_n"],
+        "sweep_machines_n": cal["sweep_machines_n"],
+        "heldout_sweep_nominal_90_coverage": _coverage(cal, "sweep_loo_90_coverage"),
+        "heldout_sweep_coverage_se": _coverage(cal, "sweep_loo_90_coverage_se"),
+        "heldout_single_build_nominal_90_coverage": _coverage(baseline_stats, "lomo_90_coverage"),
+        "heldout_single_build_coverage_se": _coverage(baseline_stats, "lomo_90_coverage_se"),
         "note": note,
     }
 
@@ -2954,13 +2864,14 @@ def compare_designs_with_uncertainty(
     panel_mesh_n: int = 2,
     bed_mesh_n: int = 8,
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5),
+    position_ref: str = "gantry",
     progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Run a correlated paired A/B uncertainty comparison between two printer designs.
 
     Samples unchanged hardware/environment unknowns jointly (Latin Hypercube Sampling) across
     baseline and candidate while sampling changed hardware independently, propagates a calibrated
-    model-form discrepancy term estimated from held-out shaper benchmark residuals (disclosed
+    model-form discrepancy term estimated from frozen shaper benchmark residuals (disclosed
     separately from parametric uncertainty), and recomputes the active motion constraint
     (``shaper`` vs ``motor`` vs ``belt``) on every paired sample.
 
@@ -2969,6 +2880,8 @@ def compare_designs_with_uncertainty(
     active-constraint shares, sample size ``n``, and a ``supported_gain`` /
     ``supported_regression`` / ``indistinguishable`` verdict.
     """
+    if position_ref not in ("gantry", "nozzle"):
+        raise ValueError("position_ref must be gantry or nozzle")
     if primary_metric not in _AB_METRIC_SPECS:
         valid = ", ".join(sorted(_AB_METRIC_SPECS))
         raise ValueError(f"Unsupported primary_metric {primary_metric!r}; expected one of: {valid}")
@@ -2983,6 +2896,7 @@ def compare_designs_with_uncertainty(
         rep = evaluate_printer(
             spec,
             toolhead_rel_pos=toolhead_rel_pos,
+            position_ref=position_ref,
             filament_id=filament_id,
             panel_mesh_n=panel_mesh_n,
             bed_mesh_n=bed_mesh_n,

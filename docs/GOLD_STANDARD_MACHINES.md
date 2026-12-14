@@ -15,7 +15,7 @@ Three more things change what a recorded number means:
 
 - **A printer.cfg is not a measurement.** `[input_shaper]` holds what the owner typed in. That may
   be a hand-picked shaper, a tweaked frequency, or a run from before the last hardware change.
-  The 22 printer.cfg axes in the suite score 9.2 % error against 6.3 % for Discord reports.
+  See `summary.by_evidence` for errors by source on the current dataset.
 - **The firmware changed its rule.** Klipper commit c339bb0c (authored 2025-10-19, on master 2025-11-21) changed how each
   shaper's frequency is fitted and which shaper is recommended. PrintSim models both
   (`kinematics.shaper_firmware`: `klipper_legacy`, `klipper`) and evaluates a row under the one
@@ -24,7 +24,9 @@ Three more things change what a recorded number means:
   3HUMP_EI). Before that Kalico's `shaper_calibrate.py` was Klipper's legacy code line for line
   (fb200af0, 2026-10-05), so an earlier Kalico run is evaluated as `klipper_legacy`
   (`kalico_pre_2026_11`). The firmware and the run date say which rule made the measured pick.
-  They also say which definition of EI, 2HUMP_EI and 3HUMP_EI it fitted (`kinematics.shaper_ei_defs`:
+  An explicit pick rule overrides the date. Hero's July 2026 graph records six smoothers
+  alongside MZV, EI and 2HUMP_EI, so its comparison uses the Kalico fit list.
+  The date and firmware also say which definition of EI, 2HUMP_EI and 3HUMP_EI it fitted (`kinematics.shaper_ei_defs`:
   Klipper's closed forms until 2025-09-22, then damping polynomials). A run on an older build than
   its date records `firmware.shaper_ei_defs`, read off its own fit/MZV ratios (manifest header).
 - **Hardware defaults hide guesses.** A row that does not state the toolhead mass, belt tension or
@@ -108,9 +110,15 @@ Raw CSVs stay local in `data/touchstones/adxl_csvs/` (untracked).
   have chosen). The comparison is made under each row's own rule (`own_rule`) and under each
   firmware rule for every axis (`by_firmware`, refitted with `refit_axis_shapers`).
 
-`--max-regression-pp` gates the gold MAPE and the gold all-fit MAPE on their own (when the gold
-set is the same size as in the baseline), so a few trusted machines cannot get worse while the
-larger, less certain set gets better.
+## Regression coverage
+
+CI runs `printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3 --require-complete`. A regression is a rise of more than 0.3 percentage points in any matched mean absolute percentage error (all axes, retrospective validation axes, gold axes overall and separately for X and Y, uncapped gold fits, or damping). Every previously correct sweep must retain its direction. A new success cannot cancel a lost one. Damping is matched by observation, axis, estimator and measured ratio. The gate requires both gold axes and nonempty cohorts. It rejects added, changed or missing targets and changes in printer identity or cohort. For exploratory subsets, omit `--require-complete` and compare against a matching subset.
+
+The two reference reports use the **pre-change solver at `ff8fe6f`** for the original 91 configurations and the six new retrospective configurations. For the two newly documented nozzle positions, the reference driver passes `position_ref=nozzle` to that solver. The full report covers 173 axes, 30 gold axes, 148 uncapped gold fits, 90 damping observations and 50 comparisons. The December 1 snapshot had 84 matching frequency axes, 20 matching comparisons and no matching gold measurements. Before this change, the 27 comparable historical damping observations had already moved from 28.43% to 29.93% error, dominated by the Formbot nozzle X measurement. The previous CLI did not gate damping. The expanded reference records the starting point for the new damping check.
+
+Keep the reference separate from candidate output. To add evidence, review its source, identity, observable, probe coordinates and assumptions. Run the accepted parent solver on those observations, review the paired differences, then add the reviewed predictions to both applicable references. Keep prior observations unchanged unless independently corrected. Do not generate a passing reference from the solver under test. The independent uncertainty calibration lives in `src/printsim/engine/shaper_calibration.json`.
+
+A configuration `id` identifies one observation. The same `machine_id` follows the physical printer across upgrades. Anonymous configurations contribute to ordinary axis error only. The machine-balanced mean first averages absolute axis errors within each identified printer, then averages those means. `physical_machines` includes identified printers contributing only comparisons. `scored_physical_machines` counts those with absolute measurements. The [evidence inventory](SHAPER_EVIDENCE.md) separates prior development observations from retrospective validation. Neither is a blind trial.
 
 ## What to ask a machine owner for
 

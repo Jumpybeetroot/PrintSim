@@ -1,7 +1,7 @@
 """Curated real-world machine input-shaper benchmark runner and baseline diff engine.
 
 Evaluates PrintSim against the curated manifest of real measured machines and
-controlled same-machine A/B sweeps in ``data/touchstones/shaper_benchmarks.yaml``.
+controlled A/B comparisons in ``data/touchstones/shaper_benchmarks.yaml``.
 Each benchmark entry specifies an exact base preset plus validated ``PrinterSpec``
 overrides so predictions are compared apples-to-apples against the real machine's
 hardware, belt tension, drive mode, motor current, and Klipper shaper type.
@@ -12,11 +12,16 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import date, datetime, timezone
 import json
+import math
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from printsim.fea.shaper_observables import (
+    candidate_freqs_hz as _candidate_freqs_hz,
+    firmware_shaper_name as _firmware_shaper_name,
+)
 from printsim.resources import RESOURCE_ROOT
 from printsim.engine import evaluate_printer
 from printsim.fea.klipper_shaper import (
@@ -164,7 +169,29 @@ def load_shaper_benchmarks(manifest_path: Path | None = None) -> dict[str, Any]:
         data = yaml.safe_load(fh)
     if not isinstance(data, dict) or "machines" not in data:
         raise ValueError(f"Invalid shaper benchmark manifest: {path}")
+    groups: dict[str, str] = {}
+    for section in ("machines", "controlled_sweeps"):
+        ids = [row["id"] for row in data.get(section, [])]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"Duplicate id in {section}")
+    for row in data["machines"]:
+        cohort = row.get("cohort", "development")
+        mid = physical_machine_id(row)
+        if cohort not in {"development", "validation"}:
+            raise ValueError("Use a separate prediction freeze for blind measurements")
+        if mid is None and cohort == "validation":
+            raise ValueError(f"Validation requires an identified printer: {row['id']}")
+        if mid and groups.setdefault(mid, cohort) != cohort:
+            raise ValueError(f"Printer {mid} appears in both development and validation")
     return data
+
+
+def physical_machine_id(row: dict[str, Any]) -> str | None:
+    """Configuration IDs, anonymous averages and unknown provenance never count as printers."""
+    value = str(row.get("machine_id") or "").strip().lower()
+    if not value or value.split(":")[0] == "unknown" or row.get("evidence") == "community_consensus":
+        return None
+    return value
 
 
 def _apply_switched_toolhead_preset(
@@ -264,29 +291,6 @@ def build_benchmark_spec(
     if measurement_tool(entry) == "shaketune" and fw.get("test_max_freq_hz") is not None:
         merged["kinematics"]["shaketune_test_max_freq_hz"] = fw["test_max_freq_hz"]
     return PrinterSpec.model_validate(merged)
-
-
-def _firmware_shaper_name(name: Any) -> str:
-    """A PrintSim shaper name as the firmware prints it, upper-cased: ``KALICO_SMOOTH_MZV`` ->
-    ``SMOOTH_MZV``, ``MZV`` -> ``MZV``."""
-    return str(name).strip().upper().removeprefix("KALICO_")
-
-
-def _candidate_freqs_hz(axis_graph: Any, reported: bool = False) -> dict[str, float]:
-    """Each fitted shaper's frequency, by the name the firmware prints: its own fit, or
-    (``reported``) where the firmware's selection left it. They differ only under current Klipper,
-    whose ZV hand-over can move one shaper to another of its frequencies, and its console prints
-    the moved one. Kalico's smoothers (``KALICO_SMOOTH_*``) are keyed ``SMOOTH_*`` and win over
-    PrintSim's own ``SMOOTH_ZV`` / ``SMOOTH_EI`` approximations of the same name."""
-    out: dict[str, float] = {}
-    for cand in getattr(axis_graph, "candidates", None) or ():
-        own = cand if reported else (getattr(cand, "own_fit", None) or cand)
-        raw = str(cand.name).strip().upper()
-        key = _firmware_shaper_name(raw)
-        if key in out and not raw.startswith("KALICO_"):
-            continue
-        out[key] = float(own.freq_hz)
-    return out
 
 
 def _match_shaper_freq_hz(
@@ -594,7 +598,17 @@ def measured_consistency_errors(entry: dict[str, Any]) -> list[str]:
 def _signed_error_pct(predicted: float | None, measured: float | None) -> float | None:
     if predicted is None or measured is None or measured <= 0.0:
         return None
+    if not math.isfinite(predicted) or not math.isfinite(measured):
+        raise ValueError("Benchmark predictions and measurements must be finite")
     return round(((predicted - measured) / measured) * 100.0, 2)
+
+
+def _same_direction(predicted_ratio: float, measured_ratio: float) -> bool:
+    """A tie is neither a decrease nor an increase. Compare before display rounding."""
+    if not all(math.isfinite(x) and x > 0 for x in (predicted_ratio, measured_ratio)):
+        raise ValueError("Comparison ratios must be finite and positive")
+    return ((predicted_ratio > 1) - (predicted_ratio < 1)
+            == (measured_ratio > 1) - (measured_ratio < 1))
 
 
 def _summarize_errors(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -604,9 +618,22 @@ def _summarize_errors(rows: list[dict[str, Any]]) -> dict[str, Any]:
     y_abs = [abs(v) for v in y_signed]
     all_abs = x_abs + y_abs
     n_axes = len(all_abs)
+    groups: dict[str, list[float]] = {}
+    for row in rows:
+        mid = physical_machine_id(row)
+        if mid:
+            groups.setdefault(mid, []).extend(
+                abs(row[k]) for k in ("x_error_pct", "y_error_pct") if row[k] is not None
+            )
+    means = [sum(values) / len(values) for values in groups.values() if values]
 
     return {
-        "machines_evaluated": len(rows),
+        "machines_evaluated": len(rows),  # retained for v1 consumers
+        "configurations": len(rows),
+        "physical_machines": len(groups),
+        "scored_physical_machines": len(means),
+        "unidentified_configurations": sum(physical_machine_id(row) is None for row in rows),
+        "machine_balanced_mape_pct": _mean_abs(means),
         "axes_evaluated": n_axes,
         "x_mape_pct": round(sum(x_abs) / len(x_abs), 2) if x_abs else None,
         "y_mape_pct": round(sum(y_abs) / len(y_abs), 2) if y_abs else None,
@@ -655,8 +682,7 @@ def _axis_detail(
     ``test_max_freq_hz`` as ``(Hz, recorded)``); the half-power value of PrintSim's own PSD is reported
     beside it, and both readings mapped back to the resonance's damping ratio
     (``<..>_damping_ratio_true``). A peak within 10 % of an unrecorded test end is shown but not
-    compared (``<axis>_damping_skipped``). Shown only:
-    no damping number enters a MAPE or the regression gate.
+    compared (``<axis>_damping_skipped``). Damping has its own regression cohort.
 
     Each measured fit is compared with PrintSim's fit for the same shaper, except fits pinned at
     the firmware's frequency ceiling (``cap_hz``), which are listed in ``<axis>_capped_fits``. The
@@ -759,7 +785,7 @@ def _summarize_peaks(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _summarize_damping(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Measured vs predicted damping ratio over every axis that records one (shown, not gated).
+    """Measured vs predicted damping ratio over every axis that records one.
 
     Both are readings of Klipper's PSD (PrintSim's after the same window and test end); axes whose peak
     sits near an unrecorded end of the test are counted in ``axes_skipped``, not compared.
@@ -946,7 +972,13 @@ def run_shaper_benchmarks(
         probe = tuple(entry.get("toolhead_rel_pos", (0.5, 0.5, 0.5)))
         if len(probe) != 3 or not all(isinstance(p, (int, float)) and 0 <= p <= 1 for p in probe):
             raise ValueError(f"Benchmark '{entry['id']}' needs three toolhead_rel_pos fractions between 0 and 1")
-        report = evaluate_printer(spec, toolhead_rel_pos=probe, include_advanced_analysis=False, part_fields=False)
+        position_ref = entry.get("position_ref", "gantry")
+        if position_ref not in ("gantry", "nozzle"):
+            raise ValueError(f"Benchmark '{entry['id']}' needs position_ref gantry or nozzle")
+        report = evaluate_printer(
+            spec, toolhead_rel_pos=probe, position_ref=position_ref,
+            include_advanced_analysis=False, part_fields=False,
+        )
         modal = report.modal_fea
         meas = entry.get("measured") or {}
 
@@ -972,6 +1004,10 @@ def run_shaper_benchmarks(
 
         row = {
             "id": str(entry["id"]),
+            "machine_id": physical_machine_id(entry),
+            "cohort": entry.get("cohort", "development"),
+            "position_ref": position_ref,
+            "toolhead_rel_pos": list(probe),
             "name": str(entry["name"]),
             "tier": int(entry.get("tier", 2)),
             "gold": entry.get("gold") is True,
@@ -1038,10 +1074,10 @@ def run_shaper_benchmarks(
             key = "predicted_x_hz" if axis == "X" else "predicted_y_hz"
             base_pred = float(by_id[base_id][key])
             var_pred = float(by_id[var_id][key])
-            pred_ratio = round(var_pred / base_pred, 3) if base_pred > 0 else 0.0
+            pred_ratio = var_pred / base_pred if base_pred > 0 else 0.0
             meas_ratio = float(sw["measured_ratio"])
             ratio_err_pct = _signed_error_pct(pred_ratio, meas_ratio)
-            direction_match = (pred_ratio >= 1.0) == (meas_ratio >= 1.0)
+            direction_match = _same_direction(pred_ratio, meas_ratio)
             sweep_results.append(
                 {
                     "id": str(sw["id"]),
@@ -1050,13 +1086,20 @@ def run_shaper_benchmarks(
                     "baseline_machine": base_id,
                     "variant_machine": var_id,
                     "measured_ratio": round(meas_ratio, 3),
-                    "predicted_ratio": pred_ratio,
+                    "predicted_ratio": round(pred_ratio, 3),
                     "ratio_error_pct": ratio_err_pct,
                     "direction_match": direction_match,
                     "source": str(sw.get("source", "")),
                 }
             )
 
+    return summarize_benchmarks(results, sweep_results, manifest.get("version", 1))
+
+
+def summarize_benchmarks(
+    results: list[dict[str, Any]], sweep_results: list[dict[str, Any]], manifest_version: int
+) -> dict[str, Any]:
+    """Summarize already solved configurations without repeating any FEA."""
     tier1_rows = [r for r in results if r["tier"] == 1]
     tier2_rows = [r for r in results if r["tier"] == 2]
     gold_rows = [r for r in results if r["gold"]]
@@ -1067,9 +1110,17 @@ def run_shaper_benchmarks(
 
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "manifest_version": manifest.get("version", 1),
+        "manifest_version": manifest_version,
         "summary": {
             "all": _summarize_errors(results),
+            "by_architecture": {
+                arch: _summarize_errors([r for r in results if r["architecture"] == arch])
+                for arch in sorted({r["architecture"] for r in results})
+            },
+            "by_cohort": {
+                cohort: _summarize_errors([r for r in results if r["cohort"] == cohort])
+                for cohort in ("development", "validation")
+            },
             "tier1": _summarize_errors(tier1_rows),
             "tier2": _summarize_errors(tier2_rows),
             "gold": {
@@ -1105,15 +1156,24 @@ def save_benchmark_report(report: dict[str, Any], out_path: Path) -> Path:
 
 
 def _measurement_cohorts(report: dict[str, Any]) -> dict[str, dict]:
-    axes, gold_axes, gold_fits, sweeps = {}, {}, {}, {}
+    axes, gold_axes, gold_fits, damping, sweeps, validation = {}, {}, {}, {}, {}, {}
     for row in report.get("machines", []):
         for axis in ("x", "y"):
             key = f"{row['id']}:{axis.upper()}"
             hz = row.get(f"measured_{axis}_hz")
             error = row.get(f"{axis}_error_pct")
+            damping_error = row.get(f"{axis}_damping_error_pct")
+            if damping_error is not None:
+                damping[key] = (
+                    (row[f"measured_{axis}_damping_ratio"], row[f"{axis}_damping_estimator"]),
+                    abs(damping_error),
+                )
             if hz is not None and error is not None:
-                target = (hz, row.get(f"{axis}_shaper"))
+                requested = row.get(f"{axis}_shaper")
+                target = (hz, requested, row.get(f"matched_{axis}_shaper", requested))
                 axes[key] = (target, abs(error))
+                if row.get("cohort") == "validation":
+                    validation[key] = axes[key]
                 if row.get("gold"):
                     gold_axes[key] = axes[key]
             if row.get("gold"):
@@ -1123,10 +1183,23 @@ def _measurement_cohorts(report: dict[str, Any]) -> dict[str, dict]:
     for row in report.get("controlled_sweeps", []):
         target = (row["baseline_machine"], row["variant_machine"], row["axis"], row["measured_ratio"])
         sweeps[row["id"]] = (target, int(row["direction_match"]))
-    return {"axes": axes, "gold_axes": gold_axes, "gold_fits": gold_fits, "sweeps": sweeps}
+    return {
+        "axes": axes,
+        "validation": validation,
+        "gold_axes": gold_axes,
+        "gold_x": {k: v for k, v in gold_axes.items() if k.endswith(":X")},
+        "gold_y": {k: v for k, v in gold_axes.items() if k.endswith(":Y")},
+        "gold_fits": gold_fits,
+        "damping": damping,
+        "sweeps": sweeps,
+    }
 
 
 def _pair_measurements(old: dict, new: dict) -> dict:
+    for cohort in (old, new):
+        for key, (_, error) in cohort.items():
+            if not math.isfinite(error):
+                raise ValueError(f"Non-finite benchmark error for {key}")
     shared = old.keys() & new.keys()
     matched = sorted(k for k in shared if old[k][0] is not None and old[k][0] == new[k][0])
     return {
@@ -1153,6 +1226,10 @@ def compare_benchmark_reports(
         f"paired_{key}": _pair_measurements(old, new_cohorts[key])
         for key, old in old_cohorts.items()
     }
+    paired["paired_sweeps"]["lost_direction"] = sorted(
+        key for key, (target, matched) in old_cohorts["sweeps"].items()
+        if matched and new_cohorts["sweeps"].get(key) == (target, 0)
+    )
     changed = set(paired["paired_axes"]["changed"])
 
     machine_diffs: list[dict[str, Any]] = []
@@ -1216,6 +1293,15 @@ def compare_benchmark_reports(
 
     return {
         **paired,
+        "substituted_shapers": sorted(
+            key for key, ((_, requested, actual), _) in new_cohorts["axes"].items()
+            if requested and requested != actual
+        ),
+        "changed_groups": sorted(
+            key for key in base_map.keys() & curr_map.keys()
+            if (physical_machine_id(base_map[key]), base_map[key].get("cohort", "development"))
+            != (physical_machine_id(curr_map[key]), curr_map[key].get("cohort", "development"))
+        ),
         "baseline_generated_at": baseline.get("generated_at"),
         "current_generated_at": current.get("generated_at"),
         "overall_mape_delta_pct": _diff_opt(
@@ -1235,3 +1321,45 @@ def compare_benchmark_reports(
         "unchanged_axes": unchanged_axes,
         "machines": machine_diffs,
     }
+
+
+def shaper_regressions(
+    diff: dict[str, Any], max_regression_pp: float, *, require_complete: bool = False,
+) -> list[str]:
+    """Evaluate matched cohorts. CI also requires a reviewed target for every observation."""
+    failures: list[str] = []
+    if not math.isfinite(max_regression_pp) or max_regression_pp < 0:
+        raise ValueError("Regression limit must be finite and nonnegative")
+    if require_complete and diff["substituted_shapers"]:
+        failures.append("Substituted shapers: " + ", ".join(diff["substituted_shapers"]))
+    if require_complete and diff["changed_groups"]:
+        failures.append("Changed physical machine or cohort: " + ", ".join(diff["changed_groups"]))
+    for key, label in (
+        ("axes", "axis MAPE"), ("validation", "validation MAPE"),
+        ("gold_axes", "gold MAPE"), ("gold_fits", "gold all-fit MAPE"),
+        ("gold_x", "gold X MAPE"), ("gold_y", "gold Y MAPE"), ("damping", "damping MAPE"),
+        ("sweeps", "controlled sweeps"),
+    ):
+        cohort = diff[f"paired_{key}"]
+        if cohort["removed"]:
+            failures.append(f"{label} lost coverage of {', '.join(cohort['removed'])}")
+        if require_complete and (cohort["added"] or cohort["changed"]):
+            failures.append(
+                f"{label} needs baseline review: {len(cohort['added'])} added, "
+                f"{len(cohort['changed'])} changed targets"
+            )
+        if not cohort["matched"]:
+            if key == "axes" or cohort["changed"] or require_complete:
+                failures.append(f"{label} has no comparable baseline measurements")
+            continue
+        if key == "sweeps":
+            if cohort["lost_direction"]:
+                failures.append("Lost sweep direction: " + ", ".join(cohort["lost_direction"]))
+            continue
+        old, new = cohort["baseline_mean"], cohort["current_mean"]
+        if new - old > max_regression_pp + 1e-12:
+            failures.append(
+                f"paired {label} {old:.2f} % -> {new:.2f} % "
+                f"(+{new - old:.2f} pp over {cohort['matched']} measurements, limit +{max_regression_pp:g} pp)"
+            )
+    return failures

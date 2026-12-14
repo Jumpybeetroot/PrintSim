@@ -1,0 +1,420 @@
+{
+  "version": 1,
+  "source_revision": "ff8fe6f",
+  "reference_generated_at": "2026-12-01T18:47:04+00:00",
+  "source_sha256": "46ce3735dada287dd6767e42a6321b6fd9fa2e185e734e70eed81c8186656d72",
+  "configurations": {
+    "voron_trident_300_jeffk_hot": {
+      "machine_id": "jeffk_trident_300",
+      "architecture": "corexy",
+      "x_error_pct": -7.66,
+      "y_error_pct": -0.04
+    },
+    "voron_trident_300_jeffk_cold": {
+      "machine_id": "jeffk_trident_300",
+      "architecture": "corexy",
+      "x_error_pct": -2.88,
+      "y_error_pct": 11.1
+    },
+    "voron_trident_r2_tap_achilles": {
+      "machine_id": "voron_trident_r2_tap_achilles",
+      "architecture": "corexy",
+      "x_error_pct": -2.94,
+      "y_error_pct": 4.44
+    },
+    "voron_24_250_cnc_xol_technocratic": {
+      "machine_id": "voron_24_250_cnc_xol_technocratic",
+      "architecture": "corexy",
+      "x_error_pct": -14.3,
+      "y_error_pct": -11.33
+    },
+    "voron_trident_250_monolith_hanarius": {
+      "machine_id": "voron_trident_250_monolith_hanarius",
+      "architecture": "corexy",
+      "x_error_pct": 3.14,
+      "y_error_pct": 4.62
+    },
+    "voron_trident_250_sheet_awd_sphinx_nef": {
+      "machine_id": "voron_trident_250_sheet_awd_sphinx_nef",
+      "architecture": "corexy",
+      "x_error_pct": -13.02,
+      "y_error_pct": -13.52
+    },
+    "cw_monolith_300_awd_20250710": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "architecture": "corexy",
+      "x_error_pct": -6.06,
+      "y_error_pct": -0.41
+    },
+    "cw_monolith_300_2wd_20250710": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "architecture": "corexy",
+      "x_error_pct": -0.37,
+      "y_error_pct": 1.48
+    },
+    "cw_monolith_300_awd_1p0a": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "architecture": "corexy",
+      "x_error_pct": null,
+      "y_error_pct": 1.53
+    },
+    "cw_monolith_300_awd_2p8a": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "architecture": "corexy",
+      "x_error_pct": null,
+      "y_error_pct": 2.03
+    },
+    "monolith_zero_m0_awd_zruncho": {
+      "machine_id": "zruncho_monolith_zero",
+      "architecture": "corexy",
+      "x_error_pct": -1.75,
+      "y_error_pct": 8.65
+    },
+    "monolith_zero_m0_2wd_zruncho": {
+      "machine_id": "zruncho_monolith_zero",
+      "architecture": "corexy",
+      "x_error_pct": -0.65,
+      "y_error_pct": 4.53
+    },
+    "vzbot_330_awd_travis90x": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": -15.4,
+      "y_error_pct": -5.99
+    },
+    "vzbot_330_awd_techyg": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": -4.96,
+      "y_error_pct": -4.76
+    },
+    "vzbot_330_2wd_flashsavage": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": -14.19,
+      "y_error_pct": -7.41
+    },
+    "vzbot_330_2wd_ckvsoft": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": -5.64,
+      "y_error_pct": -4.9
+    },
+    "vzbot_235_awd_andersevenrud": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": -0.69,
+      "y_error_pct": -2.48
+    },
+    "doomcube_onewayne_awd": {
+      "machine_id": "doomcube_onewayne_awd",
+      "architecture": "corexy",
+      "x_error_pct": 13.39,
+      "y_error_pct": 22.39
+    },
+    "dderg_vt300_awd_12mm": {
+      "machine_id": "dderg_vt300_awd_12mm",
+      "architecture": "corexy",
+      "x_error_pct": -5.59,
+      "y_error_pct": 8.3
+    },
+    "hvf_siboor_2020_before": {
+      "machine_id": "hvf_siboor",
+      "architecture": "corexy",
+      "x_error_pct": 13.9,
+      "y_error_pct": 16.12
+    },
+    "hvf_siboor_carbonara_after": {
+      "machine_id": "hvf_siboor",
+      "architecture": "corexy",
+      "x_error_pct": 9.59,
+      "y_error_pct": 15.46
+    },
+    "voron_24_300_a4t_yamisam": {
+      "machine_id": "voron_24_300_a4t_yamisam",
+      "architecture": "corexy",
+      "x_error_pct": -16.29,
+      "y_error_pct": 1.99
+    },
+    "voron_24_300_tap_turtdev": {
+      "machine_id": "voron_24_300_tap_turtdev",
+      "architecture": "corexy",
+      "x_error_pct": -0.14,
+      "y_error_pct": -0.83
+    },
+    "voron_24_250_tap_richardjm": {
+      "machine_id": "voron_24_250_tap_richardjm",
+      "architecture": "corexy",
+      "x_error_pct": -15.12,
+      "y_error_pct": -1.91
+    },
+    "voron_24_350_derholgi": {
+      "machine_id": "voron_24_350_derholgi",
+      "architecture": "corexy",
+      "x_error_pct": 19.48,
+      "y_error_pct": 24.03
+    },
+    "voron_24_350_cnctap_sb_bsmt": {
+      "machine_id": "bsmt_v24_350",
+      "architecture": "corexy",
+      "x_error_pct": -4.08,
+      "y_error_pct": -3.05
+    },
+    "voron_24_350_printedtap_sb_raynard": {
+      "machine_id": "voron_24_350_printedtap_sb_raynard",
+      "architecture": "corexy",
+      "x_error_pct": 4.43,
+      "y_error_pct": 9.19
+    },
+    "voron_24_350_cnctap_xol_bsmt": {
+      "machine_id": "bsmt_v24_350",
+      "architecture": "corexy",
+      "x_error_pct": -4.29,
+      "y_error_pct": 3.88
+    },
+    "voron_24_350_squiidz": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": -11.86,
+      "y_error_pct": -16.09
+    },
+    "voron_trident_350_alex3dlabs": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": -1.07,
+      "y_error_pct": -16.42
+    },
+    "ratrig_vcore31_200_pmarinov": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": 12.11,
+      "y_error_pct": 12.21
+    },
+    "ratrig_vcore3_500_heschlie": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": -5.74,
+      "y_error_pct": -0.3
+    },
+    "cw_monolith_v24_flying_9mm_awd": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "architecture": "corexy",
+      "x_error_pct": 10.8,
+      "y_error_pct": -1.39
+    },
+    "cw_monolith_300_awd_slm_mgn12h": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "architecture": "corexy",
+      "x_error_pct": -7.56,
+      "y_error_pct": 0.04
+    },
+    "cw_belt_shootout_epdm_fg": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "architecture": "corexy",
+      "x_error_pct": null,
+      "y_error_pct": 0.57
+    },
+    "cw_belt_shootout_rubber_aramid": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "architecture": "corexy",
+      "x_error_pct": null,
+      "y_error_pct": 4.12
+    },
+    "cw_belt_shootout_gt3_10mm": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "architecture": "corexy",
+      "x_error_pct": null,
+      "y_error_pct": -0.47
+    },
+    "voron_02_gabriel": {
+      "machine_id": "voron_02_gabriel",
+      "architecture": "corexy",
+      "x_error_pct": 21.64,
+      "y_error_pct": 1.11
+    },
+    "yak_monolith_bare_frame": {
+      "machine_id": "yak_monolith",
+      "architecture": "corexy",
+      "x_error_pct": null,
+      "y_error_pct": null
+    },
+    "yak_monolith_full_al_panels": {
+      "machine_id": "yak_monolith",
+      "architecture": "corexy",
+      "x_error_pct": null,
+      "y_error_pct": null
+    },
+    "tridentbert_trident300_awd_elfuego_water_20261011": {
+      "machine_id": "tridentbert_trident_300",
+      "architecture": "corexy",
+      "x_error_pct": -10.75,
+      "y_error_pct": -1.68
+    },
+    "tridentbert_trident300_awd_elfuego_air_20261101": {
+      "machine_id": "tridentbert_trident_300",
+      "architecture": "corexy",
+      "x_error_pct": -6.81,
+      "y_error_pct": 4.39
+    },
+    "voron_24_350_monolith_awd_fer662": {
+      "machine_id": "voron_24_350_monolith_awd_fer662",
+      "architecture": "corexy",
+      "x_error_pct": 2.32,
+      "y_error_pct": -5.0
+    },
+    "ratrig_vcore31_300": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": 11.82,
+      "y_error_pct": -1.39
+    },
+    "ratrig_vcore31_400": {
+      "machine_id": null,
+      "architecture": "corexy",
+      "x_error_pct": 17.24,
+      "y_error_pct": -1.4
+    },
+    "ender3_v2_bedslinger": {
+      "machine_id": null,
+      "architecture": "cartesian_bedslinger",
+      "x_error_pct": 28.08,
+      "y_error_pct": 48.3
+    },
+    "flsun_v400_delta": {
+      "machine_id": null,
+      "architecture": "delta",
+      "x_error_pct": -24.63,
+      "y_error_pct": -23.51
+    },
+    "doron_velta_delta": {
+      "machine_id": null,
+      "architecture": "delta",
+      "x_error_pct": -17.64,
+      "y_error_pct": -15.73
+    },
+    "formbot_v02_120_grim_reaper_nozzle": {
+      "machine_id": "grim_reaper_formbot_v02",
+      "architecture": "corexy",
+      "x_error_pct": 9.06,
+      "y_error_pct": -2.19
+    },
+    "formbot_v02_120_grim_reaper_front": {
+      "machine_id": "grim_reaper_formbot_v02",
+      "architecture": "corexy",
+      "x_error_pct": -9.64,
+      "y_error_pct": -1.67
+    }
+  },
+  "sweeps": {
+    "cw_awd_vs_2wd_x": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "predicted_ratio": 1.316,
+      "measured_ratio": 1.396
+    },
+    "cw_awd_vs_2wd_y": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "predicted_ratio": 1.362,
+      "measured_ratio": 1.388
+    },
+    "cw_current_1p0_to_2p8_y": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "predicted_ratio": 1.176,
+      "measured_ratio": 1.17
+    },
+    "jeffk_hot_vs_cold_x": {
+      "machine_id": "jeffk_trident_300",
+      "predicted_ratio": 1.076,
+      "measured_ratio": 1.132
+    },
+    "jeffk_hot_vs_cold_y": {
+      "machine_id": "jeffk_trident_300",
+      "predicted_ratio": 1.086,
+      "measured_ratio": 1.206
+    },
+    "hvf_2020_to_carbonara_x": {
+      "machine_id": "hvf_siboor",
+      "predicted_ratio": 1.002,
+      "measured_ratio": 1.042
+    },
+    "hvf_2020_to_carbonara_y": {
+      "machine_id": "hvf_siboor",
+      "predicted_ratio": 1.039,
+      "measured_ratio": 1.045
+    },
+    "zruncho_m0_awd_vs_2wd_x": {
+      "machine_id": "zruncho_monolith_zero",
+      "predicted_ratio": 1.288,
+      "measured_ratio": 1.302
+    },
+    "zruncho_m0_awd_vs_2wd_y": {
+      "machine_id": "zruncho_monolith_zero",
+      "predicted_ratio": 1.319,
+      "measured_ratio": 1.269
+    },
+    "vzbot_330_awd_vs_2wd_x": {
+      "machine_id": null,
+      "predicted_ratio": 1.313,
+      "measured_ratio": 1.303
+    },
+    "vzbot_330_awd_vs_2wd_y": {
+      "machine_id": null,
+      "predicted_ratio": 1.308,
+      "measured_ratio": 1.306
+    },
+    "ratrig_300_vs_400_x": {
+      "machine_id": null,
+      "predicted_ratio": 1.103,
+      "measured_ratio": 1.156
+    },
+    "ratrig_300_vs_400_y": {
+      "machine_id": null,
+      "predicted_ratio": 1.161,
+      "measured_ratio": 1.161
+    },
+    "cw_belt_aramid_vs_fiberglass_y": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "predicted_ratio": 1.086,
+      "measured_ratio": 1.049
+    },
+    "cw_belt_gt3_vs_epdm_10mm_y": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "predicted_ratio": 0.962,
+      "measured_ratio": 0.972
+    },
+    "cw_slm_mgn12h_vs_ldo_mgn9h_x": {
+      "machine_id": "cloakedwayne_monolith_300",
+      "predicted_ratio": 1.005,
+      "measured_ratio": 1.021
+    },
+    "yak_panels_bare_to_full_y": {
+      "machine_id": "yak_monolith",
+      "predicted_ratio": 1.191,
+      "measured_ratio": 1.19
+    },
+    "bsmt_v24_350_cnctap_sb_to_xol_x": {
+      "machine_id": "bsmt_v24_350",
+      "predicted_ratio": 1.11,
+      "measured_ratio": 1.112
+    },
+    "bsmt_v24_350_cnctap_sb_to_xol_y": {
+      "machine_id": "bsmt_v24_350",
+      "predicted_ratio": 1.131,
+      "measured_ratio": 1.056
+    },
+    "tridentbert_motor_and_toolhead_swap_x": {
+      "machine_id": "tridentbert_trident_300",
+      "predicted_ratio": 0.987,
+      "measured_ratio": 0.945
+    },
+    "tridentbert_motor_and_toolhead_swap_y": {
+      "machine_id": "tridentbert_trident_300",
+      "predicted_ratio": 0.992,
+      "measured_ratio": 0.934
+    },
+    "grim_reaper_v02_nozzle_vs_front_s2dw_x": {
+      "machine_id": "grim_reaper_formbot_v02",
+      "predicted_ratio": 1.436,
+      "measured_ratio": 1.19
+    }
+  }
+}

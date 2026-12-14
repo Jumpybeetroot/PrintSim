@@ -603,11 +603,13 @@ def _default_eval_spec(
     panel_mesh_n: int,
     bed_mesh_n: int,
     toolhead_rel_pos: tuple[float, float, float],
+    position_ref: str = "gantry",
 ) -> dict[str, Any]:
     """Run one fast 3D FEA evaluation and extract scalar metrics + per-axis shaper accels."""
     rep = evaluate_printer(
         spec,
         toolhead_rel_pos=toolhead_rel_pos,
+        position_ref=position_ref,
         filament_id=filament_id,
         panel_mesh_n=panel_mesh_n,
         bed_mesh_n=bed_mesh_n,
@@ -1232,6 +1234,7 @@ def rank_next_measurements(
     panel_mesh_n: int = 2,
     bed_mesh_n: int = 8,
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5),
+    position_ref: str = "gantry",
     eval_fn: Callable[[PrinterSpec], dict[str, Any]] | None = None,
     progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> VOIAnalysisReport:
@@ -1267,6 +1270,8 @@ def rank_next_measurements(
         Optional custom evaluator ``fn(spec) -> metrics_dict`` (defaults to full 3D FEA
         via ``evaluate_printer``).
     """
+    if position_ref not in ("gantry", "nozzle"):
+        raise ValueError("position_ref must be gantry or nozzle")
     if primary_metric not in _AB_METRIC_SPECS:
         valid = ", ".join(sorted(_AB_METRIC_SPECS))
         raise ValueError(f"Unsupported primary_metric {primary_metric!r}; expected one of: {valid}")
@@ -1324,6 +1329,7 @@ def rank_next_measurements(
                 panel_mesh_n=panel_mesh_n,
                 bed_mesh_n=bed_mesh_n,
                 toolhead_rel_pos=toolhead_rel_pos,
+                position_ref=position_ref,
             )
         _spec_cache[cache_key] = res
         return res

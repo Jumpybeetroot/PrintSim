@@ -2635,7 +2635,7 @@ def shaper_benchmark_cmd(
         None, "--machine", help="Filter to specific benchmark machine ID(s)"
     ),
     no_sweeps: bool = typer.Option(
-        False, "--no-sweeps", help="Skip controlled same-machine A/B sweep table"
+        False, "--no-sweeps", help="Skip A/B comparison table"
     ),
     evidence: Optional[list[str]] = typer.Option(
         None,
@@ -2656,10 +2656,15 @@ def shaper_benchmark_cmd(
     compare: Optional[Path] = typer.Option(
         None, "--compare", exists=True, help="Compare current run against a saved baseline JSON snapshot"
     ),
+    require_complete: bool = typer.Option(
+        False, "--require-complete",
+        help="Require reviewed targets for all axes, gold X and Y, fits, damping and sweeps (full suite).",
+    ),
     max_regression_pp: Optional[float] = typer.Option(
         None,
         "--max-regression-pp",
-        help="With --compare: exit 1 if overall MAPE rose by more than this many percentage points, "
+        min=0,
+        help="With --compare: limit frequency, gold, all-fit and damping MAPE increases in percentage points, "
         "or if a controlled sweep that matched direction no longer does",
     ),
     json_out: bool = typer.Option(False, "--json", help="Emit JSON benchmark report"),
@@ -2672,7 +2677,17 @@ def shaper_benchmark_cmd(
         load_shaper_benchmarks,
         run_shaper_benchmarks,
         save_benchmark_report,
+        shaper_regressions,
     )
+
+    import math
+
+    if max_regression_pp is not None and not math.isfinite(max_regression_pp):
+        raise typer.BadParameter("--max-regression-pp must be finite")
+    if save is not None and compare is not None and save.exists() and save.samefile(compare):
+        raise typer.BadParameter("--save and --compare must refer to different files")
+    if require_complete and (max_regression_pp is None or compare is None or gold_audit):
+        raise typer.BadParameter("--require-complete needs --compare and --max-regression-pp on a solved report")
 
     if gold_audit:
         entries = load_shaper_benchmarks(manifest).get("machines", [])
@@ -2726,25 +2741,7 @@ def shaper_benchmark_cmd(
         if compare is None:
             console.print("[red]--max-regression-pp needs --compare <baseline.json>[/red]")
             raise typer.Exit(code=2)
-        for key, label in (("axes", "axis MAPE"), ("gold_axes", "gold MAPE"), ("gold_fits", "gold all-fit MAPE")):
-            cohort = diff_rep[f"paired_{key}"]
-            if cohort["removed"]:
-                regression.append(f"{label} lost coverage of {', '.join(cohort['removed'])}")
-            if not cohort["matched"]:
-                if key == "axes" or cohort["changed"]:
-                    regression.append(f"{label} has no comparable baseline measurements")
-                continue
-            old, new = cohort["baseline_mean"], cohort["current_mean"]
-            if new - old > max_regression_pp + 1e-12:
-                regression.append(
-                    f"paired {label} {old:.2f} % -> {new:.2f} % "
-                    f"(+{new - old:.2f} pp over {cohort['matched']} measurements, limit +{max_regression_pp:g} pp)"
-                )
-        sweeps = diff_rep["paired_sweeps"]
-        if sweeps["removed"]:
-            regression.append(f"controlled sweeps lost coverage of {', '.join(sweeps['removed'])}")
-        if sweeps["matched"] and sweeps["current_mean"] < sweeps["baseline_mean"]:
-            regression.append("fewer matched controlled sweeps agree with the measured direction")
+        regression = shaper_regressions(diff_rep, max_regression_pp, require_complete=require_complete)
         rep["regression"] = {"failed": bool(regression), "reasons": regression}
 
     if json_out:
@@ -2761,7 +2758,7 @@ def shaper_benchmark_cmd(
     sw_mape = rep["summary"]["sweeps_ratio_mape_pct"]
 
     summary_lines = [
-        f"All ({s_all['machines_evaluated']} machines, {s_all['axes_evaluated']} axes): "
+        f"All ({s_all['configurations']} configurations, {s_all['axes_evaluated']} axes): "
         f"Overall MAPE [bold cyan]{s_all['overall_mape_pct']}%[/bold cyan] "
         f"(X: {s_all['x_mape_pct']}% [signed {s_all['x_mean_signed_error_pct']}%] | "
         f"Y: {s_all['y_mape_pct']}% [signed {s_all['y_mean_signed_error_pct']}%]) | "
@@ -2769,15 +2766,28 @@ def shaper_benchmark_cmd(
         f"<=15%: {s_all['within_15pct']}/{s_all['axes_evaluated']} | "
         f"<=20%: {s_all['within_20pct']}/{s_all['axes_evaluated']}"
     ]
+    balanced = f"{s_all['machine_balanced_mape_pct']}% MAPE" if s_all['scored_physical_machines'] else "n/a"
+    summary_lines.append(
+        f"Identified printers: {s_all['physical_machines']} | "
+        f"equal weight for {s_all['scored_physical_machines']} with absolute measurements: "
+        f"{balanced} | unidentified configurations excluded "
+        f"from this mean: {s_all['unidentified_configurations']}"
+    )
+    for label, group in rep["summary"]["by_cohort"].items():
+        if group["configurations"]:
+            summary_lines.append(
+                f"{label.capitalize()} (retrospective): {group['physical_machines']} identified printers, "
+                f"{group['axes_evaluated']} axes, {group['overall_mape_pct']}% MAPE"
+            )
     if s_t1["machines_evaluated"] > 0:
         summary_lines.append(
-            f"Tier 1 Measured ({s_t1['machines_evaluated']} machines): "
+            f"Tier 1 Measured ({s_t1['machines_evaluated']} configurations): "
             f"Overall MAPE [bold green]{s_t1['overall_mape_pct']}%[/bold green] "
             f"(X: {s_t1['x_mape_pct']}% | Y: {s_t1['y_mape_pct']}%)"
         )
     if s_t2["machines_evaluated"] > 0:
         summary_lines.append(
-            f"Tier 2 Community ({s_t2['machines_evaluated']} machines): "
+            f"Tier 2 Community ({s_t2['machines_evaluated']} configurations): "
             f"Overall MAPE [bold yellow]{s_t2['overall_mape_pct']}%[/bold yellow] "
             f"(X: {s_t2['x_mape_pct']}% | Y: {s_t2['y_mape_pct']}%)"
         )
@@ -2787,7 +2797,7 @@ def shaper_benchmark_cmd(
         known = [v for k, v in s_gold["type_agreement"].items() if k in PICK_RULE_SHAPER_FIRMWARE]
         agree = {"axes": sum(v["axes"] for v in known), "matching": sum(v["matching"] for v in known)}
         summary_lines.append(
-            f"Gold Standard ({s_gold['machines_evaluated']} machines): "
+            f"Gold Standard ({s_gold['machines_evaluated']} configurations): "
             f"recommended-shaper MAPE [bold green]{s_gold['overall_mape_pct']}%[/bold green] | "
             f"all {s_gold['fits_evaluated']} fitted shapers: {s_gold['fit_mape_pct']}% | "
             f"shaper pick (firmware rule known): {agree['matching']}/{agree['axes']}"
@@ -2823,7 +2833,7 @@ def shaper_benchmark_cmd(
         )
     if sw_eval > 0:
         summary_lines.append(
-            f"Controlled A/B Sweeps: {sw_dir}/{sw_eval} direction match | "
+            f"A/B comparisons: {sw_dir}/{sw_eval} direction match | "
             f"Ratio MAPE: [bold]{sw_mape}%[/bold]"
         )
     s_damp = rep["summary"].get("damping") or {}
@@ -2831,7 +2841,7 @@ def shaper_benchmark_cmd(
         m_lo, m_hi = s_damp["measured_range"]
         p_lo, p_hi = s_damp["predicted_range"]
         summary_lines.append(
-            f"Damping ratio, shown not gated ({s_damp['machines_evaluated']} machines, "
+            f"Damping ratio ({s_damp['machines_evaluated']} configurations, "
             f"{s_damp['axes_evaluated']} axes): MAPE {s_damp['mape_pct']}% | bias "
             f"{s_damp['mean_signed_error_pct']:+.1f}% | measured {m_lo:.3f}-{m_hi:.3f} vs predicted "
             f"{p_lo:.3f}-{p_hi:.3f}"
@@ -2882,7 +2892,7 @@ def shaper_benchmark_cmd(
     ]
     if damp_rows:
         ztbl = Table(
-            title="Damping Ratio (predicted read the way each row was measured; shown, not gated)",
+            title="Damping ratio by measurement method",
             show_header=True,
             header_style="bold cyan",
         )
@@ -2909,7 +2919,7 @@ def shaper_benchmark_cmd(
         console.print(ztbl)
 
     if rep["controlled_sweeps"]:
-        stbl = Table(title="Controlled Same-Machine A/B Sweeps", show_header=True, header_style="bold cyan")
+        stbl = Table(title="A/B comparisons", show_header=True, header_style="bold cyan")
         stbl.add_column("Sweep")
         stbl.add_column("Axis", justify="center")
         stbl.add_column("Meas Ratio", justify="right")
@@ -2936,6 +2946,10 @@ def shaper_benchmark_cmd(
             f"{paired['matched']} matched axes, {len(paired['added'])} added, "
             f"{len(paired['removed'])} removed, {len(paired['changed'])} changed targets"
         )
+        console.print("Matched measurements: " + " | ".join(
+            f"{key} {diff_rep[f'paired_{key}']['matched']}"
+            for key in ("validation", "gold_axes", "gold_fits", "damping", "sweeps")
+        ))
         dtbl = Table(
             title=f"Diff vs Baseline ({compare.name}) — {delta}",
             show_header=True,
@@ -2974,6 +2988,40 @@ def shaper_benchmark_cmd(
                 console.print(f"[bold red]REGRESSION[/bold red] {reason}")
             raise typer.Exit(code=1)
         console.print(f"[bold green]No regression[/bold green] against the baseline (limit +{max_regression_pp:g} pp)")
+
+
+@app.command("shaper-freeze")
+def shaper_freeze(
+    specs: list[Path] = typer.Argument(..., exists=True, dir_okay=False, help="Condition YAMLs, baseline first"),
+    machine_id: str = typer.Option(..., "--machine-id"),
+    revision: str = typer.Option(..., "--revision", help="Solver git commit SHA"),
+    out: Path = typer.Option(..., "--out", help="New local prediction freeze JSON"),
+    axes: str = typer.Option("xy", "--axes", help="x, y or xy"),
+    observable: str = typer.Option("RAW", "--observable", help="RAW spectral peak or a fixed shaper name"),
+) -> None:
+    """Freeze predictions for an unseen physical printer before opening measurement files."""
+    import yaml
+    from printsim.kb.shaper_holdout import freeze_predictions
+
+    try:
+        typer.echo(freeze_predictions(specs, machine_id, revision, out, axes=axes, observable=observable))
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
+@app.command("shaper-score")
+def shaper_score(
+    frozen: Path = typer.Argument(..., exists=True, dir_okay=False),
+    observations: Path = typer.Argument(..., exists=True, dir_okay=False),
+) -> None:
+    """Score the frozen conditions once and keep the result beside the prediction file."""
+    import yaml
+    from printsim.kb.shaper_holdout import score_predictions
+
+    try:
+        typer.echo(json.dumps(score_predictions(frozen, observations), indent=2))
+    except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
 
 @app.command("parse-shaper-output")
@@ -4115,6 +4163,38 @@ def run_manifest_cmd(
     ):
         table.add_row(key, str(data.get(key)))
     console.print(table)
+
+
+@app.command("compare-measured")
+def compare_measured_cmd(
+    baseline: Path = typer.Argument(..., exists=True, dir_okay=False),
+    candidate: Path = typer.Argument(..., exists=True, dir_okay=False),
+    axis: str = typer.Option(..., "--axis", help="Excited axis, X or Y"),
+    observable: str = typer.Option("RAW", "--observable", help="RAW spectrum peak or one named fit, e.g. MZV"),
+    csv: Optional[Path] = typer.Option(None, "--csv", exists=True, dir_okay=False, help="Baseline measurement"),
+    measured_hz: Optional[float] = typer.Option(None, "--measured-hz", help="Baseline value instead of a CSV"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """Estimate an upgrade's frequency using a measurement from the original build."""
+    from printsim.engine.measured_upgrade import MeasuredUpgradeRequest, compare_measured_upgrade
+
+    try:
+        result = compare_measured_upgrade(MeasuredUpgradeRequest(
+            baseline_spec=PrinterSpec.from_yaml(baseline), candidate_spec=PrinterSpec.from_yaml(candidate),
+            axis=axis.upper(), observable=observable, measured_hz=measured_hz,
+            csv_text=csv.read_text(encoding="utf-8-sig") if csv else None,
+        ))
+    except (OSError, ValueError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if json_out:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(
+        f"{result['axis']} {result['observable']}  ·  measured baseline {result['measured_baseline_hz']:.2f} Hz\n"
+        f"Modeled {result['modeled_baseline_hz']:.2f} → {result['modeled_candidate_hz']:.2f} Hz "
+        f"({result['predicted_change_pct']:+.1f}%)\n"
+        f"Adjusted candidate {result['adjusted_candidate_hz']:.2f} Hz\n{result['caveat']}"
+    )
 
 
 @app.command("compare-ab")

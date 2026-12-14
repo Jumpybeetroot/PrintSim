@@ -16,6 +16,7 @@ def main() -> None:
 
             from printsim.api.server import create_app
             from printsim.cli import app
+            from printsim.engine.signoff import _load_shaper_discrepancy_calibration
             from printsim.kb.calibrate import _default_examples_dir
             from printsim.sil.serval_bench import SERVAL_FLEET_SPECS, _resolve_spec_path
             from printsim.kb.hotend_flow_benchmarks import DEFAULT_FLOW_BASELINE
@@ -24,6 +25,7 @@ def main() -> None:
             from printsim.resources import RESOURCE_ROOT, SIL_REFERENCE_SPEC, resolve_sil_spec_path
 
             assert RESOURCE_ROOT.name == "_resources"
+            assert _load_shaper_discrepancy_calibration()["physical_machines_n"] > 0
             reference = resolve_sil_spec_path(SIL_REFERENCE_SPEC)
             assert reference == RESOURCE_ROOT / SIL_REFERENCE_SPEC and reference.is_file()
             assert reference.read_bytes() == (checkout / SIL_REFERENCE_SPEC).read_bytes()

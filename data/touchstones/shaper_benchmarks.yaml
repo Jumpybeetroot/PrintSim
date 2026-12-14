@@ -10,6 +10,12 @@
 # stiffness, mass) and then applies the entry's own overrides. A preset id that is not in
 # TOOLHEAD_PRESETS is an error. Override only the fields the real machine differs in.
 #
+# Physical printer identity:
+#   id identifies one observation. machine_id stays fixed through upgrades, temperature,
+#   firmware changes, repeated runs and sensor swaps. unknown:<slug> is excluded from
+#   independent machine counts. See docs/SHAPER_EVIDENCE.md for grouping decisions.
+#   cohort: validation marks retrospective observations reserved from calibration.
+#
 # Provenance tiers:
 #   tier: 1  Individual measured machine or controlled same-machine A/B experiment
 #            with cited ADXL/Klipper shaper logs and known hardware specs.
@@ -101,6 +107,7 @@ machines:
   # =========================================================================
 
   - id: voron_trident_300_jeffk_hot
+    machine_id: jeffk_trident_300
     name: Voron Trident 300 (jeff.k, Hot Chamber)
     tier: 1
     evidence: discord_report
@@ -133,6 +140,7 @@ machines:
     notes: "Stock 300 Trident, LDO 2004MAH, EBB36 Gen2 LIS2DW, hot chamber @ PF Makes dial 2.2 (compound unknown, 13.34–14.46 N)."
 
   - id: voron_trident_300_jeffk_cold
+    machine_id: jeffk_trident_300
     name: Voron Trident 300 (jeff.k, cold 26 C, TMC5160)
     toolhead_rel_pos: [0.51666667, 0.51666667, 0.08]  # Probe (155,155,20) mm on a 300 × 300 × 250 workspace.
     tier: 1
@@ -189,6 +197,7 @@ machines:
     notes: "PF Makes dial 1.4 is below 8.90 N. Simulation assumes a uniform 55 C hot reference and 1 A. Owner confirms the 2004MAH in msg 1547788284082786404. The later TMC2209 graphs (msg 1547986917558329534) have the same 56.3/34.4 Hz peaks, MZV 55.4/34.4 Hz, damping 0.077/0.080. Both cfg diffs copied the MZV smoothing column into damping_ratio. Axis calibration reads x,-z,y with Z extrapolated, consistent with the sensor Z channel dominating machine Y."
 
   - id: voron_trident_300_jeffk_retensioned
+    machine_id: jeffk_trident_300
     name: Voron Trident 300 (jeff.k, belts retensioned at 27 C)
     tier: 1
     evidence: shaketune_graph
@@ -242,6 +251,7 @@ machines:
     notes: "After the 07:23 TMC2209 repeat, the owner adjusted both belts to dial 2.0 on a ~150 mm gauge span at Y=115. The earlier 1.4 was checked at (155,300,10) and is below the published calibration. Probe config retained from 06:40. Run current assumed. Same machine and morning as the cold entry."
 
   - id: voron_trident_r2_tap_achilles
+    machine_id: voron_trident_r2_tap_achilles
     name: Formbot Voron Trident R2 300 + Voron Tap (AchillesUltimate)
     tier: 1
     evidence: raw_csv
@@ -269,6 +279,7 @@ machines:
     notes: "Formbot Trident R2 300 + Voron Tap, EBBCan ADXL345 raw PSD peaks."
 
   - id: voron_24_250_cnc_xol_technocratic
+    machine_id: voron_24_250_cnc_xol_technocratic
     name: Voron 2.4 250 CNC + XOL + LW Gantry (TechnocraticBlight)
     tier: 1
     evidence: discord_report
@@ -306,6 +317,7 @@ machines:
     notes: "V2.4 250, 2WD 6 mm @ 2.1 PFMakes, XOL + Revo HF, Vitalii CNC carriage/XY-joints, Fysetc LW gantry."
 
   - id: voron_trident_250_monolith_hanarius
+    machine_id: voron_trident_250_monolith_hanarius
     name: Voron Trident 250 Printed Monolith (Hanarius)
     tier: 1
     evidence: discord_report
@@ -339,6 +351,7 @@ machines:
     notes: "2020 Trident 250, 2WD 6 mm printed Monolith gantry."
 
   - id: voron_trident_250_sheet_awd_sphinx_nef
+    machine_id: voron_trident_250_sheet_awd_sphinx_nef
     name: Voron Trident 250 Sheet-Metal AWD + Sphinx (Nef / zyglotop)
     tier: 1
     evidence: shaketune_graph
@@ -425,6 +438,7 @@ machines:
     notes: "Shake&Tune pulse-only, ADXL on Beacon. X w0 127.2 Hz, Y w0 85.3 Hz with a 2nd Y peak at 125.5 Hz. Run current 3.0 A stated 2026-09-08. The 2026-07-27 graphs (belts ~205 Hz, lower current) read X MZV 127.0 / Y MZV 85.8. The graphs are stamped 07/30/26 00:51, but the printer clock runs about 17 days behind (a graph stamped 07/29 23:41 was posted 2026-08-15, msg 1538311993587662858), so run_date is the post date."
 
   - id: voron_trident_300_doom_awd_10mm_hydrorubi
+    machine_id: voron_trident_300_doom_awd_10mm_hydrorubi
     name: HydroCarbon Doom Trident 300 AWD 10mm + Carbonara + Trinity (HydroRubi16)
     tier: 1
     evidence: shaketune_graph
@@ -505,6 +519,7 @@ machines:
     notes: "HydroCarbon: LDO 300-cube Doom corners (550 mm), 4040 bottom sides/back, 2040 Y/top/front, 4.7 mm Al structural panels + 6.3 mm Al bottom plate + 3.5 mm CF interior. Printed Monolith AWD 10 mm (3DXTech ezPC+CF) + sheet-metal XY joints + Carbonara CF X-beam + 10 mm EPDM belts + Trinity (modded 10 mm) + Chube Compact + CNC Sherpa Mini V3. Y graph (2026-03-31) was at 1.3 reg factor cold; X graph (2026-04-02) was at 200 Hz cold (reg factor 2.0), with Relative Belts 99.4% similarity (alpha ~90 Hz, beta ~112 Hz, gamma ~132-137 Hz). Later on 2026-09-14 after fixing the 10 mm Trinity belt clamp spacing (3.8 mm -> 2.7-3.2 mm), Kalico calibrate_shaper X rose to MZV 141.6 Hz (0.0% vibr, accel<=59,100 mm/s^2; ZV 149.4 Hz, EI 169.0 Hz, msg 1549124305449787485)."
 
   - id: cw_monolith_300_awd_20250710
+    machine_id: cloakedwayne_monolith_300
     name: CloakedWayne Monolith 300 Testbed AWD (LDO CNC MGN9H, 2.5A)
     tier: 1
     evidence: klipper_graph
@@ -553,6 +568,7 @@ machines:
     notes: "Controlled same-day AWD vs 2WD testbed: 300 mm, 4040/2040, 3 mm Al panels, Carbonara, 10 mm EPDM @ 89 N, LDO 2504 @ 2.5 A / 36 V."
 
   - id: cw_monolith_300_2wd_20250710
+    machine_id: cloakedwayne_monolith_300
     name: CloakedWayne Monolith 300 Testbed 2WD (Same Machine, 2.5A)
     tier: 1
     evidence: klipper_graph
@@ -600,6 +616,7 @@ machines:
     notes: "Exact same testbed as cw_monolith_300_awd_20250710 reconfigured in 2WD."
 
   - id: cw_monolith_300_awd_1p0a
+    machine_id: cloakedwayne_monolith_300
     name: CloakedWayne Monolith 300 AWD Current Sweep @ 1.0 A
     tier: 1
     evidence: klipper_graph
@@ -638,6 +655,7 @@ machines:
     notes: "Controlled stepper run-current sweep Y-axis point at 1.0 A."
 
   - id: cw_monolith_300_awd_2p8a
+    machine_id: cloakedwayne_monolith_300
     name: CloakedWayne Monolith 300 AWD Current Sweep @ 2.8 A
     tier: 1
     evidence: klipper_graph
@@ -676,6 +694,7 @@ machines:
     notes: "Controlled stepper run-current sweep Y-axis point at 2.8 A."
 
   - id: monolith_zero_m0_awd_zruncho
+    machine_id: zruncho_monolith_zero
     name: Monolith Zero (M0) 120 AWD (zruncho, 4x 2504 @ 2.5A)
     tier: 1
     evidence: discord_report
@@ -701,6 +720,7 @@ machines:
     notes: "Monolith Zero 120 AWD with 4x 2504 @ 2.5 A."
 
   - id: monolith_zero_m0_2wd_zruncho
+    machine_id: zruncho_monolith_zero
     name: Monolith Zero (M0) 120 2WD (zruncho, OMC 2504 @ 3.3A)
     tier: 1
     evidence: klipper_graph  # calibrate_shaper.py graphs calibrate_x/y_2026-05-25-m0-2wd-omc-2504-monolith-pf3_3_3A.png, msg 1574820238397153381
@@ -745,6 +765,7 @@ machines:
       'omc-2504 ... 3_3A' (3.3 A?) while overrides keep 2.5 A.
 
   - id: vzbot_330_awd_travis90x
+    machine_id: unknown:vzbot_330_awd_travis90x
     name: VzBot 330 AWD Mellow CNC (Travis90x)
     tier: 1
     evidence: printer_cfg
@@ -763,6 +784,7 @@ machines:
     notes: "Official-spec VzBot 330 AWD Mellow CNC kit, 6 mm GT2, 20x20x1 CF tube + MGN9H."
 
   - id: vzbot_330_awd_techyg
+    machine_id: unknown:vzbot_330_awd_techyg
     name: VzBot 330 AWD Beacon (techyg)
     tier: 1
     evidence: printer_cfg
@@ -784,6 +806,7 @@ machines:
 
   # vzbot_330_2wd_community (until 2026-11-30) averaged these two machines; split into one row each.
   - id: vzbot_330_2wd_flashsavage
+    machine_id: unknown:vzbot_330_2wd_flashsavage
     name: VzBot 330 2WD + Klicky (FlashSavage)
     tier: 1
     evidence: printer_cfg
@@ -818,6 +841,7 @@ machines:
       in the config and follow the VzBot 330 preset.
 
   - id: vzbot_330_2wd_ckvsoft
+    machine_id: unknown:vzbot_330_2wd_ckvsoft
     name: VzBot 330 2WD, Tronxy X5SA conversion (ckvsoft vz73)
     tier: 1
     evidence: printer_cfg
@@ -842,6 +866,7 @@ machines:
       2025-11-21 rule change. Frame, belts, X beam and toolhead are not stated and follow the VzBot 330 preset.
 
   - id: vzbot_235_awd_andersevenrud
+    machine_id: unknown:vzbot_235_awd_andersevenrud
     name: VzBot 235 AWD (andersevenrud)
     tier: 1
     evidence: printer_cfg
@@ -869,6 +894,7 @@ machines:
     notes: "VzBot 235 AWD, 6 mm GT2, CF tube + MGN9H, Vz-Printhead."
 
   - id: doomcube_onewayne_awd
+    machine_id: doomcube_onewayne_awd
     name: Doomish 4040+2020 Trident AWD (onewayne)
     tier: 1
     evidence: klipper_graph
@@ -931,6 +957,7 @@ machines:
       X-beam compliance the model lacks.
 
   - id: dderg_vt300_awd_12mm
+    machine_id: dderg_vt300_awd_12mm
     name: dderg VT 300 AWD (4040, 12mm, K3Z SLM)
     tier: 1
     evidence: discord_report
@@ -977,6 +1004,7 @@ machines:
       is not in the archive.
 
   - id: hvf_siboor_2020_before
+    machine_id: hvf_siboor
     name: Siboor CoreXY 2020 X-Beam Baseline (HVFDesigns)
     tier: 1
     evidence: discord_report
@@ -1006,6 +1034,7 @@ machines:
     notes: "Controlled before-swap baseline on Siboor CoreXY with 2020 aluminum X-beam + milled joints."
 
   - id: hvf_siboor_carbonara_after
+    machine_id: hvf_siboor
     name: Siboor CoreXY Carbonara CF X-Beam (HVFDesigns)
     tier: 1
     evidence: discord_report
@@ -1035,6 +1064,7 @@ machines:
     notes: "Exact same Siboor CoreXY after swapping 2020 Al X-beam to Carbonara CF X-beam."
 
   - id: voron_24_300_a4t_yamisam
+    machine_id: voron_24_300_a4t_yamisam
     name: Voron 2.4 300 Formbot Flying Gantry + A4T (yami_sam)
     tier: 1
     evidence: shaketune_graph  # inputshaper_20261027_195508_axis_X/Y.png, msgs 1564720443859144745 / 1564720500217872434
@@ -1101,6 +1131,7 @@ machines:
       (X EI 101.0, Y EI 53.8 Hz).
 
   - id: voron_24_300_tap_turtdev
+    machine_id: voron_24_300_tap_turtdev
     name: Voron 2.4 300 Flying Gantry + Tap (TurtDev V2-2891)
     tier: 1
     evidence: shaketune_graph
@@ -1134,6 +1165,7 @@ machines:
     notes: "Serialized Voron 2.4 300 flying gantry with StealthBurner + Voron Tap, 2WD 6 mm belts."
 
   - id: voron_24_250_tap_richardjm
+    machine_id: voron_24_250_tap_richardjm
     name: Voron 2.4 250 Flying Gantry + XOL + Tap (richardjm)
     tier: 1
     evidence: shaketune_graph
@@ -1196,6 +1228,7 @@ machines:
     notes: "Voron 2.4 250 flying gantry (v2.1906), OMC 17HS19-2004S1 @ 1.1 A, XOL toolhead + Voron Tap + Fly SHT36v3 CAN bus umbilical + Rama idlers + GE5C."
 
   - id: voron_24_350_derholgi
+    machine_id: voron_24_350_derholgi
     name: Voron 2.4 350 Flying Gantry + Tap + EBB36 (DerHolgi)
     tier: 1
     evidence: shaketune_graph
@@ -1256,6 +1289,7 @@ machines:
       commit da7bd546) to the repo's committed Shake&Tune v2.6.1 graphs (2024-04-13) matching fe532c9c.
 
   - id: voron_24_350_cnctap_sb_bsmt
+    machine_id: bsmt_v24_350
     name: Voron 2.4 350 + Vitalii CNC Tap + StealthBurner (bsmt)
     tier: 1
     evidence: shaketune_graph  # inputshaper_20241221_195949_X/Y.png, msg 1320123565785223288
@@ -1311,6 +1345,7 @@ machines:
     notes: "Voron 2.4 350 flying gantry, Vitalii CNC Tap, Rama idlers, pin mod, GE5C Z-joints, 108 Hz cold belts, cable chains; Shake&Tune X w0=50.1 Hz (MZV 49.8 Hz, Peak 2 @ 131 Hz Tap mode), Y w0=36.0 Hz."
 
   - id: voron_24_350_printedtap_sb_raynard
+    machine_id: voron_24_350_printedtap_sb_raynard
     name: Voron 2.4r2 350 LDO Rev D + Printed Tap + StealthBurner + Nitehawk-SB (raynard)
     tier: 1
     evidence: shaketune_graph  # Shake&Tune v6.0.0 X/Y/Belts/AXES_MAP graphs, thread 1577130716343304192
@@ -1384,6 +1419,7 @@ machines:
     notes: "Voron 2.4r2 350 LDO Rev D (Leviathan + Nitehawk-SB USB umbilical + PUG + Nitinol wire rubbing on X-beam), StealthBurner + CW2 + Revo Voron + Printed Tap, SBFI/BZI/pin mod/GE5C/double shear, 6 mm XY belts (PF Makes 2.1, 11.12–13.34 N), 9 mm Z belts. X Peak 2 @ 126.1 Hz pulls S&T to 3HUMP_EI @ 94.8 Hz; Belts 95.8% similarity; AXES_MAP motion noise 883 mm/s^2 (stationary 18.9/19.4/37.6 mm/s^2)."
 
   - id: voron_24_350_cnctap_xol_bsmt
+    machine_id: bsmt_v24_350
     name: Voron 2.4 350 + Vitalii CNC Tap + XOL Umbilical (bsmt)
     tier: 1
     evidence: shaketune_graph  # inputshaper_20250828_020901_X/Y.png, msg 1410449166915600456
@@ -1442,6 +1478,7 @@ machines:
     notes: "Same Voron 2.4 350 + Vitalii CNC Tap + untouched 108 Hz belts, swapped StealthBurner + drag chains -> XOL + rear umbilical; Shake&Tune X w0=55.3 Hz (MZV 55.4 Hz, Peak 2 @ 131 Hz Tap mode), Y w0=37.9 Hz (MZV 38.0 Hz)."
 
   - id: voron_24_350_squiidz
+    machine_id: unknown:voron_24_350_squiidz
     name: Voron 2.4 350 Flying Gantry 0.9deg + EBB CAN (squiidz)
     tier: 1
     evidence: printer_cfg
@@ -1481,6 +1518,7 @@ machines:
       printer.cfg SAVE_CONFIG block (MZV 60.8 / MZV 45.4 Hz).
 
   - id: voron_trident_350_alex3dlabs
+    machine_id: unknown:voron_trident_350_alex3dlabs
     name: Voron Trident 350 + Beacon + EBB36 CAN (Alex3DLabs)
     tier: 1
     evidence: printer_cfg
@@ -1517,6 +1555,7 @@ machines:
     notes: "Voron Trident 350 fixed gantry, StealthBurner + Beacon RevD + EBB36 CAN, 2WD 6 mm belts @ 1.0 A."
 
   - id: ratrig_vcore31_200_pmarinov
+    machine_id: unknown:ratrig_vcore31_200_pmarinov
     name: RatRig V-Core 3.1 200 (PMarinov1994)
     tier: 1
     evidence: printer_cfg
@@ -1556,6 +1595,7 @@ machines:
       0 / +4 % at 15 N, so this machine does not show an X-only error.
 
   - id: ratrig_vcore3_500_heschlie
+    machine_id: unknown:ratrig_vcore3_500_heschlie
     name: RatRig V-Core 3 500 48V (heschlie)
     tier: 1
     evidence: printer_cfg
@@ -1592,6 +1632,7 @@ machines:
       file); the config overrides it to 2.3 A. Belt tension is ASSUMED (base example, 40 N).
 
   - id: cw_monolith_v24_flying_9mm_awd
+    machine_id: cloakedwayne_monolith_300
     name: Monolith V2.4 300 Flying Gantry 9mm AWD (CloakedWayne)
     tier: 1
     evidence: discord_report
@@ -1637,6 +1678,7 @@ machines:
       toolhead, so do not tune against this row.
 
   - id: cw_monolith_300_awd_slm_mgn12h
+    machine_id: cloakedwayne_monolith_300
     name: CloakedWayne Monolith 300 AWD SLM MGN12H XY-Joints
     tier: 1
     evidence: klipper_graph
@@ -1685,6 +1727,7 @@ machines:
     notes: "Same 300 mm Monolith AWD testbed with SLM MGN12H XY-joints vs LDO CNC MGN9H."
 
   - id: cw_belt_shootout_epdm_fg
+    machine_id: cloakedwayne_monolith_300
     name: CloakedWayne 10mm Belt Shootout — Gates GT2 EPDM Fiberglass
     tier: 1
     evidence: klipper_graph
@@ -1721,6 +1764,7 @@ machines:
     notes: "Matched ~20 lbf (89 N) 10 mm belt core shootout — Gates GT2 EPDM fiberglass baseline."
 
   - id: cw_belt_shootout_rubber_aramid
+    machine_id: cloakedwayne_monolith_300
     name: CloakedWayne 10mm Belt Shootout — Rubber + Aramid (Kevlar)
     tier: 1
     evidence: klipper_graph
@@ -1757,6 +1801,7 @@ machines:
     notes: "Matched ~20 lbf (89 N) 10 mm belt core shootout — Rubber + Aramid (+4.9% over fiberglass)."
 
   - id: cw_belt_shootout_gt3_10mm
+    machine_id: cloakedwayne_monolith_300
     name: CloakedWayne 10mm Belt Shootout — Gates GT3 (2MGT) Fiberglass
     tier: 1
     evidence: klipper_graph
@@ -1794,6 +1839,7 @@ machines:
     notes: "Matched ~20 lbf (89 N) 10 mm belt core shootout — Gates GT3 2MGT fiberglass (14.99 g/m; MZV 114.6 Hz, EI 136.8 Hz; -2.8% ZV vs GT2 EPDM fiberglass)."
 
   - id: voron_02_gabriel
+    machine_id: voron_02_gabriel
     name: Voron 0.2 120 (Gabriel Mermer)
     tier: 1
     evidence: discord_report
@@ -1842,6 +1888,7 @@ machines:
     notes: "Stock 1515 Voron 0.2, 2WD 6 mm belts."
 
   - id: yak_monolith_bare_frame
+    machine_id: yak_monolith
     name: Yak Monolith Frame — Bare Frame (Panels Off)
     tier: 1
     evidence: discord_report
@@ -1861,6 +1908,7 @@ machines:
     notes: "Baseline bare frame for Yak's controlled structural panel A/B sweep (+19% IS gain with bolted Al panels)."
 
   - id: yak_monolith_full_al_panels
+    machine_id: yak_monolith
     name: Yak Monolith Frame — Full 4mm Bolted Al Panels
     tier: 1
     evidence: discord_report
@@ -1886,6 +1934,7 @@ machines:
   # from the El Fuego designer's 362 g weigh-in) and belt tension is one PF Makes reading.
   # Full journey (19 runs, 2025-08 to 2026-11): local capture 20261130_tridentbert_journey.json.
   - id: tridentbert_trident300_awd_elfuego_water_20261011
+    machine_id: tridentbert_trident_300
     name: Tridentbert Trident 300 Monolith LDO CNC AWD (El Fuego water body, StepperOnline 2504S)
     tier: 1
     evidence: shaketune_graph
@@ -1987,6 +2036,7 @@ machines:
     notes: "Same evening in pulse mode (msg 1558926501787734076): X MZV 144.8 / Y MZV 88.6. Shake&Tune belt graph 99.3 % similarity. Unknowns: X beam, chamber temperature during the runs, belt core."
 
   - id: tridentbert_trident300_awd_elfuego_air_20261101
+    machine_id: tridentbert_trident_300
     name: Tridentbert Trident 300 Monolith LDO CNC AWD (El Fuego Air, LDO 2504 Monolith)
     tier: 1
     evidence: shaketune_graph
@@ -2089,6 +2139,7 @@ machines:
     notes: "Pulse mode at ApH 100 the next day (msg 1566841838768357387): X MZV 136.6 / Y MZV 82.8. A pulse run at ApH 75 that night gave a broken X graph (2HUMP_EI recommended); not used. Belt graph 99.5 % similarity. Shake&Tune v6 calls the installed firmware's find_best_shaper with its default list; Kalico fb200af0's is Klipper's five shapers under Klipper's pre-c339bb0c rule, so the row runs as klipper_legacy. Model sensitivity (2026-11-30, legacy rule): toolhead +/-20 g moves MZV 0.9-1.7 %; belt 12 N / 40 N moves it -5.2 to -6.2 % / +6.3 to +7.3 %; Carbonara X beam +3.6 % on Y only. Both axes fell ~6 % from the 2026-10-11 row while the model predicts 1-1.5 %: a small belt-tension drop (planned 2026-10-12) would explain it, not confirmed."
 
   - id: voron_24_350_monolith_awd_fer662
+    machine_id: voron_24_350_monolith_awd_fer662
     name: Voron 2.4 350 Monolith AWD + Carbonara + Dreadnaught CPAP (fer662)
     tier: 1
     evidence: shaketune_graph  # inputshaper_20261127_122053_axis_X.png & inputshaper_20261127_104033_axis_Y.png, msg 1577024125858484274
@@ -2210,6 +2261,7 @@ machines:
       location (nozzle ADXL assumed), and test chamber temperature (25 C assumed).
 
   - id: braslav_hm350_2wd_120hz_stas
+    machine_id: stas_braslav_hm350
     name: Braslav Robotics HM350 3030 Monolith 2WD 10mm (Stas_Robotmaker, 120 Hz)
     tier: 1
     evidence: shaketune_graph  # inputshaper_20250509_194756_axis_X/Y.png, msg 1370479853127602267
@@ -2311,6 +2363,7 @@ machines:
       Cartographer. Unsourced/estimated: dressed Sheethead mass (~340 g), XY run current (~2.0 A).
 
   - id: braslav_hm350_2wd_190hz_stas
+    machine_id: stas_braslav_hm350
     name: Braslav Robotics HM350 3030 Monolith 2WD 10mm (Stas_Robotmaker, 190 Hz)
     tier: 1
     evidence: shaketune_graph  # inputshaper_20250510_100049_axis_X/Y.png, msg 1370691862041591818
@@ -2417,6 +2470,7 @@ machines:
   # =========================================================================
 
   - id: ratrig_vcore31_300
+    machine_id: unknown:ratrig_vcore31_300
     name: RatRig V-Core 3.1 300 (Community Reference)
     tier: 2
     evidence: community_consensus
@@ -2437,6 +2491,7 @@ machines:
       the model gives at any belt tension, so its X error is not evidence of a model defect.
 
   - id: ratrig_vcore31_400
+    machine_id: unknown:ratrig_vcore31_400
     name: RatRig V-Core 3.1 400 (Community Reference)
     tier: 2
     evidence: community_consensus
@@ -2465,6 +2520,7 @@ machines:
       cited log; same X/Y ratio caveat as ratrig_vcore31_300 (measured 1.38).
 
   - id: ender3_v2_bedslinger
+    machine_id: unknown:ender3_v2_bedslinger
     name: Ender 3 V2 Klipper Bedslinger (Community Reference)
     tier: 2
     evidence: community_consensus
@@ -2493,6 +2549,7 @@ machines:
     notes: "Stock 2020/4020 V-Slot Ender 3 V2 bedslinger: 6 mm GT2 @ ~9 N, Creality 42-34 @ 0.58 A, single Z, 1350 g moving glass/Al Y bed."
 
   - id: flsun_v400_delta
+    machine_id: unknown:flsun_v400_delta
     name: FLSUN V400 Klipper Delta (Community Reference)
     tier: 2
     evidence: community_consensus
@@ -2510,6 +2567,7 @@ machines:
     notes: "3-column aluminum delta, ~400 g direct-drive effector, carbon arms."
 
   - id: doron_velta_delta
+    machine_id: unknown:doron_velta_delta
     name: Doron Velta Lightweight Delta (Community Reference)
     tier: 2
     evidence: community_consensus
@@ -2549,6 +2607,7 @@ machines:
     notes: "Official Doron Velta BOM geometry: 500 mm 2020 towers, 235 mm 2040 horizontals, MGN9H rails, 215 mm carbon arms, 101 mm delta radius, 200 mm bed."
 
   - id: formbot_v02_120_grim_reaper_nozzle
+    machine_id: grim_reaper_formbot_v02
     name: Formbot Voron 0.2 120 (Grim Reaper, Dragon Burner + Sherpa Mini + TZ V6, Nozzle S2DW)
     tier: 1
     evidence: shaketune_graph
@@ -2609,6 +2668,7 @@ machines:
     notes: "After Lagermeister BF2 rail relube and 0.1 mm idler shim fix. X has dominant 132.6 Hz belt peak + 74.9/104.5 Hz secondary peaks; Y is a clean single peak at 87.4 Hz."
 
   - id: formbot_v02_120_grim_reaper_front
+    machine_id: grim_reaper_formbot_v02
     name: Formbot Voron 0.2 120 (Grim Reaper, Dragon Burner + Sherpa Mini + TZ V6, Front S2DW)
     tier: 1
     evidence: shaketune_graph
@@ -2675,11 +2735,13 @@ machines:
     notes: "48 minutes before nozzle run on identical hardware. Front printed cowl mount amplifies 68.6 Hz roll/cowl mode, inverting X < Y (67.4 vs 90.2 Hz MZV)."
 
   - id: hero_v24_300_4040_awd_takeoff_wc
+    machine_id: hero_v24_300_4040_awd_takeoff_wc
     name: Hero 4040/4020 V2.4 300 Monolith AWD + Carbonara + Takeoff WC (Hero_Gamer_2119)
     tier: 1
     evidence: shaketune_graph  # inputshaper_20260707_193003_axis_X.png & inputshaper_20260707_184455_axis_Y.png, msg 1524131794025451640
     firmware:
       name: kalico  # Shake&Tune v6.0.0 fits Kalico's 9 shapers (SMOOTH_ZV..SMOOTH_SI + MZV/EI/2HUMP_EI)
+      pick_rule: kalico  # The graph lists six smoothers separately from MZV, EI and 2HUMP_EI.
       run_date: 2026-07-07
       tool: shaketune
       test_max_freq_hz: 200
@@ -2778,6 +2840,7 @@ machines:
       is ASSUMED (65 N; exact Hz/lbf not stated).
 
   - id: sayomi_trident_250_monolith_awd
+    machine_id: sayomi_trident_250_monolith_awd
     name: Sayomi Trident 250 Monolith AWD (naked 2020, 10mm, UAP V6 + CHC XL)
     tier: 1
     evidence: shaketune_graph  # inputshaper_20260323_191349_axis_X.png & inputshaper_20260323_191349_axis_Y.png, msg 1485705615190921418
@@ -2872,6 +2935,7 @@ machines:
   # Full evidence archive: data/touchstones/discord_captures/20261205_ingstronmentalist_greg_trident300_evolution.json
   # -------------------------------------------------------------------------
   - id: greg_trident_300_siboor_cnc_awd
+    machine_id: greg_trident_300
     name: "Greg Trident 300 E1: Siboor CNC AWD 9mm + Fiberstream/Lancer (HULA)"
     tier: 1
     evidence: shaketune_graph  # inputshaper_20241203_200711_X.png & _Y.png, msg 1313726939135217697
@@ -2965,6 +3029,7 @@ machines:
       ApH 160 to 200 Hz (X MZV 102.2 / Y 74.6) the next day.
 
   - id: greg_trident_300_printed_mono_r0
+    machine_id: greg_trident_300
     name: "Greg Trident 300 E2: Printed Monolith 9mm ABS-GF + CarbonTime CF + GT3 9mm"
     tier: 1
     evidence: shaketune_graph  # inputshaper_20241213_031339_X.png & _Y.png, msg 1317058842089230346
@@ -3057,6 +3122,7 @@ machines:
       frame, HULA feet, Fiberstream CPAP + Peopoly Lancer Long + rear EBB36, 4x OMC 2504H @ 48 V / 2.0 A.
 
   - id: greg_trident_300_printed_mono_goliath_15a
+    machine_id: greg_trident_300
     name: "Greg Trident 300 E3: Printed Monolith ABS-GF + Goliath Air + 1.5A (HULA)"
     tier: 1
     evidence: shaketune_graph  # inputshaper_20250219_122536_axis_X.png & 122923_axis_Y.png, msg 1341840967417724990
@@ -3149,6 +3215,7 @@ machines:
       printed ABS-GF mount thermals. Still HULA feet, GT3 9 mm, CarbonTime 1.5 mm CF, EBB36 on rear.
 
   - id: greg_trident_300_sheet_mono_uap_2020
+    machine_id: greg_trident_300
     name: "Greg Trident 300 E6: Sheetmetal Monolith 9mm + GT2 RF 9mm + UAP v4 + 2.5A (2020 stock)"
     tier: 1
     evidence: shaketune_graph  # inputshaper_20250606_073530_axis_Y.png & 073943_axis_X.png, msg 1380528678110363728
@@ -3243,6 +3310,7 @@ machines:
       1380529127232114849); it is preserved in the capture JSON.
 
   - id: greg_trident_300_2020_al_sides_slm_kalico
+    machine_id: greg_trident_300
     name: "Greg Trident 300 E7: 2020 + 3.175mm Al Sides + Carbonara + Mono SLM (Kalico)"
     tier: 1
     evidence: shaketune_graph  # inputshaper_20251101_003359_axis_Y.png & 010057_axis_X.png, msgs 1434059892259426315 & 1434061358680379494
@@ -3346,6 +3414,7 @@ machines:
       + worm extruder + Monolith 50mm HF hotend + Beacon, belted Z, Kalico bleeding-edge smoothers.
 
   - id: greg_trident_300_2020_al_sides_slm_klipper
+    machine_id: greg_trident_300
     name: "Greg Trident 300 E8: 2020 + 3.175mm Al Sides + Carbonara + Mono SLM (250 Hz)"
     tier: 1
     evidence: klipper_graph  # Figure_2.png (X) & 250hz-y-toolhead.png (Y), msg 1472767437865881663
@@ -3437,6 +3506,7 @@ machines:
       calibrate_shaper.py (exact pre-rebuild A/B partner for Epoch 9a/9b).
 
   - id: greg_trident_300_4040_2040_al_sides_klipper_x
+    machine_id: greg_trident_300
     name: "Greg Trident 300 E9a: 4040/2040 Frame Rebuild + 3.175mm Al Sides (X-axis)"
     tier: 1
     evidence: klipper_graph  # Figure_1.png (X), msg 1505189647922233555
@@ -3521,6 +3591,7 @@ machines:
       Direct frame-rebuild A/B partner for Epoch 8 (+10.5% X MZV: 158.8 -> 175.4 Hz).
 
   - id: greg_trident_300_4040_2040_al_sides_kalico_y
+    machine_id: greg_trident_300
     name: "Greg Trident 300 E9b: 4040/2040 Frame Rebuild (Y tuned, Kalico BE v2)"
     tier: 1
     evidence: klipper_graph  # shaper_calibrate_y-dr_0.0571-v20260517_1824.png, msg 1505714346343399494
@@ -3609,6 +3680,7 @@ machines:
       bleeding-edge-v2 Y shaper graph (SMOOTH_ZV 108.8 / SMOOTH_MZV 113.6 / MZV 113.0 Hz, dr=0.0571).
 
   - id: greg_trident_300_4040_2040_rebuilt_slm_x
+    machine_id: greg_trident_300
     name: "Greg Trident 300 E10: 4040/2040 + Rebuilt SLM TH (loose belts, Kalico X)"
     tier: 1
     evidence: shaketune_graph  # image.png (Shake&Tune v6.0.0 X), msg 1545212668405616790
@@ -3701,6 +3773,7 @@ machines:
       1545213046497091704). Very clean low-damping X peak (w0=149.9 Hz, zeta=0.029).
 
   - id: brazuka_v24_300_4040_awd_monolith
+    machine_id: brazuka_v24_300_4040_awd_monolith
     name: Brazuka 4040/4020 V2.4 300 Monolith AWD + Carbonara + Monolith TH
     tier: 1
     evidence: klipper_graph  # resonances_x_2026-02-21-152420.png & resonances_y_2026-02-21-155706.png (leozuka/Voron24Configs; Y also posted msg 1556690213164556298)
@@ -3819,6 +3892,7 @@ machines:
       to dderg milled XY joints with a rail-offcut CoM counterweight (msg 1562114806767423620).
 
   - id: komikaze_trident_300_berzerker_rail
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 2WD + Berserker MGN12H 274g X-Rail (komikaze A/B control)"
     tier: 1
     evidence: shaketune_graph  # Berz_Rail_inputshaper_20260331_015223_axis_X/Y.png, msgs 1488377885709308096 & 1488378592122503358
@@ -3896,6 +3970,7 @@ machines:
       Beacon Rev D (no ADXL) + NH36 onboard ADXL. Belts tensioned to match the ULS lightweight rail run 2 hours later.
 
   - id: komikaze_trident_300_uls_lw_rail
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 2WD + Fabreeko/ULS LW MGN12H 206g X-Rail (komikaze A/B variant)"
     tier: 1
     evidence: shaketune_graph  # LW_Rail_inputshaper_20260331_034749_axis_X/Y.png, msgs 1488377885709308096 & 1488378592122503358
@@ -3972,6 +4047,7 @@ machines:
       37.1 -> 38.8 Hz +4.6%), while X MZV stayed invariant (59.2 -> 58.6 Hz, -1.0%; X-rail is stationary on X moves).
 
   - id: komikaze_silverback_v24_300_baseline
+    machine_id: komikaze_v24_300
     name: "Voron 2.4 300 Silverback Pre-Conversion Baseline (komikaze, CNC 2WD + CF Tube + A4T)"
     tier: 1
     evidence: shaketune_graph  # inputshaper_20251128_214713_axis_X/Y.png, msg 1444171076383932507
@@ -4048,6 +4124,7 @@ machines:
   # =========================================================================
 
   - id: komikaze_testbed_tc1a_stock_08a
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC1a: Stock 6mm + Std X @ 0.8A (komikaze)"
     tier: 1
     evidence: shaketune_graph  # BeaconADXL_axis_Xcurrent_0.8t.png / Y_current_0.8t.png, msg 1509030079022502019
@@ -4134,6 +4211,7 @@ machines:
       542 g X-axis (2020 Alu + Ti backer + Berserker MGN12H) at 0.8 A run current before raising to 1.4 A.
 
   - id: komikaze_testbed_tc1b_stock_14a
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC1b: Stock 6mm + Std X @ 1.4A (komikaze)"
     tier: 1
     evidence: shaketune_graph  # BeaconADXL_axis_X_current1.4t.png / Y_current1.4t.png, msg 1509030079022502019
@@ -4220,6 +4298,7 @@ machines:
       X MZV lifted 66.0 -> 69.2 Hz (+4.8%) and Y MZV lifted 39.2 -> 40.8 Hz (+4.1%).
 
   - id: komikaze_testbed_tc2_stock_lw_x
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC2: Stock 6mm + Carbonara/ULS LW X @ 1.4A (komikaze)"
     tier: 1
     evidence: shaketune_graph  # Beacon_ADXL_axis_Xt.png / Yt.png, msg 1509033568276582411
@@ -4306,6 +4385,7 @@ machines:
       Carbonara CF + ULS LW MGN12H (-180 g scale-verified). Y MZV lifted 40.8 -> 45.0 Hz (+10.3%, +21.6% accel).
 
   - id: komikaze_testbed_tc3_printed_mono_14a
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC3: Printed Monolith 9mm EPDM + Std X @ 1.4A (komikaze)"
     tier: 1
     gold: true
@@ -4398,6 +4478,7 @@ machines:
       (+35.0%) and Y MZV jumped 40.8 -> 60.0 Hz (+47.1%).
 
   - id: komikaze_testbed_tc3a_printed_mono_25a
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC3a: Printed Monolith 9mm EPDM + Std X @ 2.5A (komikaze)"
     tier: 1
     gold: true
@@ -4489,6 +4570,7 @@ machines:
       on the identical Printed Monolith 2WD 9 mm gantry. X MZV lifted 93.4 -> 99.4 Hz (+6.4%) and Y MZV 60.0 -> 64.0 Hz (+6.7%).
 
   - id: komikaze_testbed_tc4_printed_mono_lw_x
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC4: Printed Monolith 9mm EPDM + LW X @ 2.5A (komikaze)"
     tier: 1
     gold: true
@@ -4581,6 +4663,7 @@ machines:
       gave nearly identical X MZV 97.0 Hz / Y MZV 67.2 Hz.
 
   - id: komikaze_testbed_tc5_hybrid_std_x
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC5: Hybrid CNC/Printed Monolith 9mm + Std X @ 2.5A (komikaze)"
     tier: 1
     gold: true
@@ -4674,6 +4757,7 @@ machines:
       X MZV 104.0 Hz (31,900) and Y MZV 67.8 Hz (13,500; rec ZV @ 65.6 Hz).
 
   - id: komikaze_testbed_tc6_hybrid_lw_x
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6: Hybrid CNC/Printed Monolith 9mm + LW X @ 2.5A (komikaze)"
     tier: 1
     gold: true
@@ -4766,6 +4850,7 @@ machines:
       native Klipper TEST_RESONANCES on the same day gave X MZV 100.8 Hz (29,900) and Y MZV 70.0 Hz (14,400).
 
   - id: komikaze_testbed_tc6_h2_feet
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed Side Quest: Hybrid Monolith 9mm + LW X + Bambu H2 Feet (komikaze)"
     tier: 1
     gold: true
@@ -4859,6 +4944,7 @@ machines:
       workbench vibration transmission dropped sharply. Native Klipper TR gave X MZV 101.2 Hz / Y MZV 69.4 Hz.
 
   - id: komikaze_testbed_mock_9mm_368g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6M-9mm: 368g COM Mock + 9mm EPDM + LW X (komikaze)"
     tier: 1
     gold: true
@@ -4954,6 +5040,7 @@ machines:
       Eliminated the 102 Hz secondary Y hump completely and lifted X MZV 99.4 -> 102.8 Hz and Y MZV 68.4 -> 70.4 Hz.
 
   - id: komikaze_testbed_mock_9mm_225g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6M-9mm: 225g COM Mock + 9mm EPDM + LW X (komikaze)"
     tier: 1
     gold: true
@@ -5049,6 +5136,7 @@ machines:
       Companion native Klipper TR on 2026-06-20 gave X MZV 128.4 Hz (48,600) and Y MZV 78.4 Hz (18,100).
 
   - id: komikaze_testbed_mock_9mm_394g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6M-9mm: 394g COM Mock + 9mm EPDM + LW X (komikaze)"
     tier: 1
     gold: true
@@ -5144,6 +5232,7 @@ machines:
       Companion native Klipper TR on 2026-06-20 gave X MZV 104.0 Hz (31,900) and Y MZV 71.6 Hz (15,100).
 
   - id: komikaze_testbed_mock_9mm_std_x_368g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6M-9mm: 368g COM Mock + 9mm EPDM + Std Alu/Ti X (komikaze)"
     tier: 1
     gold: true
@@ -5227,6 +5316,7 @@ machines:
       -180 g) on 9 mm EPDM: Y MZV lifted 65.8 -> 70.6 Hz (12,630 -> 14,540 mm/s^2, +15% accel; sweeping 64.4 -> 69.0 Hz).
 
   - id: komikaze_testbed_mock_9mm_std_x_185g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6M-9mm: 185g Mock + Std Alu/Ti X (Mass vs Stiffness, komikaze)"
     tier: 1
     gold: true
@@ -5311,6 +5401,7 @@ machines:
       rather than at midspan in the toolhead.
 
   - id: komikaze_testbed_mock_6mm_368g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6M-6mm: 368g COM Mock + 6mm GT2 RF + LW X (komikaze)"
     tier: 1
     gold: true
@@ -5394,6 +5485,7 @@ machines:
       (Complied_Graphs.xlsx X MZV accel 21,970 mm/s^2). Direct belt-width baseline vs 9 mm EPDM (70.4 Hz) and 10 mm EPDM (70.8 Hz).
 
   - id: komikaze_testbed_mock_6mm_225g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6M-6mm: 225g COM Mock + 6mm GT2 RF + LW X (komikaze)"
     tier: 1
     gold: true
@@ -5476,6 +5568,7 @@ machines:
       Lightest endpoint (225 g off-rail) of the 6 mm GT2 RF mass sweep (Complied_Graphs.xlsx X MZV accel 32,650 mm/s^2).
 
   - id: komikaze_testbed_mock_10mm_368g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6M-10mm: 368g COM Mock + 10mm EPDM + LW X (komikaze)"
     tier: 1
     gold: true
@@ -5559,6 +5652,7 @@ machines:
       (Complied_Graphs.xlsx X MZV accel 32,180 mm/s^2). Only +0.4 Hz (+0.6%) over 9 mm EPDM on 2WD 2020 frame.
 
   - id: komikaze_testbed_mock_10mm_225g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC6M-10mm: 225g COM Mock + 10mm EPDM + LW X (komikaze)"
     tier: 1
     gold: true
@@ -5641,6 +5735,7 @@ machines:
       Lightest endpoint (225 g off-rail) of the 10 mm closed-loop EPDM mass sweep (Complied_Graphs.xlsx X MZV accel 46,660 mm/s^2).
 
   - id: komikaze_testbed_tc7_full_cnc_10mm_368g
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC7: Full LDO CNC Monolith 10mm + LW X + 368g Mock (komikaze)"
     tier: 1
     gold: true
@@ -5735,6 +5830,7 @@ machines:
       Companion sweeping (1.2 s) run gave X MZV 103.0 Hz (30,960) and Y MZV 68.6 Hz (13,740).
 
   - id: komikaze_testbed_tc7_mass_to_joints
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC7b: Full CNC 10mm + 185g TH + 182g on XY Joints (komikaze)"
     tier: 1
     gold: true
@@ -5819,6 +5915,7 @@ machines:
       w0 71.0 -> 72.4 Hz, EI accel 13,080 -> 13,780 mm/s^2; sweeping MZV 68.6 -> 70.6 Hz).
 
   - id: komikaze_testbed_tc7_48v
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC7c: Full CNC 10mm + 368g Mock @ 48V 2.5A (komikaze)"
     tier: 1
     gold: true
@@ -5902,6 +5999,7 @@ machines:
       voltage improves high-speed torque headroom without increasing near-zero-speed static shaper frequency.
 
   - id: komikaze_testbed_tc8_ppscf_10mm_a4t
+    machine_id: komikaze_trident_300
     name: "Voron Trident 300 Testbed TC8: Annealed PPS-CF Monolith 10mm + Carbonara/Berserker + A4T (komikaze)"
     tier: 1
     gold: true
@@ -5993,8 +6091,232 @@ machines:
       Carbonara CF tube + 274 g Berserker MGN12H rail (+68 g vs ULS LW), and A4T mounted on the new 32 g CNC Xol
       Monolith carriage (-17 g vs 49 g Dr. Oof SLM carriage).
 
+  # Retrospective validation. These six machines have separate owners or builds from
+  # the development set. Exclude their observations from calibration. See SHAPER_EVIDENCE.md.
+  - id: voron_24_250_quchen_202211
+    machine_id: quchen_v24_250
+    cohort: validation
+    name: Voron 2.4r2 250 StealthBurner (quchen)
+    tier: 1
+    evidence: klipper_console
+    firmware: {name: klipper, run_date: 2022-11-19}
+    architecture: corexy
+    base_preset: corexy_voron_style.yaml
+    position_ref: nozzle
+    toolhead_rel_pos: [0.5, 0.5, 0.119047619]  # 125,125,25 mm in a 250x250x210 mm volume
+    hardware_evidence:
+      accelerometer: ADXL345 connected to the Raspberry Pi, axes_map y,z,x
+    overrides:
+      frame: {width_mm: 410, depth_mm: 410, height_mm: 430}
+      kinematics:
+        build_volume_mm: [250, 250, 210]
+        shaper_accel_per_hz_mm_s2: 75.0
+        shaper_pulse_only: true
+      toolhead: {z_probe_type: klicky_inductive}
+      bed: {size_mm: [250, 250], mass_g: 2100}
+    measured:
+      x_freq_hz: 48.8
+      x_shaper: MZV
+      x_recommended: MZV
+      x_max_accel_mm_s2: 7000
+      x_fits:
+        ZV: {freq_hz: 50.6, vibrations_pct: 4.5, smoothing: 0.066, max_accel_mm_s2: 10000}
+        MZV: {freq_hz: 48.8, vibrations_pct: 0.0, smoothing: 0.086, max_accel_mm_s2: 7000}
+        EI: {freq_hz: 58.6, vibrations_pct: 0.0, smoothing: 0.094, max_accel_mm_s2: 6400}
+        2HUMP_EI: {freq_hz: 73.2, vibrations_pct: 0.0, smoothing: 0.101, max_accel_mm_s2: 6000}
+        3HUMP_EI: {freq_hz: 88.2, vibrations_pct: 0.0, smoothing: 0.105, max_accel_mm_s2: 5700}
+      y_freq_hz: 48.6
+      y_shaper: 2HUMP_EI
+      y_recommended: 2HUMP_EI
+      y_max_accel_mm_s2: 2600
+      y_fits:
+        ZV: {freq_hz: 40.8, vibrations_pct: 30.4, smoothing: 0.097, max_accel_mm_s2: 6500}
+        MZV: {freq_hz: 37.0, vibrations_pct: 10.0, smoothing: 0.149, max_accel_mm_s2: 4000}
+        EI: {freq_hz: 33.8, vibrations_pct: 10.7, smoothing: 0.282, max_accel_mm_s2: 2100}
+        2HUMP_EI: {freq_hz: 48.6, vibrations_pct: 2.5, smoothing: 0.228, max_accel_mm_s2: 2600}
+        3HUMP_EI: {freq_hz: 48.0, vibrations_pct: 0.1, smoothing: 0.356, max_accel_mm_s2: 1500}
+    source: "https://github.com/quchen/voron/blob/907af146a3c6f4af029693718773a3269a2265e1/buildlog.md#L1322-L1438"
+    notes: >-
+      ADXL345 resonance scans followed by calibrate_shaper.py. The build log shows the X/Y plots
+      under 2022-11-19, with the real run at 75 mm/s² per Hz and 1 Hz/s after lower test pulses.
+      Uses PrintSim's existing 250 mm V2 geometry and StealthBurner proxy. Belt preload, toolhead
+      mass, drive current and bed mass were not reported for these runs.
+
+  - id: voron_24_300_bassco_20220611
+    machine_id: bassco_v24_300
+    cohort: validation
+    name: Voron 2.4 300 (bassco, June 2022)
+    tier: 1
+    evidence: klipper_console
+    firmware: {name: klipper, run_date: 2022-06-11}
+    architecture: corexy
+    base_preset: corexy_voron_style.yaml
+    overrides: {}
+    measured:
+      x_freq_hz: 48.4
+      x_shaper: MZV
+      x_recommended: MZV
+      x_max_accel_mm_s2: 6900
+      x_fits:
+        ZV: {freq_hz: 49.6, vibrations_pct: 5.2, smoothing: 0.069, max_accel_mm_s2: 9600}
+        MZV: {freq_hz: 48.4, vibrations_pct: 1.3, smoothing: 0.087, max_accel_mm_s2: 6900}
+        EI: {freq_hz: 54.4, vibrations_pct: 0.0, smoothing: 0.109, max_accel_mm_s2: 5500}
+        2HUMP_EI: {freq_hz: 59.0, vibrations_pct: 0.0, smoothing: 0.155, max_accel_mm_s2: 3900}
+        3HUMP_EI: {freq_hz: 86.6, vibrations_pct: 0.0, smoothing: 0.109, max_accel_mm_s2: 5500}
+      y_freq_hz: 46.8
+      y_shaper: 2HUMP_EI
+      y_recommended: 2HUMP_EI
+      y_max_accel_mm_s2: 2400
+      y_fits:
+        ZV: {freq_hz: 59.8, vibrations_pct: 31.2, smoothing: 0.050, max_accel_mm_s2: 13900}
+        MZV: {freq_hz: 37.2, vibrations_pct: 5.8, smoothing: 0.147, max_accel_mm_s2: 4100}
+        EI: {freq_hz: 50.6, vibrations_pct: 8.3, smoothing: 0.126, max_accel_mm_s2: 4800}
+        2HUMP_EI: {freq_hz: 46.8, vibrations_pct: 0.8, smoothing: 0.246, max_accel_mm_s2: 2400}
+        3HUMP_EI: {freq_hz: 51.8, vibrations_pct: 0.0, smoothing: 0.305, max_accel_mm_s2: 1800}
+    source: "https://github.com/bassco/klipper-configs/blob/f0f9ce93c06480ddfe6082f161c3bc6c8368121e/v24/README.md#L248-L322"
+    notes: >-
+      Same timestamp on both SHAPER_CALIBRATE output files (200739). The log separates this run
+      from a later SB2040, umbilical and Tap upgrade. Uses the generic stock 300 mm Voron preset.
+      Toolhead, preload and motor current at this earlier date are uncertain.
+
+  - id: ender3_v2_neo_sammcj_20230312
+    machine_id: sammcj_ender3_v2_neo
+    cohort: validation
+    name: Ender 3 V2 Neo direct drive (sammcj)
+    tier: 1
+    evidence: klipper_console
+    firmware: {name: klipper, run_date: 2023-03-12}
+    architecture: cartesian_bedslinger
+    base_preset: cartesian_bedslinger.yaml
+    overrides:
+      toolhead:
+        extruder: {preset_id: orbiter_v2, gear_ratio: 7.5}
+    measured:
+      x_freq_hz: 59.6
+      x_shaper: EI
+      x_recommended: EI
+      x_max_accel_mm_s2: 6600
+      x_fits:
+        ZV: {freq_hz: 61.8, vibrations_pct: 12.7, smoothing: 0.047, max_accel_mm_s2: 14900}
+        MZV: {freq_hz: 44.2, vibrations_pct: 3.3, smoothing: 0.104, max_accel_mm_s2: 5800}
+        EI: {freq_hz: 59.6, vibrations_pct: 1.1, smoothing: 0.091, max_accel_mm_s2: 6600}
+        2HUMP_EI: {freq_hz: 53.6, vibrations_pct: 0.1, smoothing: 0.188, max_accel_mm_s2: 3200}
+        3HUMP_EI: {freq_hz: 55.2, vibrations_pct: 0.0, smoothing: 0.269, max_accel_mm_s2: 2100}
+      y_freq_hz: 41.2
+      y_shaper: MZV
+      y_recommended: MZV
+      y_max_accel_mm_s2: 5000
+      y_fits:
+        ZV: {freq_hz: 45.6, vibrations_pct: 7.1, smoothing: 0.080, max_accel_mm_s2: 8100}
+        MZV: {freq_hz: 41.2, vibrations_pct: 0.2, smoothing: 0.120, max_accel_mm_s2: 5000}
+        EI: {freq_hz: 48.8, vibrations_pct: 0.0, smoothing: 0.135, max_accel_mm_s2: 4400}
+        2HUMP_EI: {freq_hz: 60.6, vibrations_pct: 0.0, smoothing: 0.147, max_accel_mm_s2: 4100}
+        3HUMP_EI: {freq_hz: 72.8, vibrations_pct: 0.0, smoothing: 0.155, max_accel_mm_s2: 3900}
+    source: "https://github.com/sammcj/ender-configs/blob/c3607d34c500d4704979f568f1a8661b9bab20b8/ender-3-v2-neo/README.md#L186-L217"
+    notes: >-
+      Dated X/Y resonance plots with calibrate_shaper.py output. The build notes describe a dual-Z,
+      Orbiter 2.0 direct-drive conversion and a Spider hotend. Orbiter calibration has the same date.
+      Uses generic 220 mm bedslinger rails, hotend, masses, preload and motor data as proxies.
+      The firmware field identifies the analysis tool. The README also describes a Marlin setup.
+
+  - id: ender3_rafi_y_20231102
+    machine_id: rafi_ender3
+    cohort: validation
+    name: Ender 3 with printed frame support, Y only (Rafi)
+    tier: 1
+    evidence: klipper_console
+    firmware: {name: klipper, run_date: 2023-11-02}
+    architecture: cartesian_bedslinger
+    base_preset: cartesian_bedslinger.yaml
+    overrides:
+      bed: {z_drive: leadscrew_single}
+    measured:
+      y_freq_hz: 42.8
+      y_shaper: ZV
+      y_recommended: ZV
+      y_max_accel_mm_s2: 7100
+      y_fits:
+        ZV: {freq_hz: 42.8, vibrations_pct: 45.6, smoothing: 0.089, max_accel_mm_s2: 7100}
+        MZV: {freq_hz: 32.2, vibrations_pct: 27.5, smoothing: 0.196, max_accel_mm_s2: 3100}
+        EI: {freq_hz: 33.4, vibrations_pct: 27.8, smoothing: 0.289, max_accel_mm_s2: 2100}
+        2HUMP_EI: {freq_hz: 44.2, vibrations_pct: 22.5, smoothing: 0.276, max_accel_mm_s2: 2100}
+        3HUMP_EI: {freq_hz: 53.0, vibrations_pct: 21.7, smoothing: 0.292, max_accel_mm_s2: 1900}
+    source: "https://klipper.discourse.group/t/sharper-graph-problem/11337/1"
+    notes: >-
+      Ender 3 controller 1.1.4. The Y console results precede a separate plot command error.
+      The owner added a printed base support of unspecified geometry. The simulation assumes a
+      single Z screw, generic rails, moving bed mass and drive. No X measurement was supplied.
+
+  - id: flsun_v400_hymar_20241114
+    machine_id: hymar_flsun_v400
+    cohort: validation
+    name: FLSUN V400 with portable ADXL345 (Hymar)
+    tier: 1
+    evidence: klipper_console
+    firmware: {name: klipper, run_date: 2024-11-14, test_max_freq_hz: 133, max_smoothing_mm: 0.5}
+    architecture: delta
+    base_preset: flsun_v400_delta.yaml
+    position_ref: nozzle
+    toolhead_rel_pos: [0.5, 0.5, 0.06097561]  # Delta origin is bed center, Z = 25/410
+    hardware_evidence:
+      accelerometer: ADXL345 on PIS, axes_map x,-z,y
+    overrides:
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 100.0
+        shaper_pulse_only: true
+    measured:
+      x_freq_hz: 50.0
+      x_shaper: MZV
+      x_recommended: MZV
+      x_max_accel_mm_s2: 7400
+      x_fits:
+        ZV: {freq_hz: 50.8, vibrations_pct: 2.6, smoothing: 0.066, max_accel_mm_s2: 10100}
+        MZV: {freq_hz: 50.0, vibrations_pct: 0.0, smoothing: 0.081, max_accel_mm_s2: 7400}
+        EI: {freq_hz: 60.0, vibrations_pct: 0.0, smoothing: 0.089, max_accel_mm_s2: 6700}
+        2HUMP_EI: {freq_hz: 75.0, vibrations_pct: 0.0, smoothing: 0.096, max_accel_mm_s2: 6300}
+        3HUMP_EI: {freq_hz: 90.0, vibrations_pct: 0.0, smoothing: 0.101, max_accel_mm_s2: 5900}
+      y_freq_hz: 57.6
+      y_shaper: EI
+      y_recommended: EI
+      y_max_accel_mm_s2: 6200
+      y_fits:
+        ZV: {freq_hz: 49.8, vibrations_pct: 3.5, smoothing: 0.068, max_accel_mm_s2: 9700}
+        MZV: {freq_hz: 45.2, vibrations_pct: 1.7, smoothing: 0.100, max_accel_mm_s2: 6000}
+        EI: {freq_hz: 57.6, vibrations_pct: 0.0, smoothing: 0.097, max_accel_mm_s2: 6200}
+        2HUMP_EI: {freq_hz: 62.2, vibrations_pct: 0.0, smoothing: 0.139, max_accel_mm_s2: 4300}
+        3HUMP_EI: {freq_hz: 86.8, vibrations_pct: 0.0, smoothing: 0.109, max_accel_mm_s2: 5500}
+    source: "Hymar, 2024-11-14, https://www.lesimprimantes3d.fr/forum/topic/51766-flsun-v400-measuring-resonances/"
+    notes: >-
+      Calibration files x_20241114_224611 and y_20241114_224950. Y uses the final EI fit at
+      57.6 Hz. The 57.0 Hz console value predates that test. Uses the stock V400 preset for
+      the unknown effector mass, belt preload and motor current.
+
+  - id: flsun_v400_zaker_202304
+    machine_id: zaker_flsun_v400
+    cohort: validation
+    name: FLSUN V400 repeated ADXL345 readings (zaker)
+    tier: 1
+    evidence: printer_cfg
+    firmware: {name: klipper, pick_rule: pre_2025_10, shaper_ei_defs: closed_form}
+    architecture: delta
+    base_preset: flsun_v400_delta.yaml
+    hardware_evidence:
+      accelerometer: Owner identifies a FYSETC ADXL345 and reports repeated calibration runs
+    overrides: {}
+    measured:
+      x_freq_hz: 50.4
+      x_shaper: MZV
+      y_freq_hz: 50.4
+      y_shaper: MZV
+    source: "zaker, 2023-04-06, https://www.lesimprimantes3d.fr/forum/topic/51766-flsun-v400-measuring-resonances/"
+    notes: >-
+      The owner explicitly reports repeating the ADXL test and getting these same values.
+      Only a SAVE_CONFIG excerpt survives. No individual fit table, recommendation, exact
+      acquisition date, sensor location, moving mass, belt preload or current is available.
+      This is lower-quality corroborating evidence. Uses the stock V400 preset.
+
 # ===========================================================================
-# CONTROLLED SAME-MACHINE A/B SWEEPS (Physics Trend & Sensitivity Checks)
+# A/B SWEEPS (includes four VzBot and RatRig cross-machine comparisons)
 # ===========================================================================
 controlled_sweeps:
   - id: cw_awd_vs_2wd_x

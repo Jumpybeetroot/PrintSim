@@ -81,7 +81,7 @@ jobs:
         run: >
           uv run printsim shaper-benchmark
           --compare data/touchstones/shaper_baseline.json
-          --max-regression-pp 0.3 > /dev/null
+          --max-regression-pp 0.3 --require-complete
 
   # Keeps the check name that branch protection on main requires; passes only when
   # every test shard and the gates pass.
