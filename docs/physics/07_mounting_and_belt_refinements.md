@@ -416,7 +416,7 @@ Custom pulley layouts are the next step, built on `belt_path.py`.
 
 - **Linear Hookean axial stiffness & zero crimp:** `belt_crimp_factor` returns `1.0` and `belt_tangent_ea_fn` returns constant $EA = E w t$ ($E = 193\text{ GPa}$) with no elastomer thermal softening (`tooth_modulus_retention = 1.0`).
 - **Strip flexural rigidity & neutral axis:** $EI = E w t^3 / 12$ (`belt_flexural_rigidity_nm2`) and half-thickness neutral-axis offset $t/2 \approx 0.03\text{ mm}$ (`belt_back_to_cord_m`).
-- **Rigid capstan coupling & low steel damping:** `gerbert_tooth_mesh_stiffness_n_m` returns $10^9\text{ N/m}$ (eliminating rubber tooth shear compliance) and `LOSS_FACTOR_TABLE["belt_cord_steel_band"] = 0.012` ($\eta_{\text{elastomer}} = 0.002$) reflects low intrinsic steel hysteresis.
+- **Rigid capstan coupling & low steel damping:** `gerbert_tooth_mesh_stiffness_n_m` returns $10^9\text{ N/m}$ (eliminating rubber tooth shear compliance) and `LOSS_FACTOR_TABLE["belt_cord_steel_band"] = 0.012` (`LOSS_FACTOR_TABLE["belt_elastomer_steel_band"] = 0.002`) reflects low intrinsic steel hysteresis.
 - **Fatigue-life pulley diameter gate ($D/t \ge 500$):** `_installed_belt()` flags any steel-band pulley with pitch diameter below `min_back_idler_diameter_mm` ($D_{\min} = 500 t$) as a bend-fatigue violation (`pulley_teeth` supports up to `80` so 42T–60T crowned capstan drums clear the gate).
 
 ### 4.9 Capstan wire-rope, braided-fiber & two-stage reducer drives (2026-12-05)

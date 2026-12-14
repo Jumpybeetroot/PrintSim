@@ -1,6 +1,6 @@
 # Upgrade optimizer
 
-In **Guided → Compare → Upgrade optimizer**, enter the maximum you can spend in USD (default $200). Pick a goal and select **Find upgrades**. The current build is the $0 alternative. The pinned comparison build stays untouched.
+In **Guided → Compare parts** (**Simulate & Compare** → **Upgrade optimizer**), enter the maximum you can spend in USD (default $200). Pick a goal and select **Find upgrades**. The current build is the $0 alternative. The pinned comparison build stays untouched.
 
 - **Raise acceleration** compares achievable acceleration in mm/s², including shaper, motor and belt limits.
 - **Raise lower X/Y resonance** compares the lower of the two predicted axis frequencies in Hz.

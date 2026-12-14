@@ -3,7 +3,7 @@
 This is the source of truth for how the web studio (`web/`) looks and behaves. Read it before
 changing anything under `web/src/`. It applies to people and to AI agents equally.
 
-- **Tokens and base styles:** [`web/src/styles.css`](../web/src/styles.css) importing ordered partials under [`web/src/styles/`](../web/src/styles/) (`tokens.css` holds the `:root` block; `layout.css`, `analysis.css`, `viewport.css`, `panels.css`, `modals.css` hold component rules)
+- **Tokens and base styles:** [`web/src/styles.css`](../web/src/styles.css) importing 11 ordered partials under [`web/src/styles/`](../web/src/styles/) (`tokens.css` holds `:root`; `layout.css`, `analysis.css`, `viewport.css`, `panels.css`, `modals.css`, `print-payoff.css`, `printDefects.css`, `printModes.css`, `upgrade-optimizer.css`, `upgrade-print.css` hold component and feature rules)
 - **Automated check:** [`web/scripts/check-style.mjs`](../web/scripts/check-style.mjs), run by `npm run build --prefix web` (scans every `web/src/**/*.css` and `web/src/**/*.tsx` file)
 - **History of how it got here:** [`STUDIO_UI_OVERHAUL.md`](STUDIO_UI_OVERHAUL.md)
 
@@ -76,15 +76,17 @@ All defined in the `:root` block of `web/src/styles/tokens.css` (imported first 
 | Role | Solid | Text tint | Meaning |
 |---|---|---|---|
 | Accent | `--accent` | `--accent-text` | Interactive, selected, live |
-| Primary fill | `--accent-strong` | (white text) | The one filled button per area |
+| Primary fill | `--accent-strong` / `--accent-strong-hover` | (white text) | The one filled button per area (`#0c8ad8` on hover) |
+| Teal (secondary series) | `--teal` | `--teal-text` | Secondary data series and viewport overlays (`#14b8a6` / `#5eead4`) |
 | Good | `--green` | `--green-text` | Passing, improved, recommended |
 | Caution | `--amber` | `--amber-text` | Warning, limiting, needs attention |
 | Bad | `--red` | `--red-text` | Critical, failing, worse |
 | Beta | `--purple` | `--purple-text` | Beta and generative features only |
+| Ko-fi support | `--kofi` | (white/cup icon) | Top-bar Ko-fi support pill (`#ff5e5b`) |
 
 Tinted backgrounds and borders use the channel triplets: `rgb(var(--accent-rgb) / 0.12)`.
 Standard strengths are **0.12** for a fill and **0.4** for a border. Available triplets:
-`--accent-rgb`, `--green-rgb`, `--amber-rgb`, `--red-rgb`, `--purple-rgb`, `--muted-rgb`,
+`--accent-rgb`, `--teal-rgb`, `--green-rgb`, `--amber-rgb`, `--red-rgb`, `--purple-rgb`, `--kofi-rgb`, `--muted-rgb`,
 `--border-rgb`, `--panel-rgb`, `--inset-rgb`.
 
 Use the `*-text` tint for coloured **text** on dark surfaces. The solid colour is for bars, dots
@@ -121,7 +123,7 @@ and borders.
 ## 3. Layout
 
 ```
-top bar (48px)        brand | [Guided | Standard | Engineer] | Optimize, Export, Set baseline/Compare, Save/Load, [Re-Simulate]
+top bar (48px)        brand | [Guided | Standard | Engineer] | Find ⌘K, Undo, Optimize, Export, Set baseline/Compare, Save/Load, GitHub, Ko-fi, [Re-Simulate]
 pane switch           only below 1100px: Design | 3D View | Results
 workspace             left sidebar 330px | 3D viewport | right sidebar 360px
 ```
@@ -164,7 +166,7 @@ workspace             left sidebar 330px | 3D viewport | right sidebar 360px
   - **Live Cost/Mass ROI, Standard Top-Limit Strip & `?` Metric Guide (`MetricsPanel.tsx`):** Change Impact shows live estimated cost and printer/moving-mass deltas; Standard Overview surfaces a compact `#1 Top Limit` strip with an upgrade chooser; `?` next to the composite score opens a plain-English guide to Accel, Resonance, Flex, and Flow.
   - **3D Click-to-Edit, Up-Front Move Head & Collision Check, Collapsible Sidebars (`F`) & Camera Reset (`R`) (`PrinterViewport.tsx`, `NozzlePositionControl.tsx`):** Clicking any part in 3D pins its inspect card with a 1-click `Edit <Section> Settings →` button; the 3D viewport top HUD surfaces a mode-independent **Move Head** popover (`0–100%` nozzle-driven X/Y/Z positioning across all architectures with an interactive 2D bed pad showing both the nozzle and the offset X-beam/gantry, live directional clearances & collision callouts, and inline X/Y input shaper frequency readout), mirrored by a quick **Nozzle Test Location** strip at the top of the Shaper tab (keeping Engineer's **Panel Shell Mesh** section strictly for MITC4 mesh density); desktop viewport HUD includes left/right sidebar collapse toggles, `3D Focus` (`F`), and `R` to reset camera framing.
 - **Top bar:** neutral `.btn` buttons and exactly one `.btn.primary` (Re-Simulate, shown in Standard & Engineer). Menus are
-  plain lists (`.topbar-menu-item`); do not tint individual items.
+  plain lists (`.topbar-menu-item`); keep items neutral except explicit status feedback (`.deep-verify.verified`, `.share-copied`).
 - **Left sidebar:** the pinned `.design-header` (expandable printer-type picker `.printer-picker`, Filament, auto-save) sits **above** the
   tabs because it applies to every tab. Do not put it back inside a tab.
 - **Printer tab:** `.section-jump` is a sticky jump bar. Each top-level section card carries
@@ -351,8 +353,8 @@ These are requirements, not nice-to-haves.
 | You are adding | Put it in |
 |---|---|
 | A colour, size or radius | Nowhere new. Use a token. |
-| Styling for a component | A class in `styles.css`, next to related rules. Not an inline `style`. |
-| A new kind of pill, card or button | Extend the shared rule in `styles.css`; update this guide. |
+| Styling for a component | A class in the appropriate partial under `web/src/styles/*.css`, next to related rules. Not an inline `style`. |
+| A new kind of pill, card or button | Extend the shared rule in `web/src/styles/*.css`; update this guide. |
 | Display clean-up of solver text | `web/src/utils/displayText.ts` |
 | Keyboard or ARIA helpers | `web/src/utils/a11y.ts` |
 | A new Printer-tab section | A `.section-card` with `data-design-section`, plus an entry in `DESIGN_SECTIONS` |
@@ -368,16 +370,16 @@ from data). The number of inline style blocks is capped by the check and may onl
 
 | Rule | Scope |
 |---|---|
-| `font-size` is a `--fs-*` token | `styles.css` |
-| `font-weight` is 400, 500, 600 or 700 | `styles.css` and inline styles |
-| `border-radius` is a radius token, `50%`, or ≤2px | `styles.css` |
-| `font-family` is `var(--font)`, `var(--font-mono)` or `inherit` | `styles.css` |
-| No raw hex or `rgb()` colours outside `:root` (white and black excepted) | `styles.css` |
-| No gradients outside data selectors | `styles.css` |
-| No dashed borders outside drop-target and empty-state selectors | `styles.css` |
+| `font-size` is a `--fs-*` token or `inherit` | `web/src/**/*.css` |
+| `font-weight` is 400, 500, 600 or 700 | `web/src/**/*.css` and inline styles |
+| `border-radius` is a radius token, `50%`, or ≤2px | `web/src/**/*.css` |
+| `font-family` is `var(--font)`, `var(--font-mono)` or `inherit` | `web/src/**/*.css` |
+| No raw hex or `rgb()` colours outside `:root` (white and black excepted) | `web/src/**/*.css` |
+| No gradients outside data selectors (`legend-gradient`, `nesting-waste`, `psd-swatch`, `adxl-swatch`, `compare-swatch`, `viewport-wrap`) | `web/src/**/*.css` |
+| No dashed borders outside `drop`, `empty`, and `swatch` selectors | `web/src/**/*.css` |
 | Inline `fontSize` is at least 11 | `*.tsx` |
 | Every `<label>` is tied to a control or a group | `*.tsx` |
-| Every `<select>` and `<textarea>` has an `id` or `aria-label` | `*.tsx` |
+| Every `<select>` and `<textarea>` has an `id`, `aria-label`, `aria-labelledby`, or wrapping `<label>` | `*.tsx` |
 | Inline `style={{}}` blocks do not exceed the cap | `*.tsx` |
 | Every `group.add()` follows a `userData.visLayer` assignment | `viewport/proceduralHardware.ts` |
 

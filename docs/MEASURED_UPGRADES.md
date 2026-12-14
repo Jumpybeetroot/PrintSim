@@ -5,7 +5,7 @@ Use a measurement from the original printer to estimate the frequency after a ha
 ## Studio
 
 1. Load the original printer and select **Set baseline**. Edit a part or apply an upgrade.
-2. Open **Compare → Use a measured baseline**. Select the excited axis and the frequency being compared. A spectrum peak and an MZV fit can be quite different.
+2. Open the top-bar **Compare** drawer → **Use a measured baseline**. Select the excited axis and the frequency being compared. A spectrum peak and an MZV fit can be quite different.
 3. Select a Klipper resonance CSV or a raw accelerometer log from the original build. Alternatively, choose **Enter Hz** and enter the original measured value. A configured filter value is useful only if it is known to come from that measurement.
 4. Select **Estimate frequency**. Compare the measured baseline, modeled pair and adjusted candidate. **Copy Markdown Trade Study** includes the estimate. The last successful reading can be reused for the same pinned printer and nozzle position during this session. **Clear reading** removes it.
 

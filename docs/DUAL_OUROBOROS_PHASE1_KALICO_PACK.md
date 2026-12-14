@@ -24,7 +24,7 @@
 
 # Part 1 — Phase 0A/0B Hardware Ground-Truth Runbook
 
-> **Why run Phase 0 first:** PrintSim predicts a `73.9 Hz` open-front-portal frame racking mode on `2020` extrusions and a `±5%` workspace belt spread (`±6.4%` belt-only). Measuring these three things on your real Trident 300 AWD takes ~1.5 hours + passive logging, costs `$0`, and replaces every assumed constant in PrintSim and Kalico with real hardware truth.
+> **Why run Phase 0 first:** On the **2026-12-02 (`2020` / `9 mm @ 65 N`)** baseline build (prior to the 2026-12-03 `extrusion_3030` + `gt2_10mm @ 80 N` update in `docs/dual_ouroboros_reference_spec.yaml`), PrintSim predicts a `73.9 Hz` open-front-portal frame racking mode on `2020` extrusions and a `±5%` workspace belt spread (`±6.4%` belt-only). Measuring these three things on your real Trident 300 AWD takes ~1.5 hours + passive logging, costs `$0`, and replaces every assumed constant in PrintSim and Kalico with real hardware truth.
 
 ---
 
@@ -637,7 +637,7 @@ enabled: True
 
 # Part 4 — Phases 2B / 3A / 4A / 4B / 4D / 5A / 5B: Ready-to-Paste Kalico Config & OrcaSlicer Pack
 
-All modules below are already implemented and tested in `/Users/jumpybeetroot/Projects/kalico` (`feat/awd-equalizer-and-flatness`). Enable them **one layer at a time** — every block reverts cleanly in 1 line.
+All modules below are already implemented and tested in the sibling Kalico repository (`../kalico`, branch `feat/awd-equalizer-and-flatness`). Enable them **one layer at a time** — every block reverts cleanly in 1 line.
 
 ## 4.1 Phase 2B — Convex High-Damping Asymmetric Smoother (`shaper_defs.py` + `convex_smoother.py`)
 1. **Drop-in runtime presets (zero SciPy required at runtime):**

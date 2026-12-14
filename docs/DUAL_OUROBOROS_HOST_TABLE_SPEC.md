@@ -9,7 +9,7 @@
 
 ## Executive Summary
 
-PrintSim currently models `foc_ff_source: host_table` as a boolean capability gate (`drive_follows_command = True` vs. Kalico's `0.8×` penalty for internal MCU feedforward). To understand what a real **Dual-Ouroboros (4× TMC4671 48 V FOC)** `host_table` stack actually looks like in time-domain motion, current, voltage, belt tension, and closed-loop tracking — before cutting metal or writing MCU firmware — we ran a 13-experiment coupled **25 kHz two-mass belt + TMC4671 closed-loop FOC** simulation on the reference Trident 300 AWD build.
+Prior to PrintSim's time-domain SIL/FIL virtual bench (`src/printsim/sil/`), `evaluate_printer()` modeled `foc_ff_source: host_table` solely as a capability flag (`drive_follows_command = True` vs. Kalico's `0.8×` penalty for internal MCU feedforward). To understand what a real **Dual-Ouroboros (4× TMC4671 48 V FOC)** `host_table` stack actually looks like in time-domain motion, current, voltage, belt tension, and closed-loop tracking — before cutting metal or writing MCU firmware — we ran a 13-experiment coupled **25 kHz two-mass belt + TMC4671 closed-loop FOC** simulation on the **2026-12-02 (`2020` / `9 mm @ 65 N`)** reference Trident 300 AWD snapshot (prior to the 2026-12-03 `extrusion_3030` + `gt2_10mm @ 80 N` update to `docs/dual_ouroboros_reference_spec.yaml`).
 
 Seven headline engineering findings emerged:
 
@@ -23,9 +23,9 @@ Seven headline engineering findings emerged:
 
 ---
 
-## 1. Simulated Machine Baseline (`dual_ouroboros_reference_spec.yaml`)
+## 1. Simulated Machine Baseline (2026-12-02 `2020 / 9 mm @ 65 N` Snapshot of `dual_ouroboros_reference_spec.yaml`)
 
-Extracted directly from `evaluate_printer()` on [dual_ouroboros_reference_spec.yaml](dual_ouroboros_reference_spec.yaml) and PrintDB's verified Ouroboros `ENCSTP` datasheet (`PrintDB/data/components/motors/isik-tech-ouroboros-encstp.yaml`):
+Extracted directly from `evaluate_printer()` on the 2026-12-02 snapshot of [dual_ouroboros_reference_spec.yaml](dual_ouroboros_reference_spec.yaml) (`extrusion_2020`, `gt2_9mm @ 65 N`; subsequently updated on 2026-12-03 to `extrusion_3030` + `gt2_10mm @ 80 N`) and PrintDB's Ouroboros `ENCSTP` record (`PrintDB/data/components/motors/isik-tech-ouroboros-encstp.yaml`):
 
 | Parameter | Value | Notes |
 | :--- | :--- | :--- |
@@ -34,7 +34,7 @@ Extracted directly from `evaluate_printer()` on [dual_ouroboros_reference_spec.y
 | 20T GT2 pulley pitch radius ($r$) | `6.3662 mm` | `40.0 mm/rev` linear travel |
 | Motor rotor inertia ($J_r$, per motor) | `82 g·cm²` (`8.2e-6 kg·m²`) | 4× AWD reflected mass $m_r = 4 J_r / r^2 = \mathbf{809.3\text{ g}}$ |
 | Motor-to-load inertia ratio ($m_r / m_y$) | **`1.13:1`** | Near-ideal 1:1 match (~53% rotor inertia, ~47% belt load torque) |
-| Ouroboros `ENCSTP` electrical | `R = 0.78 Ω`, `L = 1.15 mH`, `2.5 A RMS` (`3.54 A peak`) | $K_{t,\text{rms}} = 0.220\text{ N}\cdot\text{m/A}_{\text{rms}}$, $K_{t,\text{peak}} = 0.1556\text{ N}\cdot\text{m/A}_{\text{peak}}$ |
+| Ouroboros `ENCSTP` electrical | `R = 1.20 Ω`, `L = 1.60 mH` *(datasheet; Dec 2 sweep used pre-datasheet `0.78 Ω / 1.15 mH`)*, `2.5 A RMS` (`3.54 A peak`) | $K_{t,\text{rms}} = 0.220\text{ N}\cdot\text{m/A}_{\text{rms}}$, $K_{t,\text{peak}} = 0.1556\text{ N}\cdot\text{m/A}_{\text{peak}}$ |
 | Supply bus ($V_{\text{bus}}$) | `48.0 V DC` (`44.2 V` usable @ 92% duty) | Dual H-bridge 2-phase stepper drive (Ouroboros TMC4671) |
 | Belt characteristic impedance ($Z_{0,y} = m_y \omega_y$) | **`501 N·s/m`** | Governs impedance-matched FOC damping (§8) |
 

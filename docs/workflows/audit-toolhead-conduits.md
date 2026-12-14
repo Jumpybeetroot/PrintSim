@@ -4,14 +4,14 @@ Use this playbook whenever auditing, adding, or fixing a toolhead's **extruder/b
 
 ---
 
-## 1. Fast Automated 5-Step Procedure (Per Toolhead)
+## 1. Fast Automated 4-Step Procedure (Per Toolhead)
 
 ### Step 1 — Run the Zero-LLM CAD Conduit Audit
 Inspect the toolhead's baked GLB submeshes and catalog datums in Port-0 coordinates first (takes ~2 s, zero guessing):
 
 ```bash
 uv run python scripts/audit_toolhead_conduits.py <toolhead_preset_id> --verbose
-# Or check all 18 toolheads at once:
+# Or check all 24 toolheads at once:
 uv run python scripts/audit_toolhead_conduits.py --all
 ```
 

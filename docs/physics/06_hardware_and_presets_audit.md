@@ -1,6 +1,9 @@
 # 06 — Hardware Construction & Preset Fidelity Audit
 
-**Scope:** `src/printsim/geometry/builder.py`, `src/printsim/schema/printer.py`, `src/printsim/geometry/bom.py`, and all 8 presets in `examples/*.yaml`.
+**Scope:** Historical November 2026 audit of `src/printsim/geometry/builder.py`, `src/printsim/schema/printer.py`, `src/printsim/geometry/bom.py`, and the original 8 presets in `examples/*.yaml` (since expanded to **30** YAML presets; see `src/printsim/presets.py`).
+
+> [!NOTE]
+> **Resolution Status:** Virtually all structural and preset discrepancies documented in this initial audit (Voron 2.4 flying Z-joints & moving gantry, `corner_gussets` bracing replacement, Delta 6-rod parallelogram + `delta_radius_mm`, Bedslinger flexible Z-portal base, GT2-6 `8.3 g/m` belt mass, `preset_id` hydration, realistic bed masses, and VzBot 330 `gantry_on_top_frame` + CAD kits) have since been **implemented and verified** (see [`../PHYSICS_AND_MATH.md`](../PHYSICS_AND_MATH.md) Group C and the VzBot addendum at the bottom of this file). The table below preserves the original pre-fix baseline for historical comparison.
 **Question:** Do the structural models and presets reflect how real 3D printers are actually built?
 **Method:** I read the builder topology for each architecture, ran one inspection script over all 8 presets (geometry, masses, belts, toolheads, steppers, BOM), and ran targeted modal sensitivity checks with `solve_modal_fea`. I compared the results against published build documentation: the Voron docs and Klipper reference configs, the VzBot docs, DoomCube kit listings, and Gates/Misumi belt data. This audit is read-only; no source files were changed.
 

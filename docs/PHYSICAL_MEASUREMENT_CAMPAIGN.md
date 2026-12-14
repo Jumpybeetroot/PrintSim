@@ -119,7 +119,7 @@ Separate magnitude-only PSDs cannot recover relative nozzle-to-bed motion becaus
 - **Delta:** Document effector mass, arm length, rod mass, and tower radius. Run 3× sweeps at **two XY positions** at a fixed, documented Z height:
   1. Bed center `(0, 0)`
   2. Off-center edge (`r = 0.75 * R_bed`, both toward a tower and between two towers)
-- **Feet / Bench Isolation A/B Swap (Currently Unmeasured Gap):** No controlled same-machine ADXL frequency + damping-ratio sweep across feet (`rigid_bolted` vs `rubber_feet` vs `hula_feet` / `sorbothane_50d` vs `paver_on_foam` vs `suspended_lines`) exists yet in public datasets or the Monolith/Voron Discord archive (current evidence consists of CNC Kitchen's Prusa MK2 SPL-only noise series and qualitative zero-IS-shift reports on heavy CoreXY Tridents). To calibrate coupled mount-mode damping directly:
+- **Feet / Bench Isolation A/B Swap (Currently Unmeasured Gap):** No pure single-factor controlled same-machine ADXL frequency + damping-ratio sweep across the catalog feet (`rigid_bolted` vs `rubber_feet` vs `hula_feet` / `sorbothane_50d` vs `paver_on_foam` vs `suspended_lines`) exists yet in public datasets or the Monolith/Voron Discord archive (current evidence consists of CNC Kitchen's Prusa MK2 SPL-only noise series, qualitative zero-IS-shift reports on heavy CoreXY Tridents, and `zruncho`'s M0 2WD Simpla-feet test which also switched to FOC; see `docs/monolith_discord_benchmarks.md`). To calibrate coupled mount-mode damping directly:
   1. Keep machine hardware, belt tension, bed position, and supporting bench surface identical; record bench construction and total printer mass.
   2. Run 3× X and 3× Y raw `TEST_RESONANCES` CSV sweeps (down to `5 Hz`) in `A -> B -> A'` order: e.g. `rubber_feet` → `hula_feet` / `sorbothane_50d` → `paver_on_foam` → `rigid_bolted` (clamped to bench) → `rubber_feet`.
   3. Prefer both a light bedslinger (`f_drive ~ 40–50 Hz`, where coupled mount damping `Δζ` is largest) and a stiff CoreXY (`f_drive ~ 80–120 Hz`, where mount modes should stay decoupled while ADXL mount peaks remain visible below 25 Hz).
@@ -160,11 +160,11 @@ Alongside peak-frequency MAPE and shaper-recommendation match, score ADXL and mo
 
 | Metric | Implementation | Proposed Campaign Target |
 | :--- | :--- | :--- |
-| **Peak frequency error** | `adxl_calibration.py` (`peak_error_pct`) | `<= 3%` at center; `<= 5%` at corners & detuned-belt state |
-| **Broadband Spectral FRAC** | `adxl_calibration.compute_spectral_frac()` (`spectral_frac`, `spectral_band_nrmse`) | `FRAC >= 0.85` over active resonance band (25–120 Hz) on amplitude spectrum $\sqrt{\text{PSD}}$ |
-| **Modal Collinearity & Per-DOF Fit (MAC + MAF)** | `signoff.compute_shared_node_maf()` (`mac`, `maf_max_dof_residual`, `maf_worst_dof`) | Diagonal `MAC >= 0.90`, off-diagonal `< 0.20`, low localized `maf_max_dof_residual` |
-| **Global Interaction Sensitivity (PCE Sobol)** | `pce_sensitivity.run_pce_global_sensitivity()` (`printsim signoff --pce-sensitivity`) | `Q^2_LOO >= 0.90` on sparse Legendre PCE; freeze inputs with $S_{Ti} < 0.02$ before inverse fitting |
-| **Static Skew & Belt Pluck** | `gantry_racking.compute_static_gantry_skew()` & `belt_drive_sim.py` (`enable_yaw=True`) | Plucked frequency within `+/- 2 Hz`; 100 mm diagonal skew `|AC - BD|` within `+/- 0.05 mm` |
+| **Peak frequency error** | `fea/adxl_calibration.py` (`peak_error_pct`) | `<= 3%` at center; `<= 5%` at corners & detuned-belt state |
+| **Broadband Spectral FRAC** | `fea/adxl_calibration.py::compute_spectral_frac()` (`spectral_frac`, `spectral_band_nrmse`) | `FRAC >= 0.85` over active resonance band (25–120 Hz) on amplitude spectrum $\sqrt{\text{PSD}}$ |
+| **Modal Collinearity & Per-DOF Fit (MAC + MAF)** | `engine/signoff.py::compute_shared_node_maf()` (`mac`, `maf_max_dof_residual`, `maf_worst_dof`) | Diagonal `MAC >= 0.90`, off-diagonal `< 0.20`, low localized `maf_max_dof_residual` |
+| **Global Interaction Sensitivity (PCE Sobol)** | `engine/pce_sensitivity.py::run_pce_global_sensitivity()` (`printsim signoff --pce-sensitivity`) | `Q^2_LOO >= 0.90` on sparse Legendre PCE; freeze inputs with $S_{Ti} < 0.02$ before inverse fitting |
+| **Static Skew & Belt Pluck** | `fea/gantry_racking.py::compute_static_gantry_skew()` & `fea/belt_drive_sim.py` (`enable_yaw=True`) | Plucked frequency within `+/- 2 Hz`; 100 mm diagonal skew `|AC - BD|` within `+/- 0.05 mm` |
 
 ---
 

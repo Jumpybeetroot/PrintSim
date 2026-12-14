@@ -8,7 +8,7 @@
 
 ## 1. Reference Target Machine (Live Studio Spec Snapshot)
 
-**Reference spec: [`docs/dual_ouroboros_reference_spec.yaml`](dual_ouroboros_reference_spec.yaml)** (`Siboor Voron Trident June CNC AWD (300)`, pulled from the live Studio on 2026-12-02 19:56 UTC). It differs a lot from the checked-in `examples/siboor_voron_trident_awd_300.yaml`. Every §1, §4 and §7 number was re-run from this file with `evaluate_printer` at bed centre on 2026-12-02, again after PrintSim's bed-spread default moved to ±5% (§4 Bed-Spread Sensitivity), and reproduces exactly; `uv run printsim evaluate docs/dual_ouroboros_reference_spec.yaml` shows the §1 baseline. (Studio's own panel evaluates slightly differently, e.g. a 73.2 Hz fundamental and 172.37 Hz X.)
+**Reference spec: [`docs/dual_ouroboros_reference_spec.yaml`](dual_ouroboros_reference_spec.yaml)** (`Siboor Voron Trident June CNC AWD (300)`). **Snapshot note:** Sections 1, 4, 7, and 8 below were simulated on the **2026-12-02 pre-reinforcement snapshot** of that file (`extrusion_2020` frame, `gt2_9mm` belts @ `65 N`); on 2026-12-03 `docs/dual_ouroboros_reference_spec.yaml` was updated to the reinforced `extrusion_3030` + `gt2_10mm` @ `80 N` build recommended in §8.3. Every §1, §4 and §7 number below reflects the 2026-12-02 snapshot (`2020` / `9 mm @ 65 N`), re-run after PrintSim's bed-spread default moved to ±5% (§4 Bed-Spread Sensitivity). (Studio's own panel evaluated slightly differently, e.g. a 73.2 Hz fundamental and 172.37 Hz X.)
 
 | Subsystem | Configuration |
 | :--- | :--- |

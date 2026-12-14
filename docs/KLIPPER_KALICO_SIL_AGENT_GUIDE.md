@@ -4,7 +4,7 @@
 
 - Real `klippy.py` batch-mode host replay (`limited_corexy`, `input_shaper`, `printer.cfg`, multi-MCU, decoded binary `msgproto` wire packets) **and** live closed-loop multi-MCU **Virtual MCU** (`src/printsim/sil/virtual_mcu.py`, `virtual_peripherals.py`) over Unix domain sockets (`G28`, `QGL`, `PROBE`, `BED_MESH_CALIBRATE`, `PID`/`ControlMPC` + `power_law` PA + `[cpap_lookahead]` + thermal runaway, `ADXL345`/`SHAPER_CALIBRATE`/`BELT_RING_TRIM_SAMPLE`, TMC2209 UART & sensorless homing, 3-MCU Dual-Ouroboros TMC4671 AWD + `ff_source: host_table` + `awd_commission`, and hybrid live `klippy.py` ↔ compiled C-core `kalico.elf` via `c_core_mcus`)
 - Real compiled **MCU C-core FIL** (`kalico/src/simulator/` + `src/printsim/sil/mcu_c_fil.py`) running authentic Klipper/Kalico `stepcompress` / `sched.c` / `stepper.c` / `trsync.c` C firmware in-the-loop
-- 3D multiphysics plant & multi-firmware adapters (`src/printsim/sil/plant_3d.py`, `firmware_adapter.py`) for cross-firmware A/B comparison (Kalico, Klipper, Marlin, RepRapFirmware)
+- 3D multiphysics plant & multi-firmware adapters (`src/printsim/sil/plant_3d.py`, `firmware_adapter.py`) for cross-firmware A/B comparison (Kalico, Klipper, Serval, Marlin, RepRapFirmware)
 - 3D Virtual Print metrology & deterministic time-travel **Replay Bundles** (`src/printsim/sil/virtual_print_3d.py`, `replay_bundle.py`)
 - Real host-compiled Kalico/Klipper C `chelper` (`integrate.c`, `trapq.c`, `kin_shaper.c`, `kin_extruder.c`)
 - Real closed-loop `ControlMPC` (`klippy/extras/control_mpc.py`)
@@ -232,9 +232,11 @@ Add this to your agent's MCP config (**Antigravity**, **Claude Code / Desktop**,
 | :--- | :--- |
 | `run_kalico_sil` | Runs PrintSim's 13-scenario SIL/FIL virtual bench (plus optional `advanced=true`, custom `printer_cfg_text`, and custom `gcode_text`) against your local Kalico checkout and returns structured pass/fail JSON. |
 | `run_virtual_printer_session` | Boots a live closed-loop Virtual MCU (`klippy.py` over UDS) against PrintSim's 3D plant (`G28`, `QGL`, `BED_MESH_CALIBRATE`, `PID`/`ControlMPC`, `SHAPER_CALIBRATE`, TMC2209 UART/sensorless homing; CLI `printsim virtual-printer`). |
-| `compare_firmwares_sil` | Runs side-by-side multi-firmware SIL A/B comparisons (Kalico, Klipper, Marlin, RepRapFirmware) on the shared 3D plant, including live binary `klippy.py` mode (`use_live_binary=true`, `enable_postprocess=true`, `kalico_repo`; CLI `printsim sil-compare-fw --live-binary`). |
-| `run_virtual_print_metrology` | Generates a calibration coupon using `spec_path` or `spec_yaml`. Select `pa_mode` (linear, recipr or none), `use_live_klippy` and `plant_mode`. Use `export_stl_path` or `export_ply_path` for mesh output. |
+| `compare_firmwares_sil` | Runs side-by-side multi-firmware SIL A/B comparisons (Kalico, Klipper, Serval, Marlin, RepRapFirmware) on the shared 3D plant, including live binary `klippy.py` mode (`use_live_binary=true`, `enable_postprocess=true`, `kalico_repo`; CLI `printsim sil-compare-fw --live-binary`). |
+| `run_virtual_print_metrology` | Generates a calibration coupon using `spec_path` or `spec_yaml`. Select `pa_mode` (`recipr`, `power_law`, `linear`, or `none`; `power_law` requires `use_live_klippy=true` and is CLI/MCP-only — `POST /api/sil/virtual-print` currently accepts `recipr`, `linear`, or `none`), `use_live_klippy`, and `plant_mode`. Use `export_stl_path` or `export_ply_path` for mesh output. |
 | `inspect_sil_replay_bundle` | Loads and inspects a recorded SIL Replay Bundle for deterministic time-travel debugging and Studio playback (CLI `printsim sil-replay`). |
+| `export_kalico_state_shape` | Exports a 3D FEA-derived Kalico state- & shape-aware `printer.cfg` block (`[input_shaper]`, `[belt_frequency_map]`, `[shape_aware_shaping]`, `[gcode_arcs]`; CLI `printsim export-kalico`, `POST /api/export-kalico`). |
+| `evaluate_serval_trajectory` / `compare_serval_trajectories` | Evaluates or A/B-compares Serval / planner-agnostic trajectories on coupled 2D stepper/FOC plants (CLI `printsim sil-serval`, `POST /api/sil/serval`; see [Serval Guide](SERVAL_SIL_DEV_GUIDE.md)). |
 | `check_kalico_fine_detail` | Scores input smoothers on Kalico's 5 fine-detail torture features (`square 20 mm`, `45°`, `notch 1 mm`, `staircase 0.5 mm`, `circle r 1.5 mm`). |
 | `evaluate_printer_yaml` | Full 3D FEA + modal + belt + thermal + shaper evaluation on any printer YAML spec (`examples/*.yaml` or custom). |
 | `calibrate_adxl_csv` | Parses real Klipper `resonances_x/y.csv` logs and fits belt pretension & joint compliance so PrintSim matches your physical printer. |
@@ -294,9 +296,13 @@ Swap `docs/dual_ouroboros_reference_spec.yaml` for any preset in `examples/` (e.
 
 ## 5. GitHub Actions CI Integration
 
-Two ready-to-run workflows live in `.github/workflows/`:
-- **[`.github/workflows/sil-bench.yml`](../.github/workflows/sil-bench.yml)** — `workflow_dispatch` with an optional `kalico_ref` input to run PrintSim's full SIL test suite against any Kalico branch or PR.
+Four ready-to-run SIL/firmware workflows live in `.github/workflows/`:
+- **[`.github/workflows/sil-bench.yml`](../.github/workflows/sil-bench.yml)** — `workflow_dispatch` with optional `kalico_repo` and `kalico_ref` inputs to run PrintSim's full SIL test suite against any Kalico repository, branch, or PR.
 - **[`.github/workflows/stm32-firmware-check.yml`](../.github/workflows/stm32-firmware-check.yml)** — installs `gcc-arm-none-eabi` on Ubuntu and cross-compiles Kalico's real STM32H723 (`CONFIG_MACH_STM32H7=y`) `tmc4671_sync.o`, reporting exact ARM Cortex-M7 flash/SRAM usage via `arm-none-eabi-size`.
+- **[`.github/workflows/serval-sil-bench.yml`](../.github/workflows/serval-sil-bench.yml)** — runs automatically on SIL PRs and via `workflow_dispatch` to execute the 9 Serval/SIL test suites and upload an HTML/SVG smoke report.
+- **[`.github/workflows/paired-sil.yml`](../.github/workflows/paired-sil.yml)** — manual `workflow_dispatch` workflow for reproducible paired `firmware-lab` campaigns against a pinned Kalico revision.
+
+*(HTTP endpoints for local Studio / automation: `POST /api/sil/run`, `/api/sil/serval`, `/api/sil/virtual-printer`, `/api/sil/compare-firmwares`, `/api/sil/virtual-print`, `/api/sil/replay-diff`, and `/api/export-kalico`; see [`AI_AGENT_INTEGRATION.md`](AI_AGENT_INTEGRATION.md#4-http-rest-api-fastapi-server).)*
 
 ---
 

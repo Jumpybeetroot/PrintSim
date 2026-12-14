@@ -1,7 +1,8 @@
 # PrintSim Physics Reference & Audit: 3D Solid Continuum FEM, Craig-Bampton CMS, and SIMP Topology Optimization
 
-> **Scope**: `src/printsim/fea/solid_fem.py`, `src/printsim/fea/tet_fem.py` (with `_gmsh_worker.py`), `src/printsim/fea/superelement.py`, `src/printsim/fea/topology.py`, and `src/printsim/fea/bracket_designer.py`.
+> **Scope**: `src/printsim/fea/solid_fem.py`, `src/printsim/fea/tet_fem.py` (with `_gmsh_worker.py`), `src/printsim/fea/tet10.py` (body-fitted quadratic tetrahedra for thin-walled bolted parts), `src/printsim/fea/superelement.py`, `src/printsim/fea/topology.py`, and `src/printsim/fea/bracket_designer.py`.
 > **Units**: Strict SI internally (`m`, `kg`, `s`, `N`, `Pa`, `J`, `rad/s`); explicit suffixed units at API/DSL boundaries (`_mm`, `_g`, `_um`, `_mpa`, `_hz`, `_mj`, `_n_per_mm`).
+> **Audit Resolution Note:** All critical and moderate findings in the November 2026 audit table at the end of this chapter (rectangular brick Hex8 `(hx, hy, hz)`, `MaterialSpec.e3_ratio` anisotropy, SIMP `_oc_update` continuation, and CMS regularization) have since been **fixed and locked down by tests** (see [`../PHYSICS_AND_MATH.md`](../PHYSICS_AND_MATH.md) Group B).
 
 ---
 

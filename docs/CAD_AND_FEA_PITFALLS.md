@@ -377,7 +377,7 @@ Things this turned up that no check covers yet:
 - **Recommended max accel jumps when the shaper family changes.** ZV allows about 25 % more acceleration than MZV at the same frequency, so a small input change that flips the recommendation moves the number by that much while the frequencies barely move. Two tests that compared accel across a flip now compare within one family.
 - **The modal structural frequency is good to about ±2 %.** On the Monolith it moves non-monotonically with panel thickness (213.3 / 216.1 / 214.3 / 212.9 Hz at 1.5 / 2 / 4 / 5 mm) while static stiffness and the effective shaper frequency rise strictly. Same point-compliance definition as §3D.
 
-Benchmark effect of the waiver fixes alone: overall MAPE 8.46 → 8.47 %, tier-1 7.65 % unchanged, sweeps 19/19 at 3.29 %. With the EVA 3 CoG correction on top: 8.63 %, tier-1 7.67 %, sweeps 19/19 at 3.22 %.
+Benchmark effect of the waiver fixes alone (historical Nov 2026 snapshot): overall MAPE 8.46 → 8.47 %, tier-1 7.65 % unchanged, sweeps 19/19 at 3.29 %. With the EVA 3 CoG correction on top: 8.63 %, tier-1 7.67 %, sweeps 19/19 at 3.22 %. *(Current `shaper_baseline.json`: 97 configs / 173 axes, `7.44%` overall MAPE, `50/50` sweeps; current baked hardware library: `340` assets — `298` CMS superelements + `42` visual-only GLBs, including `22` toolheads [`11` explicit bolted-joint, `4` fused print-structure], `17` hotends, and `7` `experimental: true` unbuilt SLM/Apex F1 generative XY-joint & unibody options flagged `HIGHLY EXPERIMENTAL` in Studio and diagnostics.)*
 
 ### What These Do Not Catch
 A wrong but plausible constant passes every invariant. Only the measured-machine benchmark (`printsim shaper-benchmark --compare`) catches that.

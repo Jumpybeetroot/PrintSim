@@ -1,8 +1,11 @@
 # Studio UI Overhaul (November 2026)
 
+> [!NOTE]
+> **Historical Record (Updated December 2026):** This document records the November 2026 visual-system overhaul. Several items below have since evolved: `styles.css` was split into `web/src/styles.css` + 11 ordered partials under `web/src/styles/`; `--teal` / `--teal-text` / `--teal-rgb` were restored for secondary data series; inline `style={{}}` blocks dropped from `395` to `337`; accessible dialog focus trapping and focus return were added to drawers and modals (`BaselineCompareDrawer`, `BaseMachineModal`, `KalicoExportModal`, `KlipperImportModal`, `UpgradeDialog`); and keyboard-navigable chart text/table summaries were added in `web/src/utils/chartA11y.ts`. See [`STUDIO_STYLE_GUIDE.md`](STUDIO_STYLE_GUIDE.md) for the current live rules.
+
 A record of the review and five passes that brought the web studio (`web/`) onto one visual
 system. The rules that came out of it are in [`STUDIO_STYLE_GUIDE.md`](STUDIO_STYLE_GUIDE.md);
-this file explains what changed and why, and what is still open.
+this file explains what changed and why, and what was still open at completion.
 
 ## Why
 
@@ -102,15 +105,14 @@ Bugs fixed in this pass:
   regardless of severity; in fact they were classified by keyword and the reference preset simply
   had four warnings. The pass improved presentation, not classification.
 
-## Still open
+## Still open (as of November 2026)
 
-- **Inline styles in components** (395 blocks) still carry their own colours and bypass the
-  tokens. The check caps the count; reducing it is future work.
+- **Inline styles in components** (`395` blocks in Nov 2026; reduced to `337` as of Dec 2026) still carry their own colours and bypass the tokens. The check caps the count; reducing it further is ongoing work.
 - **Diagnostic severity is a keyword match** on solver text. A reliable version needs a
   `severity` field from the backend.
 - **Explanations on non-interactive text** are reachable by hover and tap but not by keyboard.
-- **Drawers and the Pareto modal** have not been checked for focus trapping or focus return.
-- **Charts** have short descriptions at best; their data is not available as text.
+- **Drawers and modals** *(partially addressed in Dec 2026: `BaselineCompareDrawer`, `BaseMachineModal`, `KalicoExportModal`, `KlipperImportModal`, and `UpgradeDialog` now implement `focusDialogOnOpen`, `trapDialogTabKey`, and `restoreFocusSafely`; `ParetoModal` remains to be audited).*
+- **Charts** *(addressed in Dec 2026 via `web/src/utils/chartA11y.ts` and `BaselineCompareDrawer.tsx` salient-point text/table summaries).*
 - **No screen-reader run** was done; names, roles and states were checked in the DOM only.
 - **Not re-opened after the later passes:** the ADXL calibration panel, the Pareto modal and the
   Compare drawer. They share the pill and container rules, so they changed too.

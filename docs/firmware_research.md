@@ -140,7 +140,7 @@ For a four-window pressure continuity check use `layered.gcode` from the same di
 
 Preview lowered tracking RMS in all 384 comparisons. Its 142 misses comprised 101 peak contour, 39 contour RMS and two print costs. The worst peak contour increase was 16.70 µm on the early rising reversal. All 740 overlapping stock and rapid-withdrawal motion traces reproduced exactly, including the earlier nominal and shaped extrusion columns wherever present. On the 336 previously tested conditions, preview with pressure timing cleared 60 of the 61 misses shared by the two previous observers. The falling midpoint arc pair still missed peak contour. Against the previous rapid-withdrawal and shaped-E comparison it introduced 124 new misses. The 48 randomized conditions are separate.
 
-Across 144 full-range transitions, rapid, variable, planned, preview and combined were stable immediately before the change and regained stability in motion on 117, 115, 113, 118 and 112 runs respectively. On the 112 common successes their median setting times were 56, 64, 67, 56 and 68 ms. No alternative triggered rapid withdrawal on a fixed load. In 120 separate partial-load replays, variable withdrawal reduced rapid returns from eight to two per 16 changes. Median settling rose from 43 to 52.5 ms. The motion gate alone produced no further gain there.
+Across 144 full-range transitions, rapid, variable, planned, preview and combined were stable immediately before the change and regained stability in motion on 117, 115, 113, 118 and 112 runs respectively. On the 112 common successes their median settling times were 56, 64, 67, 56 and 68 ms. No alternative triggered rapid withdrawal on a fixed load. In 120 separate partial-load replays, variable withdrawal reduced rapid returns from eight to two per 16 changes. Median settling rose from 43 to 52.5 ms. The motion gate alone produced no further gain there.
 
 Pressure timing reduced the modeled print cost against shaped E on 144 of 160 validation traces per design. On rapid withdrawal the mean reduction was 0.0674 percentage points. All 16 increases came from the switchback print. Peak flow rose on 112 traces by up to 0.01834 mm³/s with no increase in excess volume. On the separate 96-replay layered repeat, continuous material cost went from 43.114% for stock to 42.568% for rapid withdrawal with pressure timing. This narrower comparison cleared its simulation criteria.
 
@@ -181,7 +181,7 @@ done
 | --- | ---: | ---: |
 | Stable immediately before and again during motion | 107/144 | 117/144 |
 | Median first board offset change, 107 common successes | 39 ms | 36 ms |
-| Median stable table setting, same 107 | 78 ms | 56 ms |
+| Median stable table settling, same 107 | 78 ms | 56 ms |
 | Mean RMS tracking error over all 144 changes | 23.899 µm | 23.855 µm |
 | Mean RMS tracking error over the 12 new path changes | 19.615 µm | 19.576 µm |
 | Missed validation limits against stock | 68 | 62 |

@@ -114,7 +114,7 @@ Raw CSVs stay local in `data/touchstones/adxl_csvs/` (untracked).
 
 CI runs `printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3 --require-complete`. A regression is a rise of more than 0.3 percentage points in any matched mean absolute percentage error (all axes, retrospective validation axes, gold axes overall and separately for X and Y, uncapped gold fits, or damping). Every previously correct sweep must retain its direction. A new success cannot cancel a lost one. Damping is matched by observation, axis, estimator and measured ratio. The gate requires both gold axes and nonempty cohorts. It rejects added, changed or missing targets and changes in printer identity or cohort. For exploratory subsets, omit `--require-complete` and compare against a matching subset.
 
-The two reference reports use the **pre-change solver at `ff8fe6f`** for the original 91 configurations and the six new retrospective configurations. For the two newly documented nozzle positions, the reference driver passes `position_ref=nozzle` to that solver. The full report covers 173 axes, 30 gold axes, 148 uncapped gold fits, 90 damping observations and 50 comparisons. The December 1 snapshot had 84 matching frequency axes, 20 matching comparisons and no matching gold measurements. Before this change, the 27 comparable historical damping observations had already moved from 28.43% to 29.93% error, dominated by the Formbot nozzle X measurement. The previous CLI did not gate damping. The expanded reference records the starting point for the new damping check.
+The two reference reports (`data/touchstones/shaper_baseline.json` with 97 configs / 173 axes, and `data/touchstones/shaper_baseline_corexy.json` with 90 configs / 160 axes) use the **pre-change solver at `ff8fe6f`** for the original 91 configurations and the six new retrospective configurations. For the two newly documented nozzle positions, the reference driver passes `position_ref=nozzle` to that solver. The full report covers 173 axes, 30 gold axes, 148 uncapped gold fits, 90 damping observations and 50 comparisons. The December 1 snapshot had 84 matching frequency axes, 20 matching comparisons and no matching gold measurements. Before this change, the 27 comparable historical damping observations had already moved from 28.43% to 29.93% error, dominated by the Formbot nozzle X measurement. The previous CLI did not gate damping. The expanded reference records the starting point for the new damping check.
 
 Keep the reference separate from candidate output. To add evidence, review its source, identity, observable, probe coordinates and assumptions. Run the accepted parent solver on those observations, review the paired differences, then add the reviewed predictions to both applicable references. Keep prior observations unchanged unless independently corrected. Do not generate a passing reference from the solver under test. The independent uncertainty calibration lives in `src/printsim/engine/shaper_calibration.json`.
 
@@ -128,7 +128,7 @@ Copy this into a message:
 >
 > 1. The shaper graph images for X and Y, or the console text from `SHAPER_CALIBRATE`
 >    (every "Fitted shaper ..." and, on Kalico, "Fitted smoother ..." line, and the "Recommended ..."
-   line). The raw
+>    line). The raw
 >    `calibration_data_*.csv` / `resonances_*.csv` files are even better if you still have them.
 > 2. Klipper or Kalico, and the date of the run (the version string from Mainsail/Fluidd's
 >    machine page if you have it).

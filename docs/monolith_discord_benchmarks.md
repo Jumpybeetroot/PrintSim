@@ -44,7 +44,7 @@ Read-only community test data compiled from the **Monolith** Discord server (`#p
 | **Stas_Robotmaker** (HM350) | 3030 350³ | 2WD, 9 mm @ 190 Hz | Laser-cut gantry | MZV (~27k) | `smooth_zv` (~9k) |
 | **Beattune** | Stiff CoreXY | AWD, 9–10 mm (217–285 Hz) | Kalico >150 Hz scan | Raw **~136 Hz** (46k) | Raw **~83 Hz** |
 | **CloakedWayne** (300mm) | Stiff 300mm | AWD, 10 mm | Monolith testbed | MZV @ **175 Hz** | ZV @ **115 Hz** |
-| **dderg** (VT 300 AWD) | 4040 Trident 300 | AWD, 12 mm, 48V 5160Plus | K3Z SLM milled gantry | `smooth_mzv` @ **186 Hz** (50k) | `smooth_zv` @ **122 Hz** (50k) |
+| **dderg** (VT 300 AWD) | 4040 Trident 300 | AWD, 12 mm, 48V 5160Plus | K3Z SLM milled gantry | `smooth_mzv` @ **186 Hz** (50k) | `smooth_zv` @ **122 Hz** (50k; logged as `ZV` in `shaper_benchmarks.yaml`) |
 | **Nef / zyglotop** (VT 250 AWD, 2026-08-17) | 2020 Trident 250 | AWD, 9–10 mm @ 225 Hz, Excit3d Max 48 V @ 3.0 A | Sheet-metal AWD joints, 2020 X-beam + Airtac 12 mm, Sphinx + CHC XL, ADXL on Beacon | MZV @ **129.4 Hz** (49.1k) | MZV @ **87.8 Hz** (22.5k), 2nd peak 125.5 Hz |
 
 **Key Calibration Rule of Thumb:** Across real CoreXY builds, **X resonance is consistently ~1.4×–1.6× higher than Y resonance** (toolhead-only mass vs full X-beam + rail + carriage mass), and **side structural panels (4–5 mm Al 5052 or 3 mm steel)** provide ~+16–19% real-world IS frequency gain.
@@ -115,7 +115,7 @@ Source: 195 public development updates (`Mar 2025 – Nov 2026`, `CloakedWayne`,
   - Matched `750 g` 300 mm comparison: **Fixed gantry (`2040` Y)** vs. **Flying gantry (`2020` Y + `2 mm` SS backers + double SLM Z-joints)** achieved identical IS frequencies within run-to-run variance (`~37–41k` MZV baseline).
   - `Cra-Z` (`2+2+2` double-wishbone `GE5C` gravity-preloaded) kinematic Z suspension drop-in for 3-screw Trident & 4-belt fixed V2.
 
-## 7. BFE (Big Fucking Extruder) — Dual-NEMA17 Dual-LGX/HGX Bowden Extruder
+## 8. BFE (Big Fucking Extruder) — Dual-NEMA17 Dual-LGX/HGX Bowden Extruder
 Source: `#user-projects` thread **`BFE (Big Fucking Extruder)`** (`1567989441379700766`, 139 messages, `2026-11-05` to `2026-11-25`, OP `Microwave` / `micreathonn`; pinned GitHub repo [`github.com/micreathonn/BFE`](https://github.com/micreathonn/BFE), PrintDB ID `components/extruders/microwaved-bfe`):
 
 - **Architecture & CAD Geometry (`CAD/BFEV1.STEP`, 66 solids):**
@@ -134,7 +134,7 @@ Source: `#user-projects` thread **`BFE (Big Fucking Extruder)`** (`1567989441379
     - Functional parts (PET-GF PSU enclosures): `500 mm/s`, `30,000 mm/s²` everything.
   - **Mounting & Routing Guidance:** Mount **top center** on panel/frame (5 mm steel panel alone easily supports BFE without extra extrusions), angled backwards or forwards to ease PTFE bend radius. Stock Trident `~80 mm` headroom above gantry works, though **`+50 mm` extra top clearance (`~130 mm` total)** is ideal for Bowden bend radius. Keep Bowden tube as short as possible (critical for PA); CPAP hose length is less sensitive and can be routed cleanly alongside.
 
-## 8. CW's Fixed Gantry Conversion (`MONOLITH 300`) & Simpla Isolation Feet
+## 9. CW's Fixed Gantry Conversion (`MONOLITH 300`) & Simpla Isolation Feet
 Source: `#members-projects` thread **`CW's Fixed Gantry Conversion`** (`1564391176369606726`, 184 messages, `2026-10-26` to `2026-11-24`, OP `CloakedWayne`, plus `zruncho` M0 foot tests; preset [`examples/cw_fixed_gantry_300.yaml`](../examples/cw_fixed_gantry_300.yaml), PrintDB `assemblies/printers/monolith-cw-fixed-gantry-300`):
 
 - **Machine Architecture (`MONOLITH 300` — *Road to 50k* Testbed):**
@@ -149,7 +149,7 @@ Source: `#members-projects` thread **`CW's Fixed Gantry Conversion`** (`15643911
     - `2025-10-04` M0 AWD (`4× 2504 @ 2.5 A`, old gantry): **X `MZV 185.2 Hz` (`≤101.0k`)**; **Y `MZV 132.0 Hz` (`≤51.3k`)**.
     - `2026-11-23` M0 2WD (`FOC + Simpla feet`): tall/top-heavy M0 exhibited coupled frame-rocking split mode on Y (`~86 Hz` + `~235 Hz`, `MZV 62.6 Hz ≤11.5k` / `3HUMP_EI 174.6 Hz ≤22.3k`) while X shifted up (`ZV 243.4 Hz` / `MZV 253.0 Hz ≤188.6k`), confirming that low-lateral-stiffness isolation feet can couple with tall, top-heavy printers (`Sayomi` saw zero IS shift on a wider Trident).
 
-## 9. Silverback (`V2.7611`) 300 Doomolith AWD & Fabreeko/ULS Lightweight MGN12H Controlled A/B Swap
+## 10. Silverback (`V2.7611`) 300 Doomolith AWD & Fabreeko/ULS Lightweight MGN12H Controlled A/B Swap
 Source: `#monolith-builds` thread **`Silverback (V2.7611) 300 - Doomolith AWD 9mm Build`** (`1444167462643044372`, 2,212 messages, `2025-11-29` to `2026-11-23`, OP `komikaze`; capture `data/touchstones/discord_captures/20261206_silverback_doomolith_awd_and_uls_rail_ab.json`, preset [`examples/silverback_v24_300_doomolith_awd.yaml`](../examples/silverback_v24_300_doomolith_awd.yaml), PrintDB `assemblies/printers/silverback-v24-300-doomolith-awd`):
 
 - **Scale-Weighed 350 mm MGN12H X-Rails (`2026-03-20` & `2026-03-31`, msgs `1484385429724725388` & `1488377514685628466`):**
@@ -162,4 +162,4 @@ Source: `#monolith-builds` thread **`Silverback (V2.7611) 300 - Doomolith AWD 9m
 - **Silverback Pre-Conversion Baseline (`2025-11-28`, msg `1444171076383932507`, Shake&Tune v5.1.1 SWEEPING ApH 60.0):**
   - Voron 2.4 300 2WD with CNC A/B mounts & XY joints, ChaoticLabs hollow CF tube X-beam, 6 mm Gates belts, A4T + WWG2 + Dragon Ace + Beacon Rev H + Nitehawk-36 (owner caveats out-of-square 2020 frame & CF-tube Y artifacts): **X `MZV 61.0 Hz`** (`10,890 mm/s²`, $\omega_0$ `61.6 Hz`, $\zeta$ `0.066`), **Y `ZV 43.8 Hz`** (`7,410 mm/s²`, $\omega_0$ `43.8 Hz`, $\zeta$ `0.065` + ~99 Hz secondary peak forcing `2HUMP_EI 65.8 Hz` / `4,730 mm/s²`).
 - **Silverback Doomolith AWD 9 mm Target Build (WIP — gantry installed `2026-11-11`, shaper graphs pending):**
-  - **Fabreeko Badger Box 4040 DoomCube** frame + **0.188" (4.76 mm) Xometry powder-coated 5052 Al structural side panels** + melamine foam insulation, **Monolith CNC AWD 9 mm** gantry + CNC Z joints, **4× OMC `17HS19-2504S-H-V1` (S55)** @ 48 V external TMC5160 Plus, **Carbonara** CF X-beam + **ULS Lightweight MGN12H 350 mm** X-rail (`206 g`), **9 mm** closed-loop Gates EPDM belts, dual-carriage BST MGN9 Z rails, top-mounted electronics + upper Z drives. PrintSim projects **X `146.8 Hz` MZV / Y `99.0 Hz` MZV (`31,500 mm/s²`)**.
+  - **Fabreeko Badger Box 4040 DoomCube** frame + **0.188" (4.76 mm) Xometry powder-coated 5052 Al structural side panels** + melamine foam insulation, **Monolith CNC AWD 9 mm** gantry + CNC Z joints, **4× OMC `17HS19-2504S-H-V1` (S55)** @ 48 V external TMC5160 Plus, **Carbonara** CF X-beam + **ULS Lightweight MGN12H 350 mm** X-rail (`206 g`), **9 mm** closed-loop Gates EPDM belts, dual-carriage BST MGN9 Z rails, top-mounted electronics + upper Z drives. PrintSim projects **effective X `146.8 Hz` / Y `99.0 Hz`** (**MZV `152.5 Hz` / `103.2 Hz`**, `31,400 mm/s²`).

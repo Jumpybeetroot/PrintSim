@@ -17,9 +17,12 @@ For a compliant support the bed work point follows the bed reference node by tra
 
 ## Executive Summary
 
+> [!NOTE]
+> **Resolution Status:** All 5 critical bugs and 8 moderate issues catalogued in the November 2026 audit below have since been **fixed and locked down by regression tests** (see [`../PHYSICS_AND_MATH.md`](../PHYSICS_AND_MATH.md) Groups A–C). The original findings are retained below as derivation and regression context.
+
 The core finite element kernels (`beam3d.py` 12×12 stiffness/mass matrices, `shell_mitc4.py` Bathe-Dvorkin covariant shear tying & Mindlin-Reissner bending operators, and `fastener_spring_matrices` eccentric CBUSH transformation) are mathematically sound and match closed-form analytical solutions (Euler-Bernoulli beam theory, distorted-quad membrane/bending patch tests, Timoshenko/Leissa plate theory) to machine precision or discretization accuracy.
 
-However, this first-principles audit uncovered **5 `CRITICAL BUG`s** and **8 `MODERATE ISSUE`s** affecting rigid-body frame invariance, CoreXY belt-preload equilibrium, bedslinger Y-acceleration physics, heated-bed thermal curvature sign/magnitude, and eccentric spring coupling:
+However, this first-principles audit uncovered **5 `CRITICAL BUG`s** and **8 `MODERATE ISSUE`s** *(all subsequently fixed)* affecting rigid-body frame invariance, CoreXY belt-preload equilibrium, bedslinger Y-acceleration physics, heated-bed thermal curvature sign/magnitude, and eccentric spring coupling:
 
 1. **Grounded drilling stiffness in MITC4 (`shell_mitc4.py:225-228`)** violates 3D rigid-body rotational invariance, adding fictitious rotational springs to inertial ground (`1,523.4 J/rad²` per 3 mm Al quad) and making all 3 free-free rotational modes of an unconstrained paneled CoreXY frame non-zero (`0.76, 0.81, 1.13 Hz`).
 2. **Zero-offset CBUSH across 14 mm vertical gap on `bed_mount_spring` (`builder.py:1230, 1259`)** breaks rigid-body invariance (`7,056.0 J/rad²` spurious rigid pitch energy for `kinematic_3pt`) and drops the `14 mm` horizontal force-couple transfer between `bed_surface` and `bed_frame`.

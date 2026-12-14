@@ -54,7 +54,7 @@ uv run printsim sil-serval <spec.yaml> [OPTIONS]
 | `--fleet` | `false` | Run across the 4-printer regression fleet (`corexy_voron_style`, `voron_monolith_awd`, `vzbot_330_awd`, `dual_ouroboros_reference_spec`). |
 | `--torture-suite` | `false` | Run the 5-feature fine-detail torture suite (`square_20mm`, `acute_45deg`, `notch_1mm`, `staircase_0_5mm`, `circle_r1_5mm`) across `unshaped_clothoid`, `mzv_clothoid`, and `mzv_kelvin_voigt`. |
 | `--bowden-mm <float>` | `0.0` | Bowden tube length in mm for the follower-axis PA audit (`0.0` = Direct Drive). |
-| `--strict` | `false` | Exit with code `1` if `claimed_corner_dev_um` budget is exceeded (missed steps always exit `1`). |
+| `--strict` | `false` | Exit with code `1` if `claimed_corner_dev_um` budget is exceeded or `follower_pa.extruder_saturated` is true (missed steps always exit `1`). |
 | `--report-html <path>` | *(none)* | Write a standalone dark-themed HTML/SVG diagnostic, A/B diff, or 5-panel torture overlay report. |
 | `--json` | `false` | Emit machine-readable JSON output to stdout for CI gates and scripts. |
 
@@ -252,14 +252,14 @@ curl -s -X POST http://127.0.0.1:8000/api/sil/serval \
 | Request Field | Type | Description |
 | :--- | :--- | :--- |
 | `spec_path` / `spec_yaml` | `string` *(optional)* | Printer YAML preset path (e.g. `examples/voron_monolith_awd.yaml`) or inline YAML string. |
-| `trajectory_json` | `object \| string` *(optional)* | Inline piecewise cubic JSON object or JSON string (defaults to built-in clothoid square if omitted). |
+| `trajectory_json` | `object` *(optional)* | Inline piecewise cubic JSON object (defaults to built-in clothoid square if omitted; use `trajectory_csv` for string CSV input). |
 | `trajectory_csv` | `string` *(optional)* | Inline sampled CSV text (`t_s,x_mm,y_mm[,e_mm]`) as an alternative to `trajectory_json`. |
-| `baseline_json` / `baseline_csv` | `object \| string` *(optional)* | Optional baseline trajectory for A/B Pareto diff classification (`pareto_dominant`, `pareto_tradeoff`, `equivalent`, `pareto_dominated`, `regressed_missed_steps`). |
+| `baseline_json` / `baseline_csv` | `object` / `string` *(optional)* | Optional baseline trajectory (`baseline_json` object or `baseline_csv` string) for A/B Pareto diff classification (`pareto_dominant`, `pareto_tradeoff`, `equivalent`, `pareto_dominated`, `regressed_missed_steps`). |
 | `drive_type` | `string` | `"open_loop_stepper"` (default) or `"foc_closed_loop"`. |
 | `bowden_length_mm` | `float` | Bowden tube length in mm for follower-axis PA audit (`0.0` = Direct Drive). |
 | `fleet` | `bool` | When `true`, evaluates across all 4 regression fleet printers. |
 
-**Response**: Returns structured SIL audit JSON (continuity, `corner_audit`, `mode_inverse_stress`, drive/PA checks, and optional A/B Pareto diff or fleet summary) plus downsampled **`xy_overlay`** coordinate arrays (`reference`, `commanded`, and simulated physical nozzle paths) sized for direct browser Canvas/SVG or external plotting.
+**Response**: Returns structured SIL audit JSON (continuity, `corner_audit`, `mode_inverse_stress`, drive/PA checks, and optional A/B Pareto diff or fleet summary) plus downsampled **`xy_overlay`** coordinate arrays (`reference_xy_mm`, `candidate_xy_mm`, and in compare mode `baseline_xy_mm`) sized for direct browser Canvas/SVG or external plotting.
 
 ---
 
@@ -353,7 +353,7 @@ PrintSim includes **[`.github/workflows/serval-sil-bench.yml`](../.github/workfl
 
 - **Automatic PR gate**: triggers on `pull_request` touching `src/printsim/sil/**` or `tests/test_sil_*`.
 - **Manual `workflow_dispatch`**: accepts `spec_path` (default `examples/voron_monolith_awd.yaml`), `drive_type` (`open_loop_stepper` or `foc_closed_loop`), and `run_fleet` (`true` / `false`).
-- **Steps**: sets up Python 3.11 + `uv sync --frozen --extra dev`, runs `uv run pytest tests/test_sil_trajectory_io.py tests/test_sil_stepper_plant.py tests/test_sil_serval_bench.py -q --tb=short`, runs a smoke `uv run printsim sil-serval` pass generating `/tmp/serval_sil_report.html`, and uploads the HTML/SVG report as a downloadable workflow artifact.
+- **Steps**: sets up Python 3.11 + `uv sync --frozen --extra dev`, runs all 9 Serval/SIL test suites (`test_sil_trajectory_io.py`, `test_sil_stepper_plant.py`, `test_sil_serval_bench.py`, `test_sil_serval_batch.py`, `test_sil_serval_mcp.py`, `test_sil_serval_torture.py`, `test_sil_serval_api.py`, `test_sil_wire_to_plant.py`, `test_sil_belt_bridge.py`), builds `/tmp/serval_smoke_traj.npz`, runs `uv run printsim sil-serval "$SPEC_PATH" --trajectory /tmp/serval_smoke_traj.npz --drive "$DRIVE_TYPE" $FLEET_FLAG --strict --report-html /tmp/serval_sil_report.html`, and uploads the HTML/SVG report as a downloadable workflow artifact.
 
 ---
 
@@ -365,4 +365,4 @@ For direct checkout integration and rapid `mode_inverse` experiments in Python (
 - `parse_serval_dump_stream(source)` — ingests cubic-polynomial JSON, JSON Lines (`.jsonl`), or sampled CSV streams into a `PlannerTrajectory`.
 - `run_serval_batch(ServalBatchConfig(...))` — invokes a custom `dump_cmd` or built `serval-dump` binary (with optional `allow_synthetic_fallback=True` for offline CI).
 - `apply_mode_inverse_and_shaper(traj, shaper_type="mzv", mode_inverse_kind="kelvin_voigt" | "ground_damped" | "none", ...)` — compares unshaped clothoids, center-aligned Klipper shapers (`zv`/`mzv`/`ei`), fixed-frequency ground-damped `mode_inverse`, and 1-pole causal Kelvin-Voigt `mode_inverse` directly on the coupled 2D plant.
-- Pass `--strict` to `printsim sil-serval` to fail CI on `claimed_corner_dev_um` budget exceedance in addition to hard faults (missed steps).
+- Pass `--strict` to `printsim sil-serval` to fail CI on `claimed_corner_dev_um` budget exceedance or `follower_pa.extruder_saturated` in addition to hard faults (missed steps).

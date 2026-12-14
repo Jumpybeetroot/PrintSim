@@ -34,11 +34,13 @@ def _call_mcp(tool_name: str, arguments: dict | None = None, req_id: int = 1) ->
 
 
 def test_mcp_server_metadata_and_enriched_list_catalog() -> None:
-    """Verify v0.9.0 MCP metadata, 14-tool schema, and enriched list_catalog fields."""
+    """Verify MCP server version parity, 33-tool schema, and enriched list_catalog fields."""
+    from printsim import __version__
+
     init_resp = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
     assert init_resp is not None
     assert init_resp["result"]["serverInfo"]["name"] == "printsim-mcp"
-    assert init_resp["result"]["serverInfo"]["version"] == "0.9.0"
+    assert init_resp["result"]["serverInfo"]["version"] == __version__
 
     tools_resp = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert tools_resp is not None

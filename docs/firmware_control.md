@@ -22,7 +22,7 @@ result = run_firmware_lab(spec, advanced=advanced, cases=("nominal", "load_bias"
 
 ## Presets and experimental scope
 
-These fifteen settings are fixed before running the comparative campaign.
+These sixteen settings are fixed before running the comparative campaign.
 Values omitted from the table use the stock defaults.
 
 | Preset | Plan sample shift | Prediction horizon | Current and slew weights | Other settings |
@@ -41,6 +41,7 @@ Values omitted from the table use the stock defaults.
 | variable_drag | 0 | 16-tick position response | Unit velocity-change penalty | Scale return rate by estimated load change |
 | planned_drag | 0 | 16-tick position response | Unit velocity-change penalty | Discount withdrawal near turns and stops |
 | preview_drag | 0 | 16-tick joint response | 0.60 amplitude, 0.40 slew | Four position substeps, joint belt constraints and rapid withdrawal |
+| contour_drag | 0 | 16-tick joint response | 0.06, 0.03 | 0.30 normal / 0.0 tangent, 0.18 turn floor, ±5 ms turn window, 19 ms startup, joint motion preview and rapid withdrawal |
 | combined_drag | 0 | 16-tick joint response | 0.60 amplitude, 0.40 slew | Joint predictor with variable, planned withdrawal |
 
 The default short motion was used for nominal exploration. In particular,

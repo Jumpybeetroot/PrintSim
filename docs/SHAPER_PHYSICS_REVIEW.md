@@ -14,7 +14,7 @@ $100(f_{predicted}/f_{measured}-1)$, averaged per observation.
 | Gold PSD peaks | −12.14% (11) | +0.79% (19) |
 | Gold headline shaper frequencies | −12.36% (11) | +0.61% (19) |
 | Gold uncapped individual shaper fits | −11.55% (53) | +0.63% (95) |
-| Headline frequencies excluding every stage of this testbed | −0.80% (61) | −0.08% (65) |
+| Development headline frequencies excluding the 22 testbed stages | −0.82% (61) | −0.12% (65) |
 
 The fits share the same spectra. Repeated observations improve comparisons
 within the testbed, but provide limited evidence for a global correction.
@@ -60,7 +60,7 @@ On the original 90 scored axes, signed damping error moved from −8.43% to
 axes improved from 17.42% to 17.31%, while axes outside the testbed changed
 from 25.41% to 25.52%. This correction improves the energy balance. The
 results do not establish better absolute damping accuracy across printers.
-Frequency MAPE remained 6.83% in the isolated carriage comparison, with 50 of 50 change directions correct.
+Frequency MAPE remained 6.83% in the isolated pre-Hero-Kalico carriage comparison, with 50 of 50 change directions correct (`4.02%` baseline / `4.01%` live ratio MAPE).
 
 Separately, one historical Kalico graph lists six smoothers alongside its three pulse shapers.
 Using that recorded list instead of inferring the firmware from the run date changes the original
