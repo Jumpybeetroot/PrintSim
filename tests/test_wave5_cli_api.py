@@ -237,6 +237,7 @@ def test_api_and_wasm_parity_for_wave5_endpoints(tmp_path: Path) -> None:
     ab_req = {
         "baseline_spec": base_dict,
         "candidate_spec": cand_dict,
+        "position_ref": "nozzle",
         "n_samples": 4,
         "seed": 11,
         "include_model_discrepancy": False,
@@ -272,6 +273,7 @@ def test_api_and_wasm_parity_for_wave5_endpoints(tmp_path: Path) -> None:
     voi_req = {
         "baseline_spec": base_dict,
         "candidate_spec": cand_dict,
+        "position_ref": "nozzle",
         "max_structural_groups": 1,
         "n_outer_samples": 32,
         "n_inner_samples": 8,

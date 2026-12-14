@@ -432,6 +432,17 @@ def dispatch_api_request(
                 }
             )
 
+        if verb == "POST" and clean_path == "/api/print/preview":
+            from pydantic import ValidationError
+
+            from printsim.engine.print_preview import PrintPreviewRequest
+
+            try:
+                request = PrintPreviewRequest.model_validate(payload)
+            except ValidationError as exc:
+                return _err_json(exc.errors(include_input=False)[0]["msg"], status=422)
+            return _ok_json(request.preview())
+
         if verb == "POST" and clean_path == "/api/simulate":
             spec = _resolve_spec_payload(payload)
             pos = tuple(float(v) for v in payload.get("toolhead_rel_pos", (0.5, 0.5, 0.5)))
@@ -451,6 +462,15 @@ def dispatch_api_request(
             out["spec"] = spec.model_dump(mode="json")
             out["yaml_text"] = spec.to_yaml()
             return _ok_json(out)
+
+        if verb == "POST" and clean_path == "/api/upgrades/optimize":
+            from printsim.engine.upgrade_optimizer import UpgradeOptimizerRequest, optimize_upgrades
+
+            try:
+                req = UpgradeOptimizerRequest.model_validate(parsed if body_json else None)
+                return _ok_json(optimize_upgrades(req, _PROGRESS_CALLBACK))
+            except ValueError as exc:
+                return _err_json(str(exc), status=422)
 
         if verb == "POST" and clean_path == "/api/upgrades/compare-print":
             from pydantic import ValidationError
@@ -896,6 +916,17 @@ def dispatch_api_request(
             )
             return _ok_json(res)
 
+        if verb == "POST" and clean_path == "/api/upgrades/measured":
+            from pydantic import ValidationError
+
+            from printsim.engine.measured_upgrade import MeasuredUpgradeRequest, compare_measured_upgrade
+
+            try:
+                req = MeasuredUpgradeRequest.model_validate(payload)
+            except ValidationError as exc:
+                return _err_json(exc.errors(include_input=False)[0]["msg"], status=422)
+            return _ok_json(compare_measured_upgrade(req))
+
         if verb == "POST" and clean_path == "/api/compare-ab":
             from printsim.engine.signoff import compare_designs_with_uncertainty
 
@@ -913,6 +944,7 @@ def dispatch_api_request(
                 panel_mesh_n=int(payload.get("panel_mesh_n", 2)),
                 bed_mesh_n=int(payload.get("bed_mesh_n", 8)),
                 toolhead_rel_pos=(pos[0], pos[1], pos[2]),
+                position_ref=str(payload.get("position_ref", "gantry")),
                 progress_cb=_PROGRESS_CALLBACK,
             )
             return _ok_json(res)
@@ -978,6 +1010,7 @@ def dispatch_api_request(
                 panel_mesh_n=int(payload.get("panel_mesh_n", 2)),
                 bed_mesh_n=int(payload.get("bed_mesh_n", 8)),
                 toolhead_rel_pos=(pos[0], pos[1], pos[2]),
+                position_ref=str(payload.get("position_ref", "gantry")),
                 progress_cb=_PROGRESS_CALLBACK,
             )
             return _ok_json(report.to_dict())

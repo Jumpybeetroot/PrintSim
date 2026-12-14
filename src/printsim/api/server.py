@@ -39,6 +39,9 @@ from printsim.engine import (
     run_signoff_verification,
 )
 from printsim.engine.evaluator import verify_printer_deep
+from printsim.engine.print_preview import PrintPreviewRequest
+from printsim.engine.upgrade_optimizer import UpgradeOptimizerRequest, optimize_upgrades
+from printsim.engine.measured_upgrade import MeasuredUpgradeRequest, compare_measured_upgrade
 from printsim.fea.adxl_calibration import (
     calibrate_printer_against_adxl,
     fit_printer_to_adxl,
@@ -502,6 +505,7 @@ class CompareABRequest(BaseModel):
     panel_mesh_n: int = Field(2, ge=2, le=8)
     bed_mesh_n: int = Field(8, ge=4, le=16)
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
+    position_ref: Literal["gantry", "nozzle"] = "gantry"
 
 
 class ImportKlipperRequest(BaseModel):
@@ -541,6 +545,7 @@ class NextMeasurementRequest(BaseModel):
     panel_mesh_n: int = Field(2, ge=2, le=8)
     bed_mesh_n: int = Field(8, ge=4, le=16)
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
+    position_ref: Literal["gantry", "nozzle"] = "gantry"
 
 
 class ManifestRequest(BaseModel):
@@ -988,6 +993,13 @@ def create_app() -> FastAPI:
             headers={"Cache-Control": "no-cache"},
         )
 
+    @api.post("/api/print/preview")
+    def preview_print(req: PrintPreviewRequest) -> dict:
+        try:
+            return req.preview()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @api.post("/api/simulate")
     def run_simulation(req: SimulateRequest) -> Response:
         if req.spec is not None:
@@ -1056,6 +1068,18 @@ def create_app() -> FastAPI:
             return Response(content=encoded, media_type="application/json")
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/upgrades/optimize")
+    def rank_hardware_upgrades(req: UpgradeOptimizerRequest, request: Request) -> dict:
+        progress, finish = _start_tracked_job(request, "Checking upgrade packages")
+        try:
+            return optimize_upgrades(req, progress)
+        except _JobCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            finish()
 
     @api.post("/api/upgrades/compare-print")
     def compare_print_upgrades(req: CompareUpgradePrintRequest) -> dict:
@@ -2492,6 +2516,13 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @api.post("/api/upgrades/measured")
+    def compare_with_measurement(req: MeasuredUpgradeRequest) -> dict:
+        try:
+            return compare_measured_upgrade(req)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @api.post("/api/compare-ab")
     def post_compare_ab(req: CompareABRequest, request: Request) -> dict[str, Any]:
         from printsim.engine.signoff import compare_designs_with_uncertainty
@@ -2511,6 +2542,7 @@ def create_app() -> FastAPI:
                 panel_mesh_n=req.panel_mesh_n,
                 bed_mesh_n=req.bed_mesh_n,
                 toolhead_rel_pos=req.toolhead_rel_pos,
+                position_ref=req.position_ref,
                 progress_cb=progress_cb,
             )
         except _JobCancelledError as exc:
@@ -2587,6 +2619,7 @@ def create_app() -> FastAPI:
                 panel_mesh_n=req.panel_mesh_n,
                 bed_mesh_n=req.bed_mesh_n,
                 toolhead_rel_pos=req.toolhead_rel_pos,
+                position_ref=req.position_ref,
                 progress_cb=progress_cb,
             )
             return report.to_dict()
