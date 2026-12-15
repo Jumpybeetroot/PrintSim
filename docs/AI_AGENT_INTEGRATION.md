@@ -30,7 +30,7 @@ Use the [advanced lab](KLIPPER_KALICO_SIL_AGENT_GUIDE.md#coupled-dq-drive-frame-
 
 Use [`printsim compare-measured` or `POST /api/upgrades/measured`](MEASURED_UPGRADES.md) with an original measurement on a declared axis and observable. Use [`POST /api/upgrades/optimize`](UPGRADE_OPTIMIZER.md) to rank priced hardware combinations within a USD budget. Preserve the scope of quick results. In [virtual print reports](PRINT_DEFECTS.md), separate local smoothing displacement and flow warnings from measured finished dimensions.
 
-Use [`POST /api/print/preview`](PRINT_DEFECTS.md#data-and-limits) for isolated `configured` (default), `recommended` and `stress` runs with the same printer and optional G-code. Quote the mode, source, requested limits and achieved peaks. `/api/simulate` scores the Recommended reference cube or the original Configured file. Changing the inspection tolerance leaves both scores and simulations untouched.
+Use [`POST /api/print/preview`](PRINT_DEFECTS.md#data-and-limits) for isolated `configured` (default), `recommended` and `stress` runs with the same printer and optional G-code. For a feasible build, `recommended` uses `motion_limits.achievable_max_accel_mm_s2` even above the configured acceleration. Quote `virtual_print.limits.accel_mm_s2` and `peak_accel_mm_s2` separately, with mode and source. `/api/simulate` scores the reference cube at the lower of configured and achievable acceleration, or the original Configured file. Changing the inspection tolerance leaves both scores and simulations untouched.
 
 ## 1. Plug-and-Play MCP Server Setup
 
@@ -219,6 +219,8 @@ All **53** FastAPI endpoints (`src/printsim/api/server.py`) and their Pyodide We
 *Summary of Pyodide WASM parity (`src/printsim/wasm_dispatch.py`): **36** routes execute directly in the browser worker (including the internal batch evaluator `POST /api/internal/eval-pareto-batch`), **4** native CAD/Gmsh routes return explicit HTTP 400 stubs, and **14** local-server/SIL/Studio/job routes require `printsim serve`.*
 
 ### CLI Command Index (52 Top-Level Commands + `cad` & `kb` Groups)
+
+To repeat a Studio **Move Head** reading, pass the same millimeter coordinates to `evaluate` or `manifest`. For the [Trident walkthrough](USER_GUIDE.md#repeat-the-test-from-the-command-line), use `uv run printsim evaluate examples/ldo_voron_trident_revd_300.yaml --filament pla --nozzle-mm 150 150 125 --json --no-segments --manifest`. The equivalent API inputs are `position_ref="nozzle"` and `toolhead_rel_pos=[0.5, 0.5, 0.5]`. Without the CLI option, the reference is the gantry. Check `collision.pose_clearance` before interpreting an off-center result.
 
 Run `uv run printsim --help` (or `printsim <cmd> --help`) for full flags:
 - **Core Simulation, Comparison & Optimization:** `evaluate`, `diagnose`, `compare`, `compare-ab`, `compare-measured`, `next-measurement`, `optimize`, `pareto`, `recommend-motors`, `sweep`, `manifest`, `verify`, `signoff`, `bom`, `import-klipper`, `serve`, `mcp`, `studio-state`.

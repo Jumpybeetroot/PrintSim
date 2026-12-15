@@ -7,6 +7,7 @@ import { DesignToolheadSection } from "./DesignToolheadSection";
 import { DesignIssuesSection } from "./DesignIssuesSection";
 import { DesignThermalSection } from "./DesignThermalSection";
 import { PrintSettingsSection } from "./PrintSettingsSection";
+import { GcodeEditor } from "./GcodeEditor";
 import {
   loadShowHintsPreference,
   saveShowHintsPreference,
@@ -69,7 +70,11 @@ const DESIGN_SECTIONS = [
   { id: "sim", label: "Sim" },
 ] as const;
 
+export type DesignTab = "params" | "part_fea" | "yaml" | "gcode";
+
 interface Props {
+  tab: DesignTab;
+  onTabChange: (tab: DesignTab) => void;
   studioMode?: StudioMode;
   onStudioModeChange?: (mode: StudioMode) => void;
   specChanges?: SpecChangeItem[];
@@ -149,6 +154,8 @@ const PART_FEA_METAL_IDS = new Set([
 ]);
 
 const DesignPanelInner: React.FC<Props> = ({
+  tab,
+  onTabChange: setTab,
   studioMode = "engineer",
   onStudioModeChange,
   specChanges = [],
@@ -187,8 +194,6 @@ const DesignPanelInner: React.FC<Props> = ({
   topoLoading,
   loading,
 }) => {
-  const [tab, setTab] = useState<"params" | "part_fea" | "yaml" | "gcode">("params");
-
   // Section jump bar: track which Printer-tab section is at the top of the scroll area.
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [activeSection, setActiveSection] = useState<string>(DESIGN_SECTIONS[0].id);
@@ -264,11 +269,6 @@ const DesignPanelInner: React.FC<Props> = ({
     ? DESIGN_SECTIONS
     : DESIGN_SECTIONS.filter((sec) => sec.id !== "issues" && sec.id !== "sim");
 
-  useEffect(() => {
-    if (studioMode !== "engineer" && tab !== "params") {
-      setTab("params");
-    }
-  }, [studioMode, tab]);
   const [confidenceModalOpen, setConfidenceModalOpen] = useState<boolean>(false);
   const [printerPickerOpen, setPrinterPickerOpen] = useState<boolean>(false);
   const [expandedPrinterTypes, setExpandedPrinterTypes] = useState<Record<string, boolean>>({});
@@ -1102,35 +1102,7 @@ const DesignPanelInner: React.FC<Props> = ({
         )}
 
         {tab === "gcode" && (
-          <div className="section-card">
-            <div className="section-title">
-              <span>Custom G-code Input</span>
-              {onRunGcode && (
-                <button
-                  type="button"
-                  className="btn primary"
-                  style={{ padding: "4px 8px" }}
-                  disabled={loading}
-                  onClick={onRunGcode}
-                  title="Run the virtual print with this G-code and show the result in the Print view"
-                >
-                  {loading ? "Solving..." : "Run Print Sim"}
-                </button>
-              )}
-            </div>
-            <p style={{ margin: 0, color: "var(--muted)", fontSize: 12 }}>
-              Leave blank to run the built-in high-speed calibration cube &amp; ringing torture benchmark, or paste
-              any Marlin/Klipper/OrcaSlicer G-code below.
-            </p>
-            <textarea
-              aria-label="G-code input"
-              className="code-editor"
-              placeholder="; Paste G-code here (G0/G1 moves)..."
-              value={gcodeText}
-              onChange={(e) => onGcodeChange(e.target.value)}
-              spellCheck={false}
-            />
-          </div>
+          <GcodeEditor text={gcodeText} onChange={onGcodeChange} onRun={onRunGcode} loading={loading} />
         )}
       </div>
 

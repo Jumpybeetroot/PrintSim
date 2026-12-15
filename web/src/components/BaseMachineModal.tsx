@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import studioGuideUrl from "../../../output/pdf/PrintSim-Studio-Guide.pdf?url";
 import { ARCH_LABELS } from "../constants/printerLabels";
 import { ModelStatus, PresetItem } from "../types";
 import { focusDialogOnOpen, onTabListKeyDown, restoreFocusSafely, trapDialogTabKey } from "../utils/a11y";
@@ -12,6 +13,22 @@ export interface BaseMachineModalProps {
   error?: string | null;
   onOpenKlipperImport?: () => void;
   onClose: () => void;
+}
+
+function printerSearchText(value: string) {
+  return value.normalize("NFKC").toLowerCase()
+    .replace(/(\d)\s*[×x]\s*(?=\d)/g, "$1 ")
+    .replace(/[_-]+/g, " ");
+}
+
+/** Match the words users see in the chooser in any order, including sizes pasted from a spec. */
+export function matchesPreset(preset: PresetItem, query: string) {
+  const terms = printerSearchText(query).trim().split(/\s+/);
+  const text = printerSearchText([
+    preset.id, preset.name, preset.short_name, preset.description, preset.summary, preset.base_kit,
+    ARCH_LABELS[preset.architecture], preset.build_volume_mm?.join(" "), ...(preset.highlights ?? []),
+  ].filter(Boolean).join(" "));
+  return terms.every((term) => text.includes(term));
 }
 
 type PrinterFamilyId =
@@ -192,27 +209,11 @@ const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
   );
 
   const filteredPresets = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return sortedPresets.filter((p) => {
       if (activeFamily !== "all" && resolvePrinterFamily(p) !== activeFamily) {
         return false;
       }
-      if (!q) return true;
-      const text = [
-        p.id,
-        p.name,
-        p.short_name,
-        p.description,
-        p.summary,
-        p.base_kit,
-        ARCH_LABELS[p.architecture],
-        p.build_volume_mm?.join("×"),
-        ...(p.highlights || []),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return text.includes(q);
+      return matchesPreset(p, searchQuery);
     });
   }, [sortedPresets, activeFamily, searchQuery]);
 
@@ -260,7 +261,11 @@ const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
               Choose Your Printer
             </h2>
             <p className="base-kit-subtitle">
-              Choose the closest model. You can change individual parts or import Klipper settings for this printer.
+              Choose the closest kit. You can edit it later. For help, open Guide in the toolbar.{" "}
+              <a href={studioGuideUrl} target="_blank" rel="noopener noreferrer"
+                title="Open the illustrated Studio guide in a new tab">
+                How to use Studio (PDF)
+              </a>
             </p>
           </div>
           <button
@@ -323,7 +328,12 @@ const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
           >
             {filteredPresets.length === 0 ? (
               <div className="base-kit-empty" role="status">
-                No matching printers. Try clearing the search or choosing All Printers.
+                <p>No matching printers. For a custom build, choose a similar motion system and size, then edit the parts in Guided.</p>
+                <button type="button" className="btn" onClick={() => {
+                  setSearchQuery("");
+                  setActiveFamily("all");
+                  searchRef.current?.focus();
+                }}>Show all printers</button>
               </div>
             ) : (
               <div role="radiogroup" aria-label="Printer presets">
@@ -342,6 +352,9 @@ const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
           </div>
         </div>
         {pending && <div className="gw-hint" role="status">Loading {candidate?.short_name || candidate?.name}…</div>}
+        {!pending && !candidate && filteredPresets.length > 0 && (
+          <div className="gw-hint" role="status">Select a printer above to continue.</div>
+        )}
         {!pending && error && <div role="alert" className="diag-item bad">{error}</div>}
         <div className="base-kit-footer">
           {onOpenKlipperImport && (

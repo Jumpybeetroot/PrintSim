@@ -919,11 +919,89 @@
    ========================================================================== */
 
 .viewport-hud-top-left {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
   pointer-events: none;
+}
+
+/* Keep each menu inside the actual canvas, including wrapped toolbars and
+   short landscape displays. A trigger near the right edge has no spare room. */
+.viewport-hud-top-left :is(.hud-display-wrap, .hud-tools-wrap, .hud-flex-finder-wrap) {
+  position: static;
+}
+
+.viewport-hud-top-left :is(.head-pos-popover, .display-popover, .hud-tools-popover, .flex-finder-drawer) {
+  left: auto;
+  right: 0;
+  max-width: 100%;
+  max-height: calc(100cqh - 100% - 26px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.viewport-hud-top-left :is(.head-pos-popover, .display-popover, .hud-tools-popover, .flex-finder-drawer) > * {
+  flex-shrink: 0;
+}
+
+/* Keep the selected mode or load legible while the controls are folded. */
+.viewport-hud-bottom[data-analysis] {
+  z-index: 4;
+  max-height: 58%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+
+.viewport-hud-bottom[data-analysis="closed"] > :not(.hud-analysis-summary) {
+  display: none;
+}
+
+.hud-analysis-summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: 1 0 100%;
+  background: var(--panel);
+  gap: 4px 8px;
+}
+
+.hud-analysis-reading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  flex: 1 1 132px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-analysis-reading strong {
+  color: var(--text);
+}
+
+.viewport-hud-bottom[data-analysis] .hud-pill-inline-group {
+  flex-wrap: wrap;
+}
+
+.viewport-hud-bottom[data-analysis] select.hud-pill {
+  width: auto;
+  max-width: 100%;
+}
+
+@media (max-width: 420px) {
+  .hud-analysis-summary {
+    padding: 6px;
+    gap: 4px;
+  }
+
+  .hud-analysis-summary .btn {
+    padding: 6px;
+  }
 }
 
 .bed-warp-toggle-pill {
@@ -3174,12 +3252,8 @@
 .head-pos-popover {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
   z-index: 42;
   width: 304px;
-  max-width: calc(100vw - 24px);
-  max-height: calc(100vh - 110px);
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;

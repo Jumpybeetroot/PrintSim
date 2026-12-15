@@ -79,6 +79,9 @@ export function getFocusableElements(container: HTMLElement | null): HTMLElement
   if (!container) return [];
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
     (el) => !el.hasAttribute("disabled") && el.getAttribute("aria-hidden") !== "true"
+      && el.getAttribute("tabindex") !== "-1" && !el.closest("[inert], [hidden]")
+      // Responsive dialogs can have a hidden list or article containing buttons.
+      && (el.checkVisibility?.({ visibilityProperty: true }) ?? el.getClientRects().length > 0)
   );
 }
 

@@ -10,6 +10,7 @@ import {
   saveViewportUiState,
 } from "../utils/studioStorage";
 import { publishSceneState } from "../viewport/sceneState";
+import { displayHz, limitingModeIndex } from "../utils/simMetrics";
 import {
   SoftBodyCableState,
   SoftBodyFlexMastMeshEntry,
@@ -66,6 +67,7 @@ import {
   getToolheadMaterialAppearance,
   orientBeamBoxMesh,
   orientBeamMesh,
+  printerCameraFrame,
   toThree,
 } from "../viewport/geometryHelpers";
 import {
@@ -202,6 +204,7 @@ interface Props {
   sim: SimulationResponse | null;
   modeControls?: React.ReactNode;
   printPreview?: SimulationResponse["virtual_print"] | null;
+  onOpenPrintSource?: (line: number) => void;
   solidFea: SolidFEAResponse | null;
   tetFea: TetFEAResponse | null;
   activeSolidEngine: SolidFeaEngine;
@@ -412,6 +415,7 @@ const PrinterViewportInner: React.FC<Props> = ({
   sim,
   modeControls,
   printPreview,
+  onOpenPrintSource,
   solidFea,
   tetFea,
   activeSolidEngine,
@@ -459,7 +463,11 @@ const PrinterViewportInner: React.FC<Props> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const hudTopRef = useRef<HTMLDivElement>(null);
   const hudBottomRef = useRef<HTMLDivElement>(null);
+  const [smallCanvas, setSmallCanvas] = useState(false);
+  const [analysisExpanded, setAnalysisExpanded] = useState<boolean>();
+  useEffect(() => setAnalysisExpanded(undefined), [viewMode, smallCanvas]);
   const autoFitPrintRef = useRef(false);
+  const autoFitPrinterRef = useRef(true);
   const printGroupRef = useRef<THREE.Group | null>(null);
   const beltSimRef = useRef<BeltSimRun | null>(beltSim);
   beltSimRef.current = beltSim;
@@ -1074,6 +1082,18 @@ const PrinterViewportInner: React.FC<Props> = ({
     [setFlexIsolation]
   );
 
+  const dimensions = sim?.geometry.frame_dims_mm;
+  const fitPrinter = useCallback(() => {
+    const { camera, controls } = stateRef.current;
+    const el = containerRef.current;
+    const top = hudTopRef.current;
+    if (!dimensions || !camera || !controls || !el) return;
+    return printerCameraFrame(
+      dimensions, camera.getEffectiveFOV(), el.clientWidth, el.clientHeight,
+      top ? top.offsetTop + top.offsetHeight : 0, hudBottomRef.current?.offsetTop ?? el.clientHeight
+    );
+  }, [dimensions]);
+
   const resetPrinterCameraView = useCallback(() => {
     autoFitPrintRef.current = false;
     if (savedIsoCameraRef.current) {
@@ -1081,16 +1101,20 @@ const PrinterViewportInner: React.FC<Props> = ({
       cameraAnimRef.current.targetLook.copy(savedIsoCameraRef.current.target);
       savedIsoCameraRef.current = null;
     } else {
-      cameraAnimRef.current.targetPos.set(7.5, 6.2, 8.2);
-      cameraAnimRef.current.targetLook.set(0, 2.3, 0);
+      const frame = fitPrinter();
+      if (!frame) return;
+      autoFitPrinterRef.current = true;
+      cameraAnimRef.current.targetPos.copy(frame.position);
+      cameraAnimRef.current.targetLook.copy(frame.target);
     }
     cameraAnimRef.current.active = true;
     requestRenderRef.current?.();
-  }, []);
+  }, [fitPrinter]);
 
   useEffect(() => {
     const onViewportKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey ||
+          document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       const target = e.target as HTMLElement | null;
       if (
         target instanceof HTMLInputElement ||
@@ -1606,6 +1630,7 @@ const PrinterViewportInner: React.FC<Props> = ({
     const initW = Math.max(el.clientWidth, 1);
     const initH = Math.max(el.clientHeight, 1);
     const savedCameraPose = loadViewportCameraPose();
+    autoFitPrinterRef.current = !savedCameraPose;
     const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.05, 200);
     if (savedCameraPose) {
       camera.position.set(
@@ -3225,6 +3250,7 @@ const PrinterViewportInner: React.FC<Props> = ({
 
     const onControlsStart = () => {
       autoFitPrintRef.current = false;
+      autoFitPrinterRef.current = false;
       cameraAnimRef.current.active = false;
       prevCamAnimMs = null;
       userOrbiting = true;
@@ -3418,6 +3444,7 @@ const PrinterViewportInner: React.FC<Props> = ({
       const w = el.clientWidth;
       const h = el.clientHeight;
       if (w <= 0 || h <= 0) return;
+      setSmallCanvas(w < 600 || h < 620);
       renderer.setPixelRatio(
         stateRef.current.ecoDpr ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
       );
@@ -12378,24 +12405,38 @@ const PrinterViewportInner: React.FC<Props> = ({
     };
   }, [printReport, focusPrint]);
 
+  // The canvas is often hidden on the first render on phones. Fit on the first
+  // visible frame and as the toolbars wrap, until the user moves the camera.
+  useEffect(() => {
+    if (toolheadPunchIn || !["assembly", "modal", "fea_stress", "sensitivity", "belts"].includes(viewMode)) return;
+    const refresh = () => {
+      if (!autoFitPrinterRef.current || savedIsoCameraRef.current || savedSinglePartCamRef.current) return;
+      const frame = fitPrinter();
+      const { camera, controls } = stateRef.current;
+      if (!frame || !camera || !controls) return;
+      cameraAnimRef.current.active = false;
+      camera.position.copy(frame.position);
+      controls.target.copy(frame.target);
+      controls.update();
+      requestRenderRef.current?.();
+    };
+    refresh();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refresh);
+    for (const el of [containerRef.current, hudTopRef.current, hudBottomRef.current]) {
+      if (el) observer?.observe(el);
+    }
+    return () => observer?.disconnect();
+  }, [viewMode, toolheadPunchIn, fitPrinter]);
+
   const clampedModeIdx =
     sim && sim.modal_fea.modes.length > 0
       ? Math.min(selectedModeIdx, sim.modal_fea.modes.length - 1)
       : 0;
   const activeMode = sim?.modal_fea.modes[clampedModeIdx];
   const limitingSummary = sim?.modal_fea.limiting_modal_summary;
-  const primaryLimitingModeIdx =
-    sim && sim.modal_fea.modes.length > 0
-      ? (() => {
-          if (limitingSummary?.primary_structural_mode_number != null) {
-            const byNum = sim.modal_fea.modes.findIndex(
-              (m) => m.mode_number === limitingSummary.primary_structural_mode_number
-            );
-            if (byNum >= 0) return byNum;
-          }
-          return sim.modal_fea.modes.findIndex((m) => Boolean(m.is_primary_limiting_mode));
-        })()
-      : -1;
+  const primaryLimitingModeIdx = limitingModeIndex(sim);
+  const analysisView = sim && (viewMode === "modal" || viewMode === "fea_stress");
+  const showControls = analysisExpanded ?? !smallCanvas;
   const primaryLimitingModeNum =
     limitingSummary?.primary_structural_mode_number ??
     (primaryLimitingModeIdx >= 0 ? sim?.modal_fea.modes[primaryLimitingModeIdx]?.mode_number : undefined);
@@ -13982,7 +14023,7 @@ const PrinterViewportInner: React.FC<Props> = ({
                 <div className="hud-limiting-badges">
                   <span className="hud-limiting-main-pill">
                     LIMITING: {limitingSummary.limiting_axis}-Axis ·{" "}
-                    {limitingSummary.effective_freq_hz.toFixed(1)} Hz (
+                    {displayHz(limitingSummary.effective_freq_hz)} Hz (
                     {shaperDisplayName(limitingSummary.recommended_shaper)} · ≤
                     {Math.round(limitingSummary.max_accel_mm_s2).toLocaleString()} mm/s²)
                   </span>
@@ -14516,7 +14557,39 @@ const PrinterViewportInner: React.FC<Props> = ({
         />
       )}
 
-      <div className="viewport-hud-bottom" ref={hudBottomRef}>
+      <div className="viewport-hud-bottom" ref={hudBottomRef}
+        data-analysis={analysisView ? (showControls ? "open" : "closed") : undefined}>
+        {analysisView && (
+          <div className="hud-card hud-analysis-summary">
+            <span className="hud-analysis-reading" aria-live="polite">
+              {viewMode === "modal" ? (
+                <>
+                  {activeMode && <strong>Structure M{activeMode.mode_number} · {activeMode.frequency_hz.toFixed(1)} Hz</strong>}
+                  {limitingSummary && <span title="The axis estimate includes drive flexibility. Structural modes hold belts locked.">
+                    {limitingSummary.limiting_axis} axis with drive · {displayHz(limitingSummary.effective_freq_hz)} Hz
+                  </span>}
+                </>
+              ) : (
+                <>
+                  <strong>{FEA_LOAD_META[feaLoadCase].label}</strong>
+                  {motionAmpEnabled && motionAmpSummary?.mode === "static" && (
+                    <span>Print error · {motionAmpSummary.nozzleErrorXYUm.toFixed(1)} µm XY</span>
+                  )}
+                </>
+              )}
+            </span>
+            {(viewMode === "modal" || motionAmpEnabled) && (
+              <button type="button" className="hud-pill" onClick={() => setModalPaused((p) => !p)}
+                title={modalPaused ? "Resume the animation" : "Pause the animation to inspect the current shape"}>
+                {modalPaused ? "Play" : "Pause"}
+              </button>
+            )}
+            <button type="button" className="btn" aria-expanded={showControls}
+              onClick={() => setAnalysisExpanded(!showControls)}>
+              {showControls ? "Hide controls" : viewMode === "modal" ? "Mode controls" : "Load controls"}
+            </button>
+          </div>
+        )}
         {toolheadPunchIn && sim && motionAmpLevel === "simple" && (
           <div className="hud-card">
             <span className="hud-inline-label">Toolhead Focus</span>
@@ -15586,20 +15659,6 @@ const PrinterViewportInner: React.FC<Props> = ({
                   aria-label="Modal display scale"
                 />
               </label>
-              <span className="hud-divider" aria-hidden="true">|</span>
-              <button
-                type="button"
-                className={`hud-pill hud-pill-compact ${modalPaused ? "active" : ""}`}
-                aria-pressed={modalPaused}
-                onClick={() => setModalPaused((p) => !p)}
-                title={
-                  modalPaused
-                    ? "Resume 3D modal vibration animation (~30 FPS)"
-                    : "Pause 3D modal vibration animation (0 FPS idle GPU)"
-                }
-              >
-                {modalPaused ? "▶ Play" : "⏸ Pause"}
-              </button>
             </div>
 
             {motionAmpLevel === "engineer" && activeMode && (() => {
@@ -16041,13 +16100,10 @@ const PrinterViewportInner: React.FC<Props> = ({
           );
         })()}
 
-        {viewMode === "toolpath" && !printReport && modeControls && (
-          <section className="hud-card print-map" aria-label="Print setup">{modeControls}</section>
-        )}
-        {printReport && printMap && (
+        {viewMode === "toolpath" && (modeControls || printMap) && (
           <PrintDefectHud
             modeControls={modeControls}
-            report={printReport}
+            report={printReport ?? null}
             map={printMap}
             channel={printChannel}
             flowCapacityMm3S={sim?.thermal.max_volumetric_flow_mm3_s}
@@ -16056,6 +16112,7 @@ const PrinterViewportInner: React.FC<Props> = ({
             onChannelChange={setPrintChannel}
             onLayerChange={onLayerLimitChange}
             onFocus={focusPrint}
+            onOpenSource={onOpenPrintSource}
           />
         )}
 
@@ -16282,17 +16339,6 @@ const PrinterViewportInner: React.FC<Props> = ({
                 >
                   Callouts
                 </button>
-                {isMampMode && (
-                  <button
-                    type="button"
-                    className={`hud-pill hud-pill-compact ${modalPaused ? "active" : ""}`}
-                    aria-pressed={modalPaused}
-                    onClick={() => setModalPaused((p) => !p)}
-                    title={modalPaused ? "Resume Motion Amplification pulse" : "Pause Motion Amplification pulse"}
-                  >
-                    {modalPaused ? "Play" : "Pause"}
-                  </button>
-                )}
                 {isMampMode && motionAmpLevel !== "simple" && (
                   <>
                     <span className="hud-divider" aria-hidden="true">|</span>

@@ -343,7 +343,7 @@ export function buildKlipperImportPreview(
     proposedSpec.kinematics.max_accel_mm_s2 = maxAccel;
     pushExtracted({
       fieldPath: "kinematics.max_accel_mm_s2",
-      label: "Target Max Accel",
+      label: "Configured max acceleration",
       before: fmtNum(before, "mm/s²"),
       after: fmtNum(maxAccel, "mm/s²"),
       unit: "mm/s²",
@@ -356,7 +356,7 @@ export function buildKlipperImportPreview(
   } else {
     omittedFields.push({
       fieldPath: "kinematics.max_accel_mm_s2",
-      label: "Target Max Accel",
+      label: "Configured max acceleration",
       category: "config_absent",
       fallbackProvenance: "kit_default",
       reason: "max_accel not found in [printer]; keeping base preset value.",

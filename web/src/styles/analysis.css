@@ -12,7 +12,7 @@
 
 .psd-axis-toggle {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
 
@@ -21,7 +21,7 @@
   flex-direction: column;
   gap: 2px;
   text-align: left;
-  padding: 6px 8px;
+  padding: 6px;
   border-radius: var(--radius);
   background: var(--inset);
   border: 1px solid var(--border);
@@ -42,9 +42,6 @@
 }
 
 .psd-axis-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   font-size: var(--fs-xs);
 }
 
@@ -62,8 +59,25 @@
 .psd-axis-rec {
   font-size: var(--fs-xs);
   font-weight: 600;
-  color: var(--green);
+  color: var(--green-text);
   font-variant-numeric: tabular-nums;
+}
+
+.psd-axis-btn:last-child .psd-axis-rec {
+  color: var(--accent-text);
+}
+
+.psd-choice-notes summary {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-2);
+  line-height: 1.5;
+  padding-block: 8px;
+  cursor: pointer;
+}
+
+.psd-choice-notes > div {
+  margin-bottom: 8px;
 }
 
 .psd-chart-wrap {
@@ -3309,6 +3323,7 @@
 .shaper-iso-reset-btn {
   font-size: var(--fs-xs);
   font-weight: 600;
+  min-height: 28px;
   padding: 2px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid rgb(var(--amber-rgb) / 0.5);
@@ -3323,26 +3338,31 @@
 
 .shaper-iso-hint {
   margin: 0 0 8px 0;
-  font-size: var(--fs-xs);
-  color: var(--muted);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
   line-height: 1.4;
 }
 
 .shaper-iso-presets {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+}
+
+.shaper-iso-preset-btn:first-child {
+  grid-column: 1 / -1;
 }
 
 .shaper-iso-preset-btn {
   font-size: var(--fs-xs);
   font-weight: 500;
-  padding: 3px 8px;
-  border-radius: var(--radius-pill);
+  min-height: 32px;
+  padding: 4px;
+  border-radius: var(--radius);
   border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--muted);
+  background: var(--panel-alt);
+  color: var(--text-2);
   cursor: pointer;
 }
 
@@ -3368,6 +3388,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 32px;
   gap: 6px;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
@@ -3405,9 +3426,8 @@
 
 .shaper-iso-chip-label {
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .shaper-iso-chip-state {

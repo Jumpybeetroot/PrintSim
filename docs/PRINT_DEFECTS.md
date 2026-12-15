@@ -1,18 +1,33 @@
 # Inspect visible print defects in Studio
 
-Select **Print** above the 3D view to preview the current printer and filament. With no custom G-code, Studio uses a calibration cube. To inspect another file, open **Engineer → G-code**, paste the slicer output and select **Run Print Sim**. Only the parsed extrusion path appears.
+Select **Print** above the 3D view to preview the current printer and filament. With no custom G-code, Studio uses a calibration cube. In **Engineer → G-code**, select **Open file** for plain-text G-code up to 8 MiB or paste slicer output. Select **Run Print Sim** after loading or editing. Only the parsed extrusion path appears.
+
+For a first run, use **Try example**. Follow the [two-layer exercise](USER_GUIDE.md#practice-with-two-layers) to see how acceleration changes the predicted corner offset at the same speed. Select an underlined G-code line in the preview to jump to that move in the editor. **Use cube → Replace → Run Print Sim** returns to the built-in cube. Keep a separate copy of your file. Saved builds and settings omit G-code longer than 100,000 characters.
 
 ## Choose the motion to test
+
+The two buttons show acceleration in mm/s² before you switch. **Configured** uses your printer’s **Max Accel**. **Recommended** uses **Achievable Max Accel** from Overview, even when it is higher. Select it to see which limit sets the value (input shaper, motor or belt) and how far it is above or below your setting. Select the underlined limit to open the guide’s live comparison. Press **Escape** to return to the same print. If the two values agree, Studio says so. A stalled drive has no usable recommendation.
 
 | Mode | Calibration cube | Custom G-code |
 | --- | --- | --- |
 | **Configured** (default) | Requests the printer's maximum configured speed and acceleration on the print moves. No automatic flow cap. | Keeps slicer feed, extrusion and acceleration commands subject to configured limits. |
-| **Recommended** | Uses the design benchmark's conservative wall and infill speeds. Caps acceleration by the configured and achievable limits. | Preserves slower requests and caps speed by the motor and configured limits. Each extrusion move also has a speed cap based on 98% of hotend capacity and its own volume per millimetre. |
+| **Recommended** | Uses the modeled acceleration. Wall and infill speeds are chosen separately, up to 220 and 320 mm/s respectively. | Uses the modeled acceleration as the ceiling. Lower acceleration commands such as `M204 S900` and slower feed rates still apply. |
 | **Stress test** | Enter acceleration, speed and flow, then select **Run stress preview**. | Replaces those same targets on extrusion moves. Coordinates, source lines, travel settings, retractions and dwell commands are preserved. |
 
-All modes use the same printer, input shaper and physical checks. The **Caps** or **Targets** line describes the requests. **Peaks** reports the highest tangential acceleration, speed and flow demand on the simulated extrusion legs. Those peaks can occur on different moves. A short leg or a projected Z limit can prevent a target from being reached. Stress mode can exceed configured XY limits and changes the amount of material commanded per millimetre. No mode edits the source file, changes firmware or sends a job to a printer.
+**Read across Caps and Peaks.** Caps (or Stress test **Targets**) are the preview settings. Peaks are the highest tangential acceleration, speed and flow demand reached on simulated extrusion moves. These can occur on different moves. Short paths, Z limits or a lower slicer command can keep a peak below its cap. Stress test can exceed configured XY limits and changes the amount of material commanded per millimetre.
 
-The dashboard continues to score the Recommended cube or the original Configured G-code. Switching previews leaves design comparisons and history intact. For example, on the [LDO Trident Rev D](../examples/ldo_voron_trident_revd_300.yaml) with PLA, the Configured cube reaches 7,500 mm/s² and predicts about 138 µm peak corner offset. Recommended reaches 5,400 mm/s² and about 109 µm. The latter clears the 120 µm smoothing check while still exceeding a 100 µm inspection tolerance at some corners.
+**Why can higher acceleration take longer?** Recommended still caps speed at the lower of the configured and motor limits. Each extrusion move also has a speed cap based on 98% of modeled hotend capacity and the volume per millimetre of that move. The cube can accelerate harder and print at a lower speed. Compare the estimated time and peak speed in the same preview.
+
+Try the stock presets with PLA, the nozzle centered and no G-code loaded.
+
+| Printer | Configured | Recommended | What to look for |
+| --- | ---: | ---: | --- |
+| [Siboor Trident AWD 300](../examples/siboor_voron_trident_awd_300.yaml) | 14,000 mm/s² | 14,900 mm/s² | Acceleration rises by 900 mm/s². Peak print speed falls from 450 to about 215 mm/s. |
+| [LDO Trident Rev D](../examples/ldo_voron_trident_revd_300.yaml) | 7,500 mm/s² | 5,400 mm/s² | Peak corner offset falls from about 138 to 109 µm. Some corners still exceed a 100 µm tolerance. |
+
+**Preview only.** All modes use the same printer, input shaper and physical checks. The dashboard keeps scoring its **Reference cube** at the lower of configured and achievable acceleration, or your **Configured** G-code. Switching previews leaves the build, source file, history and comparisons intact. No changes are sent to a printer.
+
+Studio remembers both previews while you compare the same build and job. If a connected engine returns a different acceleration cap from Overview, Studio hides that map. Check that Studio and the engine are up to date, then select **Retry**. A **peak** below the cap is a normal result on many paths.
 
 ## Read the map
 
@@ -41,7 +56,7 @@ The X and Y **90% decay** distances are separate reference values evaluated at t
 
 Native Studio and the browser worker share [`POST /api/print/preview`](../src/printsim/engine/print_preview.py). Supply `spec`, optional `gcode_text`, filament and pose settings, and `mode` (`configured`, `recommended` or `stress`). Omit G-code for the cube. Stress requires all three targets, each at least 0.01 in its stated units, with maxima of 1,000,000 for `accel_mm_s2`, 5,000 for `speed_mm_s` and 1,000 for `flow_mm3_s`. The other modes reject overrides.
 
-The response contains only `virtual_print`. Its `limits` field gives the mode, source, targets or caps, and peak acceleration. `corner_exceedances` gives counts for the whole job before sampling, keyed by tolerance in µm. [The G-code simulator](../src/printsim/gcode/simulator.py) also reports `ringing_visible_threshold_um`, `corner_smoothing_limit_um` and the following segment fields.
+The response contains only `virtual_print`. For a feasible Recommended preview, `limits.accel_mm_s2` equals the solve’s `motion_limits.achievable_max_accel_mm_s2`. Read `limits.peak_accel_mm_s2` for the achieved peak. The reference cube in `/api/simulate` retains the `recommended` mode tag for compatibility. Check its acceleration cap before reusing it as a preview. `corner_exceedances` gives counts for the whole job before sampling, keyed by tolerance in µm. [The G-code simulator](../src/printsim/gcode/simulator.py) also reports `ringing_visible_threshold_um`, `corner_smoothing_limit_um` and the following segment fields.
 
 - `ringing_entry_um` includes residual vibration. The older `ringing_amplitude_um` is the new excitation only. `ringing_visible_length_mm` starts at the move origin.
 - `underextrusion_start_mm` and `underextrusion_length_mm` describe the over-capacity interval measured along the move. `cooling_warning` identifies extrusion on a short layer.

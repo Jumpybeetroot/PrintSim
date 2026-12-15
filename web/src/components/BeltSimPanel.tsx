@@ -375,7 +375,10 @@ const PlaybackControls: React.FC<{
           className={`chip-btn ${showInViewport && canShowInViewport ? "active" : ""}`}
           aria-pressed={showInViewport && canShowInViewport}
           disabled={!canShowInViewport}
-          onClick={() => playback.setShowInViewport(!showInViewport)}
+          onClick={() => {
+            playback.setShowInViewport(!showInViewport);
+            if (!showInViewport) onViewModeChange("assembly");
+          }}
           title={
             canShowInViewport
               ? "Draw this run in the Assembly view: belts follow the simulated frames and are coloured by tension, the toolhead and gantry move"

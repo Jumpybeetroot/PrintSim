@@ -15,6 +15,7 @@ import { ZvReadinessNote } from "./ZvReadinessNote";
 
 export interface KlipperShaperPsdCardProps {
   graphs: { x: AxisShaperGraph; y: AxisShaperGraph };
+  initialAxis?: "X" | "Y";
   adxlVsNozzle?: {
     x: AdxlNozzleAxisDiagnostic;
     y: AdxlNozzleAxisDiagnostic;
@@ -1322,6 +1323,7 @@ const StepResponseSvgChart: React.FC<{
 
 export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
   graphs,
+  initialAxis,
   adxlVsNozzle,
   frameDampingRatio,
   extrusionFilling,
@@ -1330,7 +1332,9 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
   changed,
   embedded,
 }) => {
-  const [axis, setAxis] = useState<PsdAxisMode>("x");
+  // Start on Overview's limiting axis. Keep the reader's subsequent selection
+  // while comparing changes, even if a new simulation changes the limiting axis.
+  const [axis, setAxis] = useState<PsdAxisMode>(initialAxis === "Y" ? "y" : "x");
   const [chartMode, setChartMode] = useState<ShaperChartMode>("psd");
   const [selectedShaperName, setSelectedShaperName] = useState<string | null>(null);
   const [ghostByAxis, setGhostByAxis] = useState<Partial<Record<"x" | "y", GhostSnapshot>>>({});
@@ -1350,6 +1354,10 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
 
   const singleAxisKey: "x" | "y" = axis === "y" ? "y" : "x";
   const singleGraph = singleAxisKey === "y" ? graphs.y : graphs.x;
+  const shownAxes: ("x" | "y")[] = axis === "both" ? ["x", "y"] : [axis];
+  const closeCalls = shownAxes.filter((ax) => graphs[ax].close_call);
+  const showDiagnostics = closeCalls.length > 0 || shownAxes.some((ax) =>
+    graphs[ax].shaper_firmware || graphs[ax].zv_readiness);
   const currentGhost = ghostByAxis[singleAxisKey] ?? null;
   const axisDiag: AdxlNozzleAxisDiagnostic | undefined = adxlVsNozzle?.[singleAxisKey];
 
@@ -1530,8 +1538,8 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
   const fillingShortName = isFilled && extrusionFilling ? extrusionFilling.short_name : "Hollow";
 
   const minRecAccel = Math.min(
-    graphs.x.recommended_max_accel_mm_s2 || Infinity,
-    graphs.y.recommended_max_accel_mm_s2 || Infinity
+    graphs.x.recommended_max_accel_mm_s2 ?? Infinity,
+    graphs.y.recommended_max_accel_mm_s2 ?? Infinity
   );
   const limitingAxis: "X" | "Y" =
     graphs.x.recommended_max_accel_mm_s2 <= graphs.y.recommended_max_accel_mm_s2 ? "X" : "Y";
@@ -1579,7 +1587,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
     >
       {!embedded ? (
         <div className="section-title" style={{ flexWrap: "wrap", gap: 6 }}>
-          <span>Klipper Input Shaper (PSD)</span>
+          <span id="mp-shaper-graph" tabIndex={-1}>Klipper Input Shaper (PSD)</span>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <span className="psd-peak-pill">{peakPillText}</span>
             {exportButtons}
@@ -1615,119 +1623,94 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
         </span>
       </div>
 
-      {/* X Axis | Y Axis | Both (X+Y) Toggle Pills */}
-      <div
-        className="psd-axis-toggle"
-        style={{ gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}
-      >
-        <button
-          type="button"
-          className={`psd-axis-btn ${axis === "x" ? "active" : ""}`}
- aria-pressed={axis === "x"}
-          style={{ padding: "5px 6px" }}
-          onClick={() => setAxis("x")}
-          title={`X Axis: ${shaperDisplayName(graphs.x.recommended_shaper)} @ ${graphs.x.recommended_freq_hz.toFixed(1)} Hz · ≤${Math.round(graphs.x.recommended_max_accel_mm_s2).toLocaleString()} mm/s²`}
-        >
-          <span className="psd-axis-top">
-            <strong>X Axis</strong>
-            <span className="psd-axis-peak">{graphs.x.peak_freq_hz.toFixed(0)} Hz</span>
-          </span>
-          <span className="psd-axis-rec" style={{ fontSize: 11 }}>
-            {shaperDisplayName(graphs.x.recommended_shaper)} {graphs.x.recommended_freq_hz.toFixed(0)}Hz
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className={`psd-axis-btn ${axis === "y" ? "active" : ""}`}
- aria-pressed={axis === "y"}
-          style={{ padding: "5px 6px" }}
-          onClick={() => setAxis("y")}
-          title={`Y Axis: ${shaperDisplayName(graphs.y.recommended_shaper)} @ ${graphs.y.recommended_freq_hz.toFixed(1)} Hz · ≤${Math.round(graphs.y.recommended_max_accel_mm_s2).toLocaleString()} mm/s²`}
-        >
-          <span className="psd-axis-top">
-            <strong>Y Axis</strong>
-            <span className="psd-axis-peak">{graphs.y.peak_freq_hz.toFixed(0)} Hz</span>
-          </span>
-          <span className="psd-axis-rec" style={{ fontSize: 11 }}>
-            {shaperDisplayName(graphs.y.recommended_shaper)} {graphs.y.recommended_freq_hz.toFixed(0)}Hz
-          </span>
-        </button>
-
+      <div className="psd-axis-toggle" role="group" aria-label="Shaper graph axes">
+        {(["x", "y"] as const).map((ax) => {
+          const graph = graphs[ax];
+          const name = ax.toUpperCase();
+          const fit = shaperDisplayName(graph.recommended_shaper);
+          return (
+            <button
+              key={ax}
+              type="button"
+              className={`psd-axis-btn ${axis === ax ? "active" : ""}`}
+              aria-pressed={axis === ax}
+              onClick={() => setAxis(ax)}
+              title={`${name} Axis · ${fit} at ${graph.recommended_freq_hz.toFixed(1)} Hz · ≤${Math.round(graph.recommended_max_accel_mm_s2).toLocaleString()} mm/s²`}
+            >
+              <strong className="psd-axis-top">{name} Axis</strong>
+              <span className="psd-axis-peak">Peak {graph.peak_freq_hz.toFixed(1)} Hz</span>
+              <span className="psd-axis-rec">{fit} {graph.recommended_freq_hz.toFixed(1)} Hz</span>
+            </button>
+          );
+        })}
         <button
           type="button"
           className={`psd-axis-btn ${axis === "both" ? "active" : ""}`}
- aria-pressed={axis === "both"}
-          style={{ padding: "5px 6px" }}
+          aria-pressed={axis === "both"}
           onClick={() => setAxis("both")}
-          title="View stacked X and Y Klipper Shake&Tune PSD spectra side-by-side"
+          title="Stack the two spectra and compare the shaper limits"
         >
-          <span className="psd-axis-top">
-            <strong>Both (X+Y)</strong>
-          </span>
-          <span className="psd-axis-rec" style={{ fontSize: 11, color: "var(--accent)" }}>
-            {Number.isFinite(minRecAccel)
-              ? `≤${Math.round(minRecAccel).toLocaleString()}`
-              : "Compare"}
+          <strong className="psd-axis-top">Both (X+Y)</strong>
+          <span className="psd-axis-peak">Compare</span>
+          <span className="psd-axis-rec">
+            {Number.isFinite(minRecAccel) ? `≤${Math.round(minRecAccel).toLocaleString()} mm/s²` : "—"}
           </span>
         </button>
       </div>
 
-      {/* Close call: the recommended shaper was near one of Klipper's selection thresholds */}
-      {(() => {
-        const axes = (["x", "y"] as const).filter((ax) => graphs[ax].close_call);
-        if (axes.length === 0) return null;
-        return (
-          <div className="psd-close-call" role="note">
-            {axes.map((ax) => {
-              const call = graphs[ax].close_call;
-              if (!call) return null;
-              const margin = call.margin_pct.toFixed(0);
-              const selected = shaperDisplayName(call.selected_shaper);
-              const other = shaperDisplayName(call.other_shaper);
-              const outcome =
-                call.test === "zv_vibration"
-                  ? call.relation === "displaced"
-                    ? `led, but current Klipper hands ZV's pick to ${selected} when ${selected} leaves 10% less vibration, and ${selected} did so with ${margin}% to spare`
-                    : `was ${margin}% short of leaving 10% less vibration than ZV, which is when current Klipper hands ZV's pick over`
-                  : call.relation === "displaced"
-                    ? `missed ${graphs[ax].shaper_firmware === "kalico" ? "Kalico" : "Klipper"}'s cut by ${margin}%`
-                    : `came within ${margin}% of replacing it`;
-              return (
-                <div key={ax}>
-                  <strong>{ax.toUpperCase()} close call:</strong> {selected} ≤
-                  {Math.round(call.selected_max_accel_mm_s2).toLocaleString()} mm/s²;{" "}
-                  {other} (≤{Math.round(call.other_max_accel_mm_s2).toLocaleString()}{" "}
-                  mm/s², {call.other_vibrations_pct.toFixed(2)}% residual) {outcome}.
-                </div>
-              );
-            })}
-            <div>A small design change can flip a close call and move the acceleration limit.</div>
-          </div>
-        );
-      })()}
-
-      {/* Which firmware's automatic pick this follows, and each shown axis's ZV readiness */}
-      {graphs.x.shaper_firmware && (
-        <div
-          className="psd-damping-strip"
-          title="Whose automatic shaper choice (SHAPER_CALIBRATE) this card reproduces. Change it with Shaper Firmware on the Printer tab, under Gantry, Belts & Kinematics."
-        >
-          <span>Automatic Pick Follows</span>
-          <span className="psd-damping-val">{shaperFirmwareLabel(graphs.x.shaper_firmware)}</span>
-        </div>
+      {showDiagnostics && (
+        <details className="psd-choice-notes">
+          <summary>
+            Shaper choice and diagnostics
+            {closeCalls.length > 0 && ` · ${closeCalls.join("/").toUpperCase()} close call`}
+          </summary>
+          {singleGraph.shaper_firmware && (
+            <div className="psd-damping-strip"
+              title="Change Shaper Firmware in the Printer tab under Gantry, Belts & Kinematics.">
+              <span>Automatic Pick Follows</span>
+              <span className="psd-damping-val">{shaperFirmwareLabel(singleGraph.shaper_firmware)}</span>
+            </div>
+          )}
+          {closeCalls.length > 0 && (
+            <div className="psd-close-call" role="note">
+              {closeCalls.map((ax) => {
+                const call = graphs[ax].close_call;
+                if (!call) return null;
+                const margin = call.margin_pct.toFixed(0);
+                const selected = shaperDisplayName(call.selected_shaper);
+                const other = shaperDisplayName(call.other_shaper);
+                const outcome =
+                  call.test === "zv_vibration"
+                    ? call.relation === "displaced"
+                      ? `led, but current Klipper hands ZV's pick to ${selected} when ${selected} leaves 10% less vibration, and ${selected} did so with ${margin}% to spare`
+                      : `was ${margin}% short of leaving 10% less vibration than ZV, which is when current Klipper hands ZV's pick over`
+                    : call.relation === "displaced"
+                      ? `missed ${graphs[ax].shaper_firmware === "kalico" ? "Kalico" : "Klipper"}'s cut by ${margin}%`
+                      : `came within ${margin}% of replacing it`;
+                return (
+                  <div key={ax}>
+                    <strong>{ax.toUpperCase()} close call</strong> · {selected} ≤
+                    {Math.round(call.selected_max_accel_mm_s2).toLocaleString()} mm/s².{" "}
+                    {other} (≤{Math.round(call.other_max_accel_mm_s2).toLocaleString()}{" "}
+                    mm/s², {call.other_vibrations_pct.toFixed(2)}% residual) {outcome}.
+                  </div>
+                );
+              })}
+              <div>A small design change can flip a close call and move the acceleration limit.</div>
+            </div>
+          )}
+          {shownAxes.map((ax) => {
+            const readiness = graphs[ax].zv_readiness;
+            return readiness && (
+              <ZvReadinessNote
+                key={ax}
+                readiness={readiness}
+                heading={`${ax.toUpperCase()} axis · ZV readiness`}
+              />
+            );
+          })}
+        </details>
       )}
-      {((axis === "both" ? ["x", "y"] : [axis]) as ("x" | "y")[]).map((ax) => {
-        const readiness = graphs[ax].zv_readiness;
-        if (!readiness) return null;
-        return (
-          <ZvReadinessNote
-            key={`zv-ready-${ax}`}
-            readiness={readiness}
-            heading={`${ax.toUpperCase()} Axis: ZV Readiness`}
-          />
-        );
-      })}
 
       {/* Single-Axis Mode (X Axis or Y Axis) */}
       {axis !== "both" && (

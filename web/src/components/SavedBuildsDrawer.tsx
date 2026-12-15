@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ARCH_LABELS, BELT_LABELS } from "../constants/printerLabels";
 import { CatalogResponse, PrinterSpecData } from "../types";
-import { SavedBuildEntry } from "../utils/studioStorage";
+import { MAX_GCODE_CHARS, SavedBuildEntry } from "../utils/studioStorage";
+import { restoreFocusSafely, trapDialogTabKey } from "../utils/a11y";
 
 export interface SavedBuildsDrawerProps {
   open: boolean;
   onClose: () => void;
   currentSpec: PrinterSpecData | null;
   currentFilamentId: string;
+  currentGcodeLength?: number;
+  baselineGcodeLength?: number;
   catalog: CatalogResponse | null;
   savedBuilds: SavedBuildEntry[];
   activeBuildId: string | null;
@@ -65,6 +68,8 @@ export const SavedBuildsDrawer: React.FC<SavedBuildsDrawerProps> = ({
   onClose,
   currentSpec,
   currentFilamentId,
+  currentGcodeLength = 0,
+  baselineGcodeLength = 0,
   catalog,
   savedBuilds,
   activeBuildId,
@@ -80,6 +85,7 @@ export const SavedBuildsDrawer: React.FC<SavedBuildsDrawerProps> = ({
 }) => {
   const [nameInput, setNameInput] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -88,16 +94,17 @@ export const SavedBuildsDrawer: React.FC<SavedBuildsDrawerProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    nameRef.current?.focus();
+    return () => { restoreFocusSafely(previous); };
+  }, [open]);
 
   if (!open) return null;
 
   const trimmedName = nameInput.trim();
+  const pathLengths = [currentGcodeLength, baselineGcodeLength];
+  const includesGcode = pathLengths.some(n => n > 0 && n <= MAX_GCODE_CHARS);
+  const omitsGcode = pathLengths.some(n => n > MAX_GCODE_CHARS);
   const matchingExisting = trimmedName
     ? savedBuilds.find((b) => b.name.toLowerCase() === trimmedName.toLowerCase())
     : undefined;
@@ -118,7 +125,12 @@ export const SavedBuildsDrawer: React.FC<SavedBuildsDrawerProps> = ({
       <div
         className="compare-drawer saved-builds-drawer"
         role="dialog"
+        aria-modal="true"
         aria-label="Save and Retrieve Printer Settings"
+        onKeyDown={(event) => {
+          trapDialogTabKey(event.nativeEvent, event.currentTarget);
+          if (event.key === "Escape") onClose();
+        }}
       >
         <div className="compare-drawer-header">
           <div>
@@ -147,10 +159,10 @@ export const SavedBuildsDrawer: React.FC<SavedBuildsDrawerProps> = ({
 
         <div className="compare-drawer-body">
           {statusMessage && (
-            <div className="saved-feedback ok">✓ {statusMessage}</div>
+            <div className="saved-feedback ok" role="status">✓ {statusMessage}</div>
           )}
           {statusError && (
-            <div className="saved-feedback err">⚠ {statusError}</div>
+            <div className="saved-feedback err" role="alert">⚠ {statusError}</div>
           )}
 
           {/* Save Current Build */}
@@ -166,6 +178,7 @@ export const SavedBuildsDrawer: React.FC<SavedBuildsDrawerProps> = ({
             </div>
             <form className="saved-form-row" onSubmit={handleSaveSubmit}>
               <input
+                ref={nameRef}
                 type="text"
                 value={nameInput}
                 onChange={(e) => setNameInput(e.target.value)}
@@ -186,6 +199,16 @@ export const SavedBuildsDrawer: React.FC<SavedBuildsDrawerProps> = ({
                 : "Saves full printer hardware spec, filament, test position, mesh settings & viewport mode in this browser."}
             </div>
 
+            {includesGcode && (
+              <div className="saved-form-hint">
+                Export Settings includes G-code from the build or its baseline. Review the file before sharing.
+              </div>
+            )}
+            {omitsGcode && (
+              <div className="saved-form-hint" role="status">
+                Saved builds and settings omit G-code over {MAX_GCODE_CHARS.toLocaleString()} characters. Keep the original file.
+              </div>
+            )}
             <div className="saved-file-actions">
               <button
                 type="button"
@@ -194,7 +217,7 @@ export const SavedBuildsDrawer: React.FC<SavedBuildsDrawerProps> = ({
                 onClick={() =>
                   onExportSettingsJson(trimmedName || currentSpec?.name || "printsim_build")
                 }
-                title="Download complete PrintSim Studio settings as a portable .json file"
+                title="Download PrintSim Studio settings as a portable .json file"
               >
                 Export Settings (.json)
               </button>

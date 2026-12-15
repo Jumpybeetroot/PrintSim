@@ -6,9 +6,11 @@ interface Props {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
+  className?: string;
+  headerLink?: React.ReactNode;
 }
 
-export function UpgradeDialog({ title, onClose, children }: Props) {
+export function StudioDialog({ title, onClose, children, className, headerLink }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -22,7 +24,7 @@ export function UpgradeDialog({ title, onClose, children }: Props) {
     };
   }, []);
   const content = (
-    <dialog ref={ref} className="gw-options-dialog" aria-labelledby={titleId}
+    <dialog ref={ref} className={className ? `gw-options-dialog ${className}` : "gw-options-dialog"} aria-labelledby={titleId}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onKeyDown={(event) => {
         trapDialogTabKey(event.nativeEvent, ref.current);
@@ -30,6 +32,7 @@ export function UpgradeDialog({ title, onClose, children }: Props) {
       }}>
       <header className="gw-options-header">
         <h2 id={titleId}>{title}</h2>
+        {headerLink}
         <button type="button" className="btn" onClick={onClose}>Close</button>
       </header>
       {children}

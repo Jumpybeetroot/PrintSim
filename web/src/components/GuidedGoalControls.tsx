@@ -4,11 +4,11 @@ import { performanceTarget, type UpgradeTargetInputs } from "../utils/upgradeTar
 import { useUpgradePreferences } from "./SkippedUpgrades";
 
 const goals: { id: WizardGoal; hint: string }[] = [
-  { id: "accel", hint: "Check how quickly the printer can change speed." },
-  { id: "flow", hint: "Check whether the hotend can keep up with your print speed." },
-  { id: "quality", hint: "Find the axis most likely to leave ripples after corners." },
-  { id: "stiffness", hint: "Find what bends under acceleration." },
-  { id: "budget", hint: "Compare resonance gains against the cost of changes." },
+  { id: "accel", hint: "Check how quickly the printer can change speed. A target leaves the configured limit unchanged." },
+  { id: "flow", hint: "Use your slicer settings to check how much plastic the hotend needs to melt each second." },
+  { id: "quality", hint: "Find the axis most likely to leave ripples after corners. Inspect it in Vibration." },
+  { id: "stiffness", hint: "Check how far the nozzle moves under acceleration. Less flex means a smaller position error." },
+  { id: "budget", hint: "Check the cost per hertz of resonance. To set a spending limit, open Compare parts." },
 ];
 
 export function PerformanceFields({ inputs, flow, onChange, placeholder }: {
@@ -39,6 +39,7 @@ export function GuidedGoalControls({ goal, onChange, configuredAccel }: {
   configuredAccel: number;
 }) {
   const labelId = useId();
+  const hintId = useId();
   const { targets, setTargets } = useUpgradePreferences();
   const flow = goal === "flow";
   const requested = flow ? targets.speed_mm_s : targets.acceleration_mm_s2;
@@ -48,19 +49,28 @@ export function GuidedGoalControls({ goal, onChange, configuredAccel }: {
       <div id={labelId} className="gw-q-prompt">What do you want to improve?</div>
       <div className="gw-goal-grid" role="group" aria-labelledby={labelId}>
         {goals.map(({ id, hint }) => (
-          <button key={id} type="button" title={hint} aria-pressed={goal === id}
+          <button key={id} type="button" title={goal === id ? undefined : hint} aria-pressed={goal === id}
+            aria-describedby={goal === id ? hintId : undefined}
             className={`gw-goal-chip${goal === id ? " active" : ""}`} onClick={() => onChange(id)}>
             {WIZARD_GOAL_LABELS[id]}
           </button>
         ))}
       </div>
+      <p className="gw-hint" id={hintId}>{goals.find(({ id }) => id === goal)?.hint}</p>
       {(flow || goal === "accel") && (
         <>
           <div className="gw-target-fields">
             <PerformanceFields flow={flow} inputs={targets} onChange={setTargets}
               placeholder="Optional" />
-            {!flow && <span className="gw-hint">Configured {configuredAccel.toLocaleString()} mm/s²</span>}
+            {!flow && configuredAccel > 0 && (
+              <button type="button" className="chip-btn"
+                title="Copy the printer’s configured acceleration into the target field"
+                onClick={() => setTargets({ ...targets, acceleration_mm_s2: String(configuredAccel) })}>
+                Use configured {configuredAccel.toLocaleString()} mm/s²
+              </button>
+            )}
           </div>
+          {flow && target && <span className="gw-hint" role="status">Required flow · {target.text}</span>}
           {requested !== "" && !target && (
             <p role="alert" className="gw-hint">
               {flow ? "Enter a positive speed, layer height and line width." : "Enter an acceleration above zero."}

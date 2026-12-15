@@ -3639,6 +3639,8 @@ export interface MotionLimitsData {
   achievable_max_accel_mm_s2: number;
   stock_achievable_max_accel_mm_s2?: number;
   accel_limiting_factor: "motor" | "shaper" | "belt";
+  is_stalled?: boolean;
+  stall_reason?: string | null;
   motor_max_velocity_mm_s: number;
   flow_max_velocity_mm_s: number;
   configured_max_velocity_mm_s: number;

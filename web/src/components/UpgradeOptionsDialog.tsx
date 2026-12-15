@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { PerformanceFields } from "./GuidedGoalControls";
-import { UpgradeDialog } from "./UpgradeDialog";
+import { StudioDialog } from "./StudioDialog";
 import { UpgradePrintComparison, type UpgradePrintSession } from "./UpgradePrintComparison";
 import { compareUpgradePrint, upgradePrintBuild } from "../utils/upgradePrint";
 import { addedCostCents, formatAddedCost, guidedGoalDelta, guidedGoalGain, guidedGoalReading, type FixPreviewResult } from "../utils/fixPreview";
@@ -81,7 +81,7 @@ export function UpgradeOptionsDialog({
   const target = performanceTarget(inputs, hotends);
   const budget = budgetLimitCents(inputs);
   const currentMargin = target && targetMargin(current.sim, target);
-  // UpgradeDialog opens the native modal in its mount effect, before this parent effect.
+  // StudioDialog opens the native modal in its mount effect, before this parent effect.
   useEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
@@ -207,7 +207,7 @@ export function UpgradeOptionsDialog({
   }
 
   return (
-    <UpgradeDialog title={title} onClose={() => { saveView({ focusId: null }); onClose(); }}>
+    <StudioDialog title={title} onClose={() => { saveView({ focusId: null }); onClose(); }}>
       <div className="gw-options-summary">
         <div>
           <span>{hotends ? current.sim.spec.toolhead.hotend.name : "Current build"}</span>
@@ -290,6 +290,6 @@ export function UpgradeOptionsDialog({
           )}
         </table>
       </div>
-    </UpgradeDialog>
+    </StudioDialog>
   );
 }
