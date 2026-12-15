@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import TYPE_CHECKING, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -59,10 +60,11 @@ class PrintLimits:
         speed = kin.max_velocity_mm_s
         flow = None
         if mode == "recommended":
-            # Stalled axes still need a nonzero command for the simulator to identify and
-            # report infeasible moves. Never increase the configured limits.
-            if achievable_accel_mm_s2 > 0:
-                accel = min(accel, achievable_accel_mm_s2)
+            # The interactive preview tests the full motion envelope shown in Overview.
+            # Only the implicit scorecard cube stays within the configured acceleration.
+            # A stalled drive still needs a positive command to diagnose infeasible moves.
+            if isfinite(achievable_accel_mm_s2) and achievable_accel_mm_s2 > 0:
+                accel = achievable_accel_mm_s2 if profile is not None else min(accel, achievable_accel_mm_s2)
             if motor_velocity_mm_s > 0:
                 speed = min(speed, motor_velocity_mm_s)
             flow = 0.98 * capacity_mm3_s

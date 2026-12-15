@@ -1,23 +1,23 @@
 """The inspection preview changes planner inputs without changing machine capabilities."""
-from dataclasses import replace
+
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
-from fastapi.testclient import TestClient
 import pytest
+from fastapi.testclient import TestClient
 
 from printsim.api.server import create_app
 from printsim.engine import evaluate_printer
 from printsim.engine.print_preview import PrintPreviewRequest
-from printsim.gcode.print_modes import PrintProfile
+from printsim.gcode.print_modes import PrintLimits, PrintProfile
 from printsim.schema import PrinterSpec
 from printsim.wasm_dispatch import dispatch_api_request
 
-
 TRIDENT = Path("examples/ldo_voron_trident_revd_300.yaml")
 ENDPOINT = "/api/print/preview"
-STRESS = dict(mode="stress", accel_mm_s2=20_000, speed_mm_s=600, flow_mm3_s=45)
+STRESS = {"mode": "stress", "accel_mm_s2": 20_000, "speed_mm_s": 600, "flow_mm3_s": 45}
 
 
 @pytest.fixture
@@ -30,6 +30,45 @@ def _print(spec, gcode=None, **options):
         spec, gcode_text=gcode, print_profile=PrintProfile(**options),
         include_advanced_analysis=False, part_fields=False,
     ).virtual_print
+
+
+@pytest.mark.parametrize(
+    "achievable, expected",
+    [(41_800, 41_800), (14_000, 14_000), (5_400, 5_400), (0, 14_000), (math.inf, 14_000)],
+)
+def test_recommended_preview_tracks_the_model_in_both_directions(spec, achievable, expected):
+    kin = spec.kinematics.model_copy(update={"max_accel_mm_s2": 14_000, "max_velocity_mm_s": 450})
+    inputs = {
+        "benchmark": True, "achievable_accel_mm_s2": achievable,
+        "motor_velocity_mm_s": 1243, "capacity_mm3_s": 71.1,
+    }
+    recommended = PrintLimits.resolve(PrintProfile(mode="recommended"), kin, **inputs)
+    assert recommended.accel_mm_s2 == expected
+    assert recommended.speed_mm_s == 450
+    assert recommended.flow_mm3_s == pytest.approx(0.98 * 71.1)
+    assert PrintLimits.resolve(PrintProfile(mode="configured"), kin, **inputs).accel_mm_s2 == 14_000
+    # A higher inspection limit must not change the conservative dashboard reference.
+    assert PrintLimits.resolve(None, kin, **inputs).accel_mm_s2 == min(14_000, expected)
+
+
+def test_higher_recommendation_reaches_the_planner_without_changing_the_build(spec):
+    spec.kinematics.max_accel_mm_s2 = 2_000
+    original = spec.model_dump()
+    dashboard = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
+    expected = dashboard.motion_limits["achievable_max_accel_mm_s2"]
+    assert expected > 2_000
+    assert dashboard.virtual_print.peak_accel_mm_s2 == 2_000
+    cube = _print(spec, mode="recommended")
+    assert cube.limits.accel_mm_s2 == cube.peak_accel_mm_s2 == expected
+    assert cube.total_time_s < dashboard.virtual_print.total_time_s
+    free = _print(spec, "G1 X100 E1 F6000", mode="recommended")
+    slower = _print(spec, "M204 S900\nG1 X100 E1 F6000", mode="recommended")
+    assert free.peak_accel_mm_s2 == slower.limits.accel_mm_s2 == expected
+    assert slower.peak_accel_mm_s2 == 900
+    z = _print(spec, "G1 Z10 E1 F600", mode="recommended")
+    assert z.peak_accel_mm_s2 <= spec.kinematics.max_z_accel_mm_s2
+    assert _print(spec, mode="configured").peak_accel_mm_s2 == 2_000
+    assert spec.model_dump() == original
 
 
 def test_cube_defaults_to_machine_limits_and_can_fail_despite_good_shaping(spec):
@@ -126,7 +165,7 @@ def test_inspection_uses_all_extrusions_and_strict_unrounded_thresholds(spec):
 def test_native_and_browser_preview_parity_and_validation(spec, monkeypatch):
     captures = []
     monkeypatch.setattr("printsim.api.server.record_simulation", lambda *args: captures.append(args))
-    body = dict(spec=spec.model_dump(mode="json"), gcode_text="M83\nG1 X100 E2 F2400", **STRESS)
+    body = {"spec": spec.model_dump(mode="json"), "gcode_text": "M83\nG1 X100 E2 F2400", **STRESS}
     with TestClient(create_app()) as client:
         response = client.post(ENDPOINT, json=body)
         assert response.status_code == 200, response.text
@@ -136,9 +175,25 @@ def test_native_and_browser_preview_parity_and_validation(spec, monkeypatch):
         wasm = dispatch_api_request("POST", ENDPOINT, json.dumps(body))
         assert wasm["status"] == 200
         assert json.loads(wasm["body_text"]) == result
-        for invalid in (dict(mode="configured"), dict(mode="other"), dict(speed_mm_s=0),
-                        dict(accel_mm_s2=None), dict(flow_mm3_s=1001), dict(speed_mm_s=True)):
+        for invalid in (
+            {"mode": "configured"}, {"mode": "other"}, {"speed_mm_s": 0},
+            {"accel_mm_s2": None}, {"flow_mm3_s": 1001}, {"speed_mm_s": True},
+        ):
             payload = {**body, **invalid}
             assert client.post(ENDPOINT, json=payload).status_code == 422
             assert dispatch_api_request("POST", ENDPOINT, json.dumps(payload))["status"] == 422
     assert not captures
+
+
+def test_higher_recommended_preview_has_native_and_browser_parity(spec):
+    spec.kinematics.max_accel_mm_s2 = 2_000
+    body = {"spec": spec.model_dump(mode="json"), "mode": "recommended"}
+    with TestClient(create_app()) as client:
+        response = client.post(ENDPOINT, json=body)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    limits = result["virtual_print"]["limits"]
+    assert limits["peak_accel_mm_s2"] == limits["accel_mm_s2"] > 2_000
+    wasm = dispatch_api_request("POST", ENDPOINT, json.dumps(body))
+    assert wasm["status"] == 200
+    assert json.loads(wasm["body_text"]) == result
