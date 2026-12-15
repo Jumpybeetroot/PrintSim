@@ -122,6 +122,12 @@ def main(argv: list[str] | None = None) -> int:
         f'__version__ = "{new_version}"',
         dry_run=args.dry_run,
     )
+    replace_exact(
+        REPO / "uv.lock",
+        r'^name = "printsim"\nversion = "[^"]+"',
+        f'name = "printsim"\nversion = "{new_version}"',
+        dry_run=args.dry_run,
+    )
     update_package_json(REPO / "web" / "package.json", new_version, dry_run=args.dry_run)
     update_package_json(REPO / "web" / "package-lock.json", new_version, dry_run=args.dry_run)
 
@@ -132,8 +138,9 @@ def main(argv: list[str] | None = None) -> int:
 
     print("\nNext steps:")
     print(f"  1. Update README.md highlights and CHANGELOG.md for v{new_version}.")
-    print("  2. Run: uv run pytest tests/test_docs_and_version_sync.py tests/test_engine_api.py -q")
-    print(f'  3. Commit and tag: git tag -a v{new_version} -m "PrintSim v{new_version}"')
+    print("  2. Refresh the guide with uv run --script scripts/build_studio_guide.py and rebuild Studio.")
+    print("  3. Run: uv run pytest tests/test_docs_and_version_sync.py tests/test_engine_api.py -q")
+    print(f'  4. Commit and tag: git tag -a v{new_version} -m "PrintSim v{new_version}"')
     return 0
 
 

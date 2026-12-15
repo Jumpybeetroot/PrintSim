@@ -8,6 +8,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - *(Add upcoming user-facing changes here before cutting the next release.)*
 
+## [0.11.0] - 2026-12-14
+
+### Added
+
+- Open **Guide** or press **?** in Studio for searchable instructions, readings from your current build and shortcuts to the relevant controls. **Explain result** opens the topic for the active goal. The [illustrated walkthrough](docs/USER_GUIDE.md), [21-page handbook](output/pdf/PrintSim-Studio-Guide.pdf) and [fillable worksheet](output/pdf/PrintSim-Comparison-Worksheet.pdf) include CoreXY and moving-bed exercises.
+- In **Engineer → G-code**, open a plain-text file or try a two-layer practice print. Follow a peak error back to the original move. Save / Load explains which G-code travels with a settings export.
+- `printsim evaluate` and `printsim manifest` accept `--nozzle-mm X Y Z` to reproduce Studio’s **Move Head** position. Omitting it preserves the centered gantry reference.
+
+### Changed
+
+- **Print → Recommended** uses the modeled achievable acceleration even when it exceeds **Configured**. Both buttons show their values. Select the limiting factor to compare the shaper, motor and belt limits for your build. The preview separates caps from peaks. The dashboard keeps its reference job and shows its acceleration.
+- Search printers by model and size in any order. The guide recognizes goal names, limit labels and common questions. **Jump to a setting** and **Find** open the matching control and switch modes when needed. Guided distinguishes the target, configured acceleration and modeled limit. Print comparisons identify jobs where all estimated times tie.
+- Flex and Vibration keep their readings visible when controls are folded. **Move Head** shows clearance and position-dependent results in a scrollable panel. The BOM explains how stock length affects the cut plan.
+- **Explain result** shows which acceleration limit applies and which are excluded. **Shaper focus** distinguishes presets such as **Belts only** from individual rigidity switches and includes a **Bed only** preset.
+- **Shaper** opens on the limiting axis, labels peak and filter frequencies separately, and keeps axis-specific details under **Shaper choice and diagnostics**.
+- **Stiffer Frame** opens the Flex view directly. **Best Value** explains how the whole build cost and limiting resonance determine the cost per hertz, with a shortcut to the bill of materials.
+
+### Fixed
+
+- Updated knowledge-base checks for the 25 published builds and the PET-CF15 entry. Release checks now include the Python lockfile version.
+- Aligned nozzle pad clicks with the drawn bed and prevented stale clearance readings during a position change. Improved camera framing, keyboard focus and navigation between Design, 3D View and Results on small screens.
+- Fixed a mismatch between the structural flex reading and its axis in Guided and Compare when toolhead and frame motion partially cancel.
+
 ## [0.10.0] - 2026-12-14
 
 ### Added

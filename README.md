@@ -3,24 +3,26 @@
 [![Live Web Studio](https://img.shields.io/badge/Launch%203D%20Web%20Studio-0a78bd?style=for-the-badge&logo=githubpages&logoColor=white)](https://jumpybeetroot.github.io/PrintSim/)
 [![Support on Ko-fi](https://img.shields.io/badge/Support%20on%20Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/jumpybeetroot)
 
+**New to PrintSim?** Open **Guide** in Studio or press **?**. Try the [illustrated walkthrough](docs/USER_GUIDE.md), [printable guide](output/pdf/PrintSim-Studio-Guide.pdf) or [fillable comparison worksheet](output/pdf/PrintSim-Comparison-Worksheet.pdf). Find what limits a stock Trident, test a gantry upgrade and time two prints. There’s also a [moving-bed example](docs/USER_GUIDE.md#try-a-moving-bed-printer). All you need is a browser.
+
 **PrintSim** is an open-source 3D printer structural, modal, kinematic, and thermal simulator with an interactive 3D Web Studio, CLI, Python SDK, and 33-tool MCP server for AI agents. Try it directly in your browser at **[jumpybeetroot.github.io/PrintSim](https://jumpybeetroot.github.io/PrintSim/)** (pre-baked presets + an in-browser Pyodide WebAssembly solver, zero install), or run locally for native Gmsh Tet10 meshing, OpenCASCADE STEP export, and the MCP server.
 
 ![PrintSim 3D Web Studio — LDO Voron Trident Rev D 300 Modal Analysis](docs/images/studio_hero.jpg)
 
 ### What You Can Try in Your Browser (Zero Install)
 
-- **Find your printer’s limits in Guided mode.** Choose a kit, optionally import Klipper `printer.cfg`, and edit any parts you changed. Select your filament and goal, then choose **See my limits**. Enter a target acceleration or print speed to see how much headroom you have or how far you fall short.
+- **Find your printer’s limits in Guided mode.** Choose a kit, optionally import Klipper `printer.cfg`, and edit any parts you changed. Select your filament and goal, then choose **See my limits**. **Explain result** shows what sets the limit and which values to check. Use **Find** to jump to a setting.
 - **Check whether an upgrade matters.** Pin a baseline, change a component and open Compare. For acceleration, quality or stiffness, select **Check uncertainty** to see the estimated 90% interval and probability of improvement. **Find next measurement** suggests a baseline test that could clarify the choice. Both builds use the current filament, mesh and nozzle position.
 - **Use your own measurement.** In Compare, [import an accelerometer CSV or enter Hz](docs/MEASURED_UPGRADES.md) to estimate how a hardware change shifts one frequency on your printer.
 - **Set an upgrade budget.** In Guided → Compare Parts, [rank combinations](docs/UPGRADE_OPTIMIZER.md) on supported CoreXY printers with 2020 frames. Check the purchase list and the gain interval before applying changes.
-- **Inspect the printed part.** [Print](docs/PRINT_DEFECTS.md) starts at your configured speeds and acceleration. Compare Recommended or run a stress test. Map ringing, flow and corner offsets by layer and G-code line, with inspection tolerances from 20 to 200 µm.
+- **Inspect a print.** Use the [two-layer exercise](docs/USER_GUIDE.md#practice-with-two-layers) in **Engineer → G-code → Try example**, or open your own file. [Print](docs/PRINT_DEFECTS.md) shows your configured acceleration beside PrintSim’s recommendation, which can be higher or lower. Compare each preview’s limits and peaks. Select the largest visible error’s source line to find the move in the editor.
 - **Compare CAD-Backed Printer Kits**: Switch between **Voron 2.4r2 / Trident / 0.2**, **Monolith AWD/2WD** (printed, laser-cut 5052/6061/7075 sheet metal, or LDO CNC), **Siboor CNC**, **LDO Rev D**, and **VzBoT 330 AWD** builds backed by Craig–Bampton superelements condensed from `.STEP` assemblies.
 - **Full Monolith Gantry Options**: Compare 2WD vs. AWD, 6 mm vs. 9/10 mm belts, Voron 2.4 vs. Trident mounts, Full Travel vs. No Protrusion layouts, and printed / hybrid / SLM / CNC Z-joints — all **177 CAD-baked Monolith variants** load on demand in both the browser Studio and local server.
 - **Interactive 3D FEA, Modal & Motion Amplification**: Inspect static deflection, stress heatmaps, X/Y resonance mode shapes, motion amplification, and soft-body umbilical/CPAP hose routing in Three.js as you swap extrusions, rails, brackets, panel spacers/gaskets, belts, motors, toolheads, extruders, probes, and toolhead boards.
 - **Runtime Print Settings, Issues & Shake&Tune Diagnostics**: Tune per-part wall count/infill/layer height with an automated FEA slicer recommender, simulate common build issues (loose belts, rubbing umbilicals, Tap play, flexible accelerometer mounts), and inspect simulated `COMPARE_BELTS` / `AXES_MAP` diagnostics alongside Error Sources trails.
 - **Klipper ADXL345 CSV Overlay & Auto-Fit**: Drop in real Klipper `resonances_x.csv` / `resonances_y.csv` logs to compare measured vs. simulated PSD curves and fit belt pretension and joint compliance to your machine.
 - **Ringing, Corner & VFA Previews**: Inspect synthetic wall-ringing/VFA previews (draggable Unshaped vs. Shaped curtain) and simulated 90° corner / Zig-Zag metrology driven by the modeled shaper response.
-- **Time-Domain CoreXY Belt Drive Simulation**: Run per-span tension, transverse flapping, and nozzle-error simulations from the dedicated **Belts** results tab (visible in all detail modes, or via the **Belts** 3D view HUD) directly in the browser (with a `Fast Preview` / `Full` fidelity switch, live progress, instant Cancel, and plain-English result explanations) or on the local server.
+- **Test CoreXY belts through a corner.** In **Engineer**, open the [**Belts** results tab](docs/USER_GUIDE.md#corexy-belts) to inspect tension, sideways motion and nozzle error along each span. Try **Fast Preview** first and repeat on **Full** for finer time steps.
 - **Shareable `#spec=` Builds & Zero-Dep Exports**: Share any configuration via a compressed `#spec=` URL, copy Klipper `printer.cfg` snippets, and export portable Studio settings JSON, full-printer & topology-optimized STLs, 2D DXF panel plates, and cut-list BOM CSVs offline in the browser with zero extra wheels (OpenCASCADE B-Rep STEP export and Gmsh Tet10 meshing are available via the local server, CLI, or MCP — and you can connect the hosted Web Studio to your local `printsim serve` in 1 click).
 
 ### Hardware-free Kalico development
@@ -59,7 +61,13 @@ Add `--advanced` for the two-phase d/q drive, frame reaction, copper heating and
 >
 > **Contribute or Request Additions:** Share real Klipper `resonances_*.csv` logs via our **[ADXL Calibration Form](https://github.com/Jumpybeetroot/PrintSim/issues/new?template=adxl_calibration.yml)**, or submit printers, kits, toolheads, CAD files, and features via **[Request Hardware / CAD](https://github.com/Jumpybeetroot/PrintSim/issues/new?template=hardware_request.yml)** or **[Request a Feature](https://github.com/Jumpybeetroot/PrintSim/issues/new?template=feature_request.yml)** (or browse all forms at **[New Issue](https://github.com/Jumpybeetroot/PrintSim/issues/new/choose)**).
 
-## What's New in v0.10.0
+## What's New in v0.11.0
+
+- **Studio guide.** Press **?** to see the limits for your current build, jump to the relevant controls and follow the [illustrated exercises](docs/USER_GUIDE.md). Use the [fillable worksheet](output/pdf/PrintSim-Comparison-Worksheet.pdf) to record a comparison.
+- **Print previews.** [Recommended](docs/PRINT_DEFECTS.md) uses the modeled acceleration even when it exceeds your setting. Compare caps with simulated peaks and select the limiting factor to see how the shaper, motor and belt limits compare.
+- **G-code and nozzle position.** Try the two-layer example or open your own file. Follow a highlighted corner back to its source line. Reproduce **Move Head** in `printsim evaluate` and `printsim manifest` with `--nozzle-mm X Y Z`.
+
+### Previous highlights in v0.10.0
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history. Highlights since `v0.9.0`:
 
@@ -119,6 +127,9 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history. Highlights since 
 # Run full multiphysics evaluation on a preset (optionally specifying filament)
 uv run printsim evaluate examples/voron_trident_300.yaml --filament abs
 uv run printsim evaluate examples/flsun_v400_delta.yaml
+
+# Repeat the Studio guide at the center of the Trident's build volume
+uv run printsim evaluate examples/ldo_voron_trident_revd_300.yaml --filament pla --nozzle-mm 150 150 125
 
 # Compare & auto-fit a printer spec against real Klipper ADXL345 CSV resonance measurements
 uv run printsim calibrate-adxl examples/voron_trident_300.yaml --x-csv resonances_x.csv --y-csv resonances_y.csv --fit
