@@ -16,8 +16,8 @@ const flow = (n?: number) => n == null ? "—" : n > 0 && n < 0.1 ? "<0.1 mm³/s
 
 interface Props {
   modeControls?: React.ReactNode;
-  report: VirtualPrintReport;
-  map: PrintMap;
+  report: VirtualPrintReport | null;
+  map: PrintMap | null;
   channel: PrintChannel;
   layerLimit: number;
   flowCapacityMm3S?: number;
@@ -25,15 +25,21 @@ interface Props {
   onChannelChange: (value: PrintChannel) => void;
   onLayerChange: (layer: number) => void;
   onFocus: () => void;
+  onOpenSource?: (line: number) => void;
 }
 
 export function PrintDefectHud({
   modeControls, report, map, channel, layerLimit, flowCapacityMm3S,
-  onToleranceChange, onChannelChange, onLayerChange, onFocus,
+  onToleranceChange, onChannelChange, onLayerChange, onFocus, onOpenSource,
 }: Props) {
+  // Keep the focused mode button mounted while replacing the map.
+  if (!report || !map) {
+    return <section className="hud-card print-map" aria-label="Print setup">{modeControls}</section>;
+  }
   const lastLayer = Math.max(0, report.layer_count - 1);
   const layer = Math.min(lastLayer, layerLimit);
   const peak = map.peak;
+  const sourceLine = peak?.move.source_line;
   const peakLabel = channel === "surface" ? "Longest flow excess" : channel === "flow" ? "Highest move" :
     channel === "ringing" ? "Peak oscillation" : "Max corner error";
   const scaleLabel = channel === "dimensions" ? "Corner offset" : channel === "ringing" ?
@@ -81,6 +87,7 @@ export function PrintDefectHud({
             min={0}
             max={lastLayer}
             value={layer}
+            aria-valuetext={`Layer ${layer + 1} of ${lastLayer + 1}`}
             disabled={!lastLayer}
             onChange={(event) => onLayerChange(Number(event.target.value))}
           />
@@ -142,12 +149,17 @@ export function PrintDefectHud({
           </>
         )}
         {peak ? (
-          <div className="print-map-row">
-            <strong>■ {peakLabel} {formatValue(peak.value)}
+          <div className="print-map-row" aria-live="polite">
+            <strong>■ {peakLabel} {formatValue(peak.value)}{layer < lastLayer && " in view"}
               {channel === "ringing" && <> · {mm(peak.move.ringing_visible_length_mm)} on move</>}
             </strong>
-            <span>Layer {peak.move.layer_index + 1}
-              {peak.move.source_line != null ? " · G-code line " + peak.move.source_line : " · Move " + peak.move.index}
+            <span>Layer {peak.move.layer_index + 1} ·{" "}
+              {sourceLine == null ? `Move ${peak.move.index}` : onOpenSource && sourceLine > 0 ? (
+                <button type="button" className="print-source-line" onClick={() => onOpenSource(sourceLine)}
+                  title="Show this move in the Engineer G-code editor">
+                  G-code line {sourceLine}
+                </button>
+              ) : `G-code line ${sourceLine}`}
             </span>
           </div>
         ) : !map.traces.length ? (

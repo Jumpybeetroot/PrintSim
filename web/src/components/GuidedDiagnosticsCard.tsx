@@ -6,6 +6,7 @@ import {
   SimulationResponse,
 } from "../types";
 import type { FixPreviewRunner } from "../utils/fixPreview";
+import type { GuideTopic } from "../utils/studioGuide";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
 import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
 import { hasUpgradeSuggestion, remainingUpgradeProblems } from "../utils/skippedUpgrades";
@@ -53,7 +54,17 @@ export interface GuidedGoalHeroProps {
   onInspectBedWarp?: () => void;
   onToggleToolheadPunchIn?: () => void;
   onOpenCompareDrawer?: () => void;
+  onOpenGuide?: (topic: GuideTopic) => void;
+  onOpenGoalTool?: (link: "flex" | "bom") => void;
 }
+
+const guideForGoal: Record<WizardGoal, GuideTopic> = {
+  accel: "acceleration",
+  quality: "vibration",
+  stiffness: "flex",
+  flow: "flow",
+  budget: "budget",
+};
 
 function severityMeta(sev: GuidedProblemSeverity): {
   label: string;
@@ -85,6 +96,8 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
   onInspectBedWarp,
   onToggleToolheadPunchIn,
   onOpenCompareDrawer,
+  onOpenGuide,
+  onOpenGoalTool,
 }) => {
   const { skipped, targets } = useUpgradePreferences();
   const headline = useMemo(
@@ -95,6 +108,7 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
   if (!headline) return null;
 
   const { topProblem, topFixProblem } = headline;
+  const goalTool = goal === "stiffness" ? "flex" : goal === "budget" ? "bom" : null;
   const inspectTarget = topProblem?.inspect ?? topFixProblem?.inspect;
   const canInspect = Boolean(
     inspectTarget &&
@@ -157,19 +171,30 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
       </div>
 
       <div className="gw-goal-actions">
+        {onOpenGuide && (
+          <button type="button" className="chip-btn" aria-haspopup="dialog"
+            onClick={() => onOpenGuide(guideForGoal[goal])}>
+            {topProblem?.severity === "critical" ? "Explain goal" : "Explain result"}
+          </button>
+        )}
         {onJumpToStep && (
           <button type="button" className="chip-btn" onClick={() => onJumpToStep(0)}>
             Edit goal
           </button>
         )}
-        {canInspect && inspectTarget ? (
+        {goalTool && onOpenGoalTool && topProblem?.severity !== "critical" ? (
+          <button type="button" className="chip-btn" onClick={() => onOpenGoalTool(goalTool)}>
+            {goalTool === "flex" ? "View flex" : "Bill of materials"}
+          </button>
+        ) : canInspect && inspectTarget ? (
           <button
             type="button"
             className="chip-btn"
             onClick={handleInspect}
-            title="Inspect the physical evidence for this limit in the 3D viewport"
+            title="Inspect this limit in the 3D view"
           >
-            Evidence: {inspectTarget.label}
+            {inspectTarget.kind === "modal_mode" ? "View vibration"
+              : inspectTarget.kind === "bed_warp" ? "View bed warp" : "Inspect toolhead"}
           </button>
         ) : (
           <button
@@ -178,7 +203,7 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
             onClick={handleScrollToMetrics}
             title="Jump to the full metric breakdown below"
           >
-            Evidence: Metrics ↓
+            View metrics
           </button>
         )}
         {onOpenCompareDrawer && (
@@ -186,7 +211,7 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
             type="button"
             className="chip-btn"
             onClick={onOpenCompareDrawer}
-            title="Open the Trade-Study Compare drawer to inspect deltas and PSD spectra"
+            title="Compare the applied build with the reference you set"
           >
             Compare with baseline
           </button>

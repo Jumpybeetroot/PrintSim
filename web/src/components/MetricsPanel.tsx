@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import type { GuideTopic, ResultsFocus, ResultsTab } from "../utils/studioGuide";
 import { onTabListKeyDown } from "../utils/a11y";
 const AdxlCalibrationPanel = React.lazy(() =>
   import("./AdxlCalibrationPanel").then((m) => ({ default: m.AdxlCalibrationPanel }))
@@ -44,6 +45,7 @@ import {
 import {
   achievableAccelMmS2,
   buildCostUsd,
+  displayHz,
   formatUsd,
   inertialFlexUm,
   shaperResonanceHz,
@@ -136,9 +138,9 @@ interface Props {
   ) => void;
   onCancelBeltSim?: () => void;
   beltPlayback?: BeltPlaybackStore;
-  overviewFocusNonce?: number;
-  beltTabFocusNonce?: number;
-  shaperTabFocusNonce?: number;
+  focusRequest?: ResultsFocus;
+  onOpenGuide?: (topic: GuideTopic) => void;
+  onOpenGoalTool?: (link: "flex" | "bom") => void;
   toolheadRelPos?: [number, number, number];
   onToolheadRelPosChange?: (pos: [number, number, number], changeLabel?: string) => void;
   /** Unified Studio detail level (Simple / Advanced / Engineer), shared with the 3D viewport. */
@@ -1101,7 +1103,7 @@ const AccelBottleneckCard: React.FC<{
           }}
         >
           {limitingSummary
-            ? `Limiting: ${limitingSummary.limiting_axis} · ${limitingSummary.effective_freq_hz.toFixed(1)} Hz`
+            ? `Limiting: ${limitingSummary.limiting_axis} · ${displayHz(limitingSummary.effective_freq_hz)} Hz`
             : bottleneck
               ? `Limiting: ${bottleneck.limiting_axis} · ${Math.round(bottleneck.primary_share_pct)}% ${bottleneck.primary_label}`
               : `Limiting: ${defaultLimitingAxis}`}
@@ -1965,7 +1967,7 @@ const BedPlateFemStrip: React.FC<{
   const showTiltOrSettlement = rigidTiltUm >= 1.0 || mountSettlementUm >= 1.0;
 
   return (
-    <div className={`bed-fem-strip risk-${bedFea.first_layer_risk}`}>
+    <div className={`bed-fem-strip risk-${bedFea.first_layer_risk}`} tabIndex={-1}>
       <div className="bed-fem-head">
         <span>2D MITC4 Bed Plate FEM</span>
         <span className="badge-pill-row" style={{ gap: 4 }}>
@@ -2635,9 +2637,9 @@ const MetricsPanelInner: React.FC<Props> = ({
   onRunBeltSim,
   onCancelBeltSim,
   beltPlayback,
-  overviewFocusNonce = 0,
-  beltTabFocusNonce = 0,
-  shaperTabFocusNonce = 0,
+  focusRequest,
+  onOpenGuide,
+  onOpenGoalTool,
   toolheadRelPos,
   onToolheadRelPosChange,
   detailLevel = "simple",
@@ -2650,7 +2652,8 @@ const MetricsPanelInner: React.FC<Props> = ({
   onOpenRunLocal,
   onOpenCompareDrawer,
 }) => {
-  const [rightTab, setRightTab] = useState<"overview" | "shaper" | "belts" | "sil" | "deep" | "bom">("overview");
+  const [rightTab, setRightTab] = useState<ResultsTab>("overview");
+  const panel = React.useRef<HTMLElement>(null);
   const [adxlAccordionOpened, setAdxlAccordionOpened] = useState<boolean>(false);
   const [kalicoExportOpen, setKalicoExportOpen] = useState<boolean>(false);
   const [weightCutG, setWeightCutG] = useState<number>(10);
@@ -2670,34 +2673,43 @@ const MetricsPanelInner: React.FC<Props> = ({
     }
   }, [detailLevel, rightTab, showBeltsTab]);
 
-  useEffect(() => {
-    if (!overviewFocusNonce) return;
-    setRightTab("overview");
-    const frame = requestAnimationFrame(() => {
-      const title = document.querySelector<HTMLElement>(".gw-goal-headline");
-      title?.closest(".sidebar-scroll")?.scrollTo({ top: 0 });
-      title?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [overviewFocusNonce]);
-
-  useEffect(() => {
-    if (beltTabFocusNonce > 0 && showBeltsTab) {
-      setRightTab("belts");
-    }
-  }, [beltTabFocusNonce, showBeltsTab]);
-
-  useEffect(() => {
-    if (shaperTabFocusNonce > 0 && detailLevel !== "simple") {
-      setRightTab("shaper");
-    }
-  }, [shaperTabFocusNonce, detailLevel]);
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({
     fea_thermal_struct: true,
     print_settings_rec: true,
   });
   const [showInfoNotes, setShowInfoNotes] = useState<boolean>(false);
   const [metricGuideOpen, setMetricGuideOpen] = useState<boolean>(false);
+  // Each explicit navigation request is consumed once. Switching modes later
+  // must not replay an earlier request or steal focus from another tab.
+  React.useLayoutEffect(() => {
+    if (!focusRequest) return;
+    const { target } = focusRequest;
+    if (target === "bed") setRightTab("deep");
+    else if (target === "measured" || target === "isolation") setRightTab("shaper");
+    else setRightTab(target);
+    if (target === "bed") setSectionOpen((prev) => ({ ...prev, fea_thermal_struct: true }));
+    const frame = requestAnimationFrame(() => {
+      const root = panel.current;
+      if (!root) return;
+      const selectors: Partial<Record<ResultsFocus["target"], string>> = {
+        bed: ".bed-fem-strip", measured: "#mp-adxl summary",
+        shaper: "#mp-shaper-graph", isolation: ".shaper-iso-card",
+      };
+      const selector = selectors[target];
+      const section = selector ? root.querySelector<HTMLElement>(selector) : null;
+      if (section) {
+        const disclosure = section.closest("details");
+        if (disclosure) disclosure.open = true;
+        section.focus({ preventScroll: true });
+        section.scrollIntoView({ block: "start" });
+      } else {
+        const headline = target === "overview" && root.querySelector<HTMLElement>(".gw-goal-headline");
+        root.querySelector(".sidebar-scroll")?.scrollTo({ top: 0 });
+        (headline || root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
 
   const { skipped, targets } = useUpgradePreferences();
   const standardProblems = useMemo(() => {
@@ -3050,7 +3062,7 @@ const MetricsPanelInner: React.FC<Props> = ({
     vp.step_skip_segments +
     (vp.smoothing_segments ?? 0) +
     (vp.belt_slip_segments ?? 0);
-  const scoredJob = vp.limits?.source === "benchmark" ? "Recommended cube"
+  const scoredJob = vp.limits?.source === "benchmark" ? "Reference cube"
     : vp.limits?.source === "gcode" ? "Configured G-code" : "Simulated job";
 
   const changedImpactMetrics = impactMetrics.filter((m) => m.status !== "same");
@@ -3220,7 +3232,7 @@ const MetricsPanelInner: React.FC<Props> = ({
   const thermalPrintAccordionBadge = `${flowText} mm³/s · ${vp.total_time_s.toFixed(0)}s print`;
 
   return (
-    <aside className="sidebar right">
+    <aside className="sidebar right" ref={panel}>
       <div className="tabs" role="tablist" aria-label="Results" onKeyDown={onTabListKeyDown}>
         <button
           type="button"
@@ -3401,6 +3413,8 @@ const MetricsPanelInner: React.FC<Props> = ({
                 onInspectBedWarp={onInspectBedWarp}
                 onToggleToolheadPunchIn={onToggleToolheadPunchIn}
                 onOpenCompareDrawer={onOpenCompareDrawer}
+                onOpenGuide={onOpenGuide}
+                onOpenGoalTool={onOpenGoalTool}
               />
             )}
 
@@ -3460,8 +3474,9 @@ const MetricsPanelInner: React.FC<Props> = ({
                     <button
                       type="button"
                       className="impact-pin-btn"
+                      disabled={!upgradeInputsCurrent}
                       onClick={onSetBaseline}
-                      title="Save current configuration as your new baseline for future comparisons"
+                      title="Use this build as the reference in Compare. Your undo history is preserved."
                     >
                       Set as Baseline
                     </button>
@@ -3757,8 +3772,8 @@ const MetricsPanelInner: React.FC<Props> = ({
                   title={
                     `Resonance of the limiting axis (${limAxis}), which sets input shaping and safe accel: ` +
                     (compareSim && impactByKey.freq?.status !== "same"
-                      ? `${shaperResonanceHz(compareSim).toFixed(1)} Hz → ${resonanceHz.toFixed(1)} Hz`
-                      : `${resonanceHz.toFixed(1)} Hz`) +
+                      ? `${displayHz(shaperResonanceHz(compareSim))} Hz → ${displayHz(resonanceHz)} Hz`
+                      : `${displayHz(resonanceHz)} Hz`) +
                     ` (X ${xEffStr} / Y ${yEffStr} Hz).\nWhole-structure fundamental mode f₁: ${mod.fundamental_freq_hz.toFixed(1)} Hz.`
                   }
                 >
@@ -3774,7 +3789,7 @@ const MetricsPanelInner: React.FC<Props> = ({
                       />
                     )}
                   </div>
-                  <span className="kpi-value">{resonanceHz.toFixed(1)} Hz</span>
+                  <span className="kpi-value">{displayHz(resonanceHz)} Hz</span>
                   <span className="kpi-sub">
                     X {xEffStr} / Y {yEffStr} Hz
                     {detailLevel === "engineer" && ` · f₁ ${mod.fundamental_freq_hz.toFixed(1)} Hz`}
@@ -3908,7 +3923,12 @@ const MetricsPanelInner: React.FC<Props> = ({
                       ? "No sim moves"
                       : `${totalDefects} ${totalDefects === 1 ? "flag" : "flags"} · ${scoredJob}`}
                   </span>
-                  {detailLevel !== "engineer" && (
+                  {vp.limits?.source === "benchmark" ? (
+                    <span className="kpi-plain-hint"
+                      title="The dashboard scores the cube at the lower of configured and achievable acceleration. Select Recommended in Print to test the full model limit.">
+                      Accel cap {vp.limits.accel_mm_s2.toLocaleString()} mm/s²
+                    </span>
+                  ) : detailLevel !== "engineer" && (
                     <span className="kpi-plain-hint">
                       Simulated job (flow, ringing, steps)
                     </span>
@@ -4299,6 +4319,7 @@ const MetricsPanelInner: React.FC<Props> = ({
             {mod.shaper_graphs ? (
               <KlipperShaperPsdCard
                 graphs={mod.shaper_graphs}
+                initialAxis={limAxis}
                 adxlVsNozzle={mod.adxl_vs_nozzle_diagnostic}
                 frameDampingRatio={mod.frame_damping_ratio}
                 extrusionFilling={sim.geometry.extrusion_filling}
@@ -4309,7 +4330,7 @@ const MetricsPanelInner: React.FC<Props> = ({
             ) : (
               <div className="section-card">
                 <div className="section-title">
-                  <span>Klipper Input Shaper (PSD)</span>
+                  <span id="mp-shaper-graph" tabIndex={-1}>Klipper Input Shaper (PSD)</span>
                 </div>
                 <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.45 }}>
                   Synthetic Klipper ADXL345 PSD curves are unavailable for this simulation result.
@@ -4358,6 +4379,7 @@ const MetricsPanelInner: React.FC<Props> = ({
             />
 
             <details
+              id="mp-adxl"
               className="sub-accordion"
               onToggle={(e) => {
                 if ((e.currentTarget as HTMLDetailsElement).open) setAdxlAccordionOpened(true);
@@ -5997,31 +6019,37 @@ const MetricsPanelInner: React.FC<Props> = ({
           <>
             <div className="section-card">
               <div className="section-title">
-                <span>Stock Bar &amp; Export</span>
-                {bomLoading && <span style={{ color: "var(--muted)", fontSize: 11 }}>Updating...</span>}
+                <span>Stock length &amp; export</span>
+                {bomLoading && <span className="muted-note" role="status">Updating…</span>}
               </div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <div className="chip-group">
+              <div className="bom-stock-actions">
+                <div className="chip-group" role="group" aria-label="Stock bar length">
                   {[1000, 2000].map((len) => (
                     <button
                       key={len}
+                      type="button"
                       className={`chip-btn ${stockLengthMm === len ? "active" : ""}`}
- aria-pressed={stockLengthMm === len}
+                      aria-pressed={stockLengthMm === len}
                       onClick={() => onStockLengthChange(len)}
                     >
-                      {len}mm Stock
+                      {len} mm
                     </button>
                   ))}
                 </div>
                 <button
+                  type="button"
                   className="btn primary"
-                  style={{ padding: "5px 10px", fontSize: 12 }}
-                  disabled={!bom}
+                  disabled={!bom || bomLoading}
                   onClick={onDownloadBomCsv}
                 >
                   Download CSV
                 </button>
               </div>
+              {bom && bom.stock_nesting.length > 0 && (
+                <div className="hint-line">
+                  Choose the length you can buy. See Stock Bar Nesting below for the number of bars and leftover material.
+                </div>
+              )}
             </div>
 
             {!bom ? (
@@ -6142,7 +6170,7 @@ const MetricsPanelInner: React.FC<Props> = ({
                   <div className="section-card">
                     <div className="section-title">
                       <span>Stock Bar Nesting</span>
-                      <span style={{ color: "var(--muted)", fontSize: 11 }}>{stockLengthMm}mm bars</span>
+                      <span className="muted-note">{stockLengthMm} mm bars</span>
                     </div>
                     {bom.stock_nesting.map((sn) => (
                       <div className="nesting-group" key={`${sn.profile_id}-${sn.material_id}`}>

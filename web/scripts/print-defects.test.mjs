@@ -91,8 +91,9 @@ test("3D print uses bed coordinates, exact partial strokes, corner markers and b
 });
 
 test("HUD distinguishes whole-job decay and layer peak, discloses sampled and legacy data", () => {
-  const hud = (data, channel) => renderToStaticMarkup(createElement(PrintDefectHud, {
+  const hud = (data, channel, onOpenSource) => renderToStaticMarkup(createElement(PrintDefectHud, {
     report: data, channel, map: mapPrintDefects(data, channel, 0), layerLimit: 0,
+    onOpenSource,
   }));
   const ring = hud(report, "ringing");
   assert.match(ring, /X 9.0 mm · Y 8.0 mm/);
@@ -103,6 +104,10 @@ test("HUD distinguishes whole-job decay and layer peak, discloses sampled and le
   assert.match(ring, /Through layer 1 \/ 2/);
   const dim = hud(report, "dimensions");
   assert.match(dim, /140 µm/);
+  assert.match(dim, /140 µm in view/);
+  assert.match(dim, /aria-valuetext="Layer 1 of 2"/);
+  assert.doesNotMatch(dim, /class="print-source-line"/);
+  assert.match(hud(report, "dimensions", assert.fail), /class="print-source-line"[^>]*>G-code line 42<\/button>/);
   assert.match(dim, /Job peak 175 µm/);
   assert.match(dim, /2 over in job/);
   assert.match(dim, /Shaper limit 120 µm/);
@@ -115,6 +120,27 @@ test("HUD distinguishes whole-job decay and layer peak, discloses sampled and le
   assert.equal(mapPrintDefects(legacy, "surface", 1).peak, undefined);
   assert.match(hud({ ...report, quality_score_status: "infeasible_motion" }, "ringing"), /Motion infeasible/);
   assert.match(hud({ ...report, segments: [] }, "surface"), /No deposited path/);
+});
+
+test("Reset View fits small and large frames into the visible 3D area on a phone and desktop", async () => {
+  const { printerCameraFrame, toThree } = await vite.ssrLoadModule("/src/viewport/geometryHelpers.ts");
+  for (const [width, height, top, bottom] of [[375, 672, 94, 610], [740, 856, 74, 580], [370, 460, 100, 280]]) {
+    const camera = new PerspectiveCamera(42, width / height, 0.05, 200);
+    for (const [x, y, z] of [[250, 300, 360], [510, 560, 615], [850, 950, 1150]]) {
+      const frame = printerCameraFrame([x, y, z], 42, width, height, top, bottom);
+      camera.position.copy(frame.position);
+      camera.lookAt(frame.target);
+      camera.updateMatrixWorld();
+      for (const i of [0, x]) for (const j of [0, y]) for (const k of [0, z]) {
+        const p = toThree([i, j, k], x / 2, y / 2).project(camera);
+        assert.ok(Math.abs(p.x) < 1 && Math.abs(p.z) < 1);
+        const row = height * (1 - p.y) / 2;
+        assert.ok(row > top + 10 && row < bottom - 10);
+      }
+    }
+  }
+  assert.equal(printerCameraFrame([0, 320, 360], 42, 320, 400, 60, 340), null);
+  assert.equal(printerCameraFrame([300, 320, 360], 42, 0, 0, 0, 0), null);
 });
 
 test("Fit print keeps every projected corner between the HUDs after desktop/mobile resize", () => {
@@ -223,6 +249,11 @@ test("inspection tolerance affects only exceedances and marker size, including s
 });
 
 test("mode controls remain reachable when empty and legacy flow uses only available means", () => {
+  const pending = renderToStaticMarkup(createElement(PrintDefectHud, {
+    report: null, map: null, modeControls: createElement("button", null, "Cancel"),
+  }));
+  assert.match(pending, /Print setup.*Cancel/);
+  assert.doesNotMatch(pending, /No deposited path|Fit print/);
   const empty = { ...report, segments: [] };
   const html = renderToStaticMarkup(createElement(PrintDefectHud, {
     report: empty, channel: "ringing", map: mapPrintDefects(empty, "ringing", 0), layerLimit: 0,

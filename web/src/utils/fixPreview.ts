@@ -2,6 +2,7 @@ import { PrinterBOMResponse, PrinterSpecData, SimulationResponse } from "../type
 import type { GuidedProblem, WizardGoal } from "./guidedDiagnostics";
 import {
   achievableAccelMmS2,
+  buildCostPerHz,
   buildCostUsd,
   formatUsd,
   inertialFlexUm,
@@ -53,8 +54,7 @@ const GOAL_UNITS = { accel: "mm/s²", quality: "Hz", flow: "mm³/s", stiffness: 
 
 function goalValue(sim: SimulationResponse, bom: PrinterBOMResponse | null, goal: WizardGoal) {
   if (goal !== "budget") return PHYSICAL_READINGS[goal](sim);
-  const cost = buildCostUsd(sim, bom);
-  return cost == null ? null : cost / Math.max(1, shaperResonanceHz(sim));
+  return buildCostPerHz(sim, bom);
 }
 
 function goalPrecision(goal: WizardGoal) {

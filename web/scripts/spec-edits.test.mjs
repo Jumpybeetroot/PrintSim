@@ -241,7 +241,9 @@ test("Guided ranks problems for the current goal and leaves the upgrade choice t
   assert.match(flowH.topProblem.noUpgradeReason, /No compatible hotend replacement/);
 
   const budgetH = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "budget");
-  assert.match(budgetH.limiterHeadline, /Best value:.*\$23\.37\/Hz/);
+  assert.equal(budgetH.limiterHeadline, "$23.37/Hz for this build");
+  assert.match(budgetH.limiterDetail, /\$972\.00 in parts ÷ 41\.60 Hz on Y/);
+  assert.ok(budgetH.limiterHeadline.includes(fixPreview.guidedGoalReading(sim, null, "budget").text));
   assert.equal(budgetH.topFixProblem.fixes[0].lowCost, true);
 
   // Motor-limited machine must report motor torque as the active accel limiter
@@ -276,6 +278,7 @@ test("the printer chooser starts with the current model and offers import for th
   }));
   const html = render(presets[1].id);
   assert.equal(html.match(/role="dialog"/g).length, 1);
+  assert.match(html, /<a [^>]*href="[^"]+\.pdf"[^>]*target="_blank"[^>]*>How to use Studio \(PDF\)<\/a>/);
   assert.match(html, /aria-label="Filter printers"/);
   assert.match(html, /<input[^>]*checked=""[^>]*value="siboor_voron_trident_awd_300"/);
   assert.match(html, />Import printer.cfg</);
@@ -337,7 +340,11 @@ test("Guided distinguishes configured acceleration from the modeled limit and pr
   const result = () => guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "accel", null, [], targets);
   assert.match(result().targetCheck.text, /600 mm\/s² headroom/);
   assert.match(result().limiterDetail, /Configured 10,000/);
+  assert.equal(result().limiterTone, "ok");
   spec.kinematics.max_accel_mm_s2 = 4000;
+  assert.equal(result().limiterTag, "Configured below target");
+  assert.equal(result().limiterTone, "warn");
+  assert.match(result().nextCheck, /1,000 mm\/s² below target/);
   assert.match(result().nextCheck, /firmware limit/);
   targets.acceleration_mm_s2 = "10000";
   assert.match(result().targetCheck.text, /4,400 mm\/s² short/);
@@ -1032,6 +1039,32 @@ test("goal changes use displayed precision and the direction of the selected met
   assert.deepEqual(fixPreview.guidedGoalDelta(current, next, "budget"), { text: "Unknown", tone: "neutral" });
 });
 
+test("Stiffer Frame and Compare label the same load as the structural flex value", async () => {
+  const { describeLimitingSubsystem } = await vite.ssrLoadModule("/src/components/BaselineCompareDrawer.tsx");
+  const { sim, spec } = makeTridentFixture();
+  const read = () => guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "stiffness");
+  const fea = sim.static_fea;
+  fea.accel_deflection_x_um = 10.2;
+  fea.accel_deflection_y_um = 7.42;
+  assert.equal(costs.inertialFlex(sim).axis, "X");
+  assert.match(read().limiterDetail, /on X is 67 N\/mm/);
+  fea.structural_flex_x_um = 10.2;
+  fea.structural_flex_y_um = 20.76;
+  assert.equal(costs.inertialFlexUm(sim), 20.76);
+  assert.match(read().limiterHeadline, /20\.8 µm of flex under Y acceleration/);
+  assert.match(read().limiterDetail, /on Y is 48 N\/mm/);
+  assert.equal(describeLimitingSubsystem(sim, "stiffness"), "Y-Axis Structural Flex");
+  for (const [goal, action] of [["stiffness", "View flex"], ["budget", "Bill of materials"]]) {
+    const html = renderToStaticMarkup(createElement(GuidedGoalHero, {
+      sim, goal, catalog: null, inputsCurrent: true, onInspectModalMode() {}, onOpenGoalTool() {},
+    }));
+    assert.ok(html.includes(">" + action + "</button>"));
+  }
+  fea.structural_flex_x_um = 20.76;
+  assert.equal(costs.inertialFlex(sim).axis, "X/Y");
+  assert.doesNotMatch(read().limiterDetail, /N\/mm/);
+});
+
 test("BaselineCompareDrawer collapses zero-delta rows when identical and leads with goal & limiter shift when changed", () => {
   const { spec, sim } = makeTridentFixture();
 
@@ -1045,11 +1078,13 @@ test("BaselineCompareDrawer collapses zero-delta rows when identical and leads w
     onApplySpec: () => {},
   }));
   assert.match(identicalHtml, /data-compare-state="identical"/);
-  assert.match(identicalHtml, /No changes from Stock LDO Voron Trident Rev D \(300\) yet/);
+  assert.match(identicalHtml, /Stock LDO Voron Trident Rev D \(300\)/);
+  assert.match(identicalHtml, /Your build matches the baseline/);
+  assert.match(identicalHtml, /Edit a part or apply an upgrade/);
   assert.match(identicalHtml, /Suggested Next Edit/);
   assert.match(identicalHtml, /<option value="" selected="">Choose an upgrade…<\/option>/);
   assert.doesNotMatch(identicalHtml, />Apply to build</);
-  assert.match(identicalHtml, /Show all \d+ identical rows/);
+  assert.match(identicalHtml, /Show all \d+ values/);
   assert.doesNotMatch(identicalHtml, /<tbody>/);
   assert.match(identicalHtml, /Coincident curves/);
 
@@ -1148,6 +1183,22 @@ test("accessible chart helpers extract salient PSD peaks, Compare shifts, and Wo
   assert.match(shaperHtml, /aria-live="polite"/);
   assert.match(shaperHtml, /Salient peaks &amp; limits \(table\)/);
   assert.match(shaperHtml, /<table class="psd-table chart-a11y-table">/);
+
+  // The limiting axis opens first. Keep the peak and the filter distinct
+  // and leave a different axis's longer troubleshooting notes out of view.
+  const yHtml = renderToStaticMarkup(createElement(KlipperShaperPsdCard, {
+    initialAxis: "Y", changed: false,
+    graphs: {
+      x: { ...graphX, zv_readiness: { status: "ready", summary: "X-specific advice" } },
+      y: { ...graphX, axis: "Y", peak_freq_hz: 41, recommended_shaper: "MZV", recommended_freq_hz: 42.74,
+        zv_readiness: { status: "not_ready", summary: "Y-specific advice" } },
+    },
+  }));
+  assert.match(yHtml, /psd-axis-btn active" aria-pressed="true"[^>]*>.*?Y Axis<\/strong>/);
+  assert.match(yHtml, /Peak 41\.0 Hz<\/span><span class="psd-axis-rec">MZV 42\.7 Hz/);
+  assert.match(yHtml, /<details class="psd-choice-notes"><summary>Shaper choice and diagnostics<\/summary>.*Y-specific advice/);
+  assert.doesNotMatch(yHtml, /X-specific advice/);
+  assert.ok(yHtml.indexOf("</details>") < yHtml.indexOf("chart-a11y-focus-frame"));
 
   // SSR render of BaselineCompareDrawer with shaper_graphs includes dual-PSD keyboard table & live readout
   const { spec, sim } = makeTridentFixture();
@@ -1657,14 +1708,15 @@ test("print results resolve equal visible savings by price and scope the verdict
     builds, result, name: "part.gcode", hotends: true, ...inputs,
   }));
   const partial = show({ pendingCount: 2 });
-  assert.match(partial, /Revo covers this print’s flow demand\. Dragon HF saves 0 seconds for an added \$38\./);
-  assert.match(partial, /matches or beats the 4 upgrades with time estimates/);
-  assert.doesNotMatch(partial, /all 4 compared upgrades/);
+  assert.match(partial, /Revo covers this print’s flow demand\. The current build and the 4 upgrades with estimates take 10 s on this print, rounded to 0\.1 s\./);
+  assert.doesNotMatch(partial, /all 4|saves 0 seconds/);
   assert.deepEqual([...partial.matchAll(/scope="row">([^<]+)/g)].map((match) => match[1]), [
     "Revo", "Dragon HF", "Second at $38", "Expensive", "Unpriced",
   ]);
-  assert.match(show({}), /matches or beats all 4 compared upgrades/);
-  assert.doesNotMatch(show({ unavailableCount: 1 }), /all 4 compared upgrades/);
+  assert.match(show({}), /all 4 upgrades tested take 10 s/);
+  assert.doesNotMatch(show({ unavailableCount: 1 }), /all 4/);
+  assert.match(show({ builds: [builds[0], { ...builds[3], addedCostUsd: -3.5 }, builds[1]] }),
+    /Dragon HF takes the same time and lowers build cost by \$3.50/);
 
   const travel = show({ builds: [builds[0], { ...builds[3], addedCostUsd: -3.5 }],
     result: { ...result, peak_requested_flow_mm3_s: 0, results: [result.results[0], { id: "dragon", time_s: 12 }] },

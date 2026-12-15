@@ -71,36 +71,12 @@ const FOCUS_PRESETS: readonly FocusPreset[] = [
     title: "All subsystems realistic (default)",
     keepActiveKey: null,
   },
-  {
-    id: "frame",
-    label: "Frame",
-    title: "Focus on Frame & Feet only (rigidify Gantry, Belts, Motors, Toolhead, Bed)",
-    keepActiveKey: "rigid_frame",
-  },
-  {
-    id: "gantry",
-    label: "Gantry",
-    title: "Focus on Gantry & Brackets only (rigidify Frame, Belts, Motors, Toolhead, Bed)",
-    keepActiveKey: "rigid_gantry",
-  },
-  {
-    id: "belts",
-    label: "Belts",
-    title: "Focus on Belts & Idlers only (rigidify Frame, Gantry, Motors, Toolhead, Bed)",
-    keepActiveKey: "rigid_belts",
-  },
-  {
-    id: "motors",
-    label: "Motors",
-    title: "Focus on Motors & Drive only (rigidify Frame, Gantry, Belts, Toolhead, Bed)",
-    keepActiveKey: "rigid_motors",
-  },
-  {
-    id: "toolhead",
-    label: "Toolhead",
-    title: "Focus on Toolhead & Hotend only (rigidify Frame, Gantry, Belts, Motors, Bed)",
-    keepActiveKey: "rigid_toolhead",
-  },
+  ...ISOLATION_SUBSYSTEMS.map((item) => ({
+    id: item.shortId,
+    label: `${item.shortLabel} only`,
+    title: `Keep ${item.label} flexible and treat all other subsystems as rigid`,
+    keepActiveKey: item.key,
+  })),
 ];
 
 export function normalizeIsolation(
@@ -176,29 +152,11 @@ export const ShaperIsolationCard: React.FC<ShaperIsolationCardProps> = ({
   };
 
   const handlePreset = (preset: FocusPreset) => {
-    if (preset.keepActiveKey === null) {
-      applyIsolation(
-        {
-          rigid_frame: false,
-          rigid_gantry: false,
-          rigid_belts: false,
-          rigid_motors: false,
-          rigid_toolhead: false,
-          rigid_bed: false,
-        },
-        "Shaper focus: Full Machine"
-      );
-      return;
+    const next = normalizeIsolation();
+    if (preset.keepActiveKey) {
+      for (const item of ISOLATION_SUBSYSTEMS) next[item.key] = item.key !== preset.keepActiveKey;
     }
-    const next: Required<SubsystemIsolationSpecData> = {
-      rigid_frame: preset.keepActiveKey !== "rigid_frame",
-      rigid_gantry: preset.keepActiveKey !== "rigid_gantry",
-      rigid_belts: preset.keepActiveKey !== "rigid_belts",
-      rigid_motors: preset.keepActiveKey !== "rigid_motors",
-      rigid_toolhead: preset.keepActiveKey !== "rigid_toolhead",
-      rigid_bed: preset.keepActiveKey !== "rigid_bed",
-    };
-    applyIsolation(next, `Shaper focus: ${preset.label} only`);
+    applyIsolation(next, `Shaper focus: ${preset.label}`);
   };
 
   const handleToggle = (item: SubsystemItem) => {
@@ -214,7 +172,8 @@ export const ShaperIsolationCard: React.FC<ShaperIsolationCardProps> = ({
   };
 
   return (
-    <div className={`section-card shaper-iso-card ${isAnyRigid ? "active" : ""}`}>
+    <section className={`section-card shaper-iso-card ${isAnyRigid ? "active" : ""}`}
+      tabIndex={-1} aria-label="Shaper focus">
       <div className="section-title shaper-iso-header">
         <span>Shaper Focus / Subsystem Isolation</span>
         <span className="shaper-iso-header-right">
@@ -237,8 +196,7 @@ export const ShaperIsolationCard: React.FC<ShaperIsolationCardProps> = ({
       </div>
 
       <p className="shaper-iso-hint">
-        Turn off subsystems (idealize as rigid) to isolate what limits your shaper score. Real
-        moving masses are preserved.
+        Choose one subsystem to keep flexible, or restore all six with <strong>Full Machine</strong>.
       </p>
 
       <div className="shaper-iso-presets" role="group" aria-label="Quick focus presets">
@@ -259,6 +217,9 @@ export const ShaperIsolationCard: React.FC<ShaperIsolationCardProps> = ({
         })}
       </div>
 
+      <p className="shaper-iso-hint">
+        Switch individual parts between <strong>ON</strong> and <strong>RIGID</strong>. Moving mass stays the same.
+      </p>
       <div className="shaper-iso-grid" role="group" aria-label="Active subsystems">
         {ISOLATION_SUBSYSTEMS.map((item) => {
           const isRigid = iso[item.key];
@@ -283,6 +244,6 @@ export const ShaperIsolationCard: React.FC<ShaperIsolationCardProps> = ({
           );
         })}
       </div>
-    </div>
+    </section>
   );
 };

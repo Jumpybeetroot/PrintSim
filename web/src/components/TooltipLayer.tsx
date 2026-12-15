@@ -59,8 +59,11 @@ export const TooltipLayer: React.FC = () => {
         delete src.dataset.tip;
       }
       const anchor = anchorRef.current;
-      if (anchor?.getAttribute("aria-describedby") === TOOLTIP_ID) {
-        anchor.removeAttribute("aria-describedby");
+      const ids = anchor?.getAttribute("aria-describedby")?.split(/\s+/);
+      if (anchor && ids?.includes(TOOLTIP_ID)) {
+        const otherIds = ids.filter(id => id !== TOOLTIP_ID).join(" ");
+        if (otherIds) anchor.setAttribute("aria-describedby", otherIds);
+        else anchor.removeAttribute("aria-describedby");
       }
       sourceRef.current = null;
       anchorRef.current = null;
@@ -83,7 +86,9 @@ export const TooltipLayer: React.FC = () => {
       source.removeAttribute("title");
       sourceRef.current = source;
       anchorRef.current = anchor;
-      anchor.setAttribute("aria-describedby", TOOLTIP_ID);
+      // Retain linked values such as the acceleration on each print mode.
+      const description = anchor.getAttribute("aria-describedby");
+      anchor.setAttribute("aria-describedby", description ? description + " " + TOOLTIP_ID : TOOLTIP_ID);
       setPos(null);
       setTip({ text, rect: anchor.getBoundingClientRect() });
     };

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 import typer
 import uvicorn
@@ -50,6 +50,33 @@ app.command("firmware-attribution")(attribution_command)
 app.command("firmware-diagnose")(diagnose_command)
 
 
+NozzlePosition = Annotated[
+    tuple[float, float, float] | None,
+    typer.Option(
+        "--nozzle-mm",
+        metavar="X Y Z",
+        help="Match Studio’s Move Head position in millimeters. Omit to center the gantry.",
+    ),
+]
+
+
+def _nozzle_position_options(
+    spec: PrinterSpec, nozzle_mm: tuple[float, float, float] | None,
+) -> dict[str, Any]:
+    """Use the same reference and coordinates for the solve and its replay manifest."""
+    if nozzle_mm is None:
+        return {}
+    volume = spec.kinematics.build_volume_mm
+    for axis, coordinate, span in zip("XYZ", nozzle_mm, volume, strict=True):
+        if span <= 0 or not 0 <= coordinate <= span:
+            raise typer.BadParameter(
+                f"{axis} must be between 0 and {span:g} mm for this printer.", param_hint="--nozzle-mm"
+            )
+    # RunManifest represents travel fractions to six decimal places.
+    relative = tuple(round(value / span, 6) for value, span in zip(nozzle_mm, volume, strict=True))
+    return {"toolhead_rel_pos": relative, "position_ref": "nozzle"}
+
+
 @app.command()
 def evaluate(
     spec_path: Path = typer.Argument(..., exists=True, help="Path to printer YAML spec"),
@@ -67,9 +94,11 @@ def evaluate(
     ),
     fine_detail_speed: float = typer.Option(300.0, "--fine-detail-speed", help="Path speed for --fine-detail (mm/s)"),
     manifest: bool = typer.Option(False, "--manifest", help="Include deterministic RunManifest in output"),
+    nozzle_mm: NozzlePosition = None,
 ) -> None:
     """Run full multiphysics evaluation (FEA, modal, kinematics, thermal, virtual print)."""
     spec = PrinterSpec.from_yaml(spec_path)
+    pose = _nozzle_position_options(spec, nozzle_mm)
     gcode_text = gcode.read_text(encoding="utf-8") if gcode else None
     report = evaluate_printer(
         spec,
@@ -77,6 +106,7 @@ def evaluate(
         filament_id=filament,
         kalico_fine_detail=fine_detail,
         fine_detail_speed_mm_s=fine_detail_speed,
+        **pose,
     )
     run_manifest_dict = None
     if manifest:
@@ -88,6 +118,7 @@ def evaluate(
             gcode_text=gcode_text,
             kalico_fine_detail=fine_detail,
             fine_detail_speed_mm_s=fine_detail_speed,
+            **pose,
         ).to_dict()
 
     if json_out:
@@ -111,6 +142,16 @@ def evaluate(
     table = Table(show_header=True, header_style="bold magenta")
     table.add_column("Subsystem")
     table.add_column("Key Metrics")
+
+    if nozzle_mm is not None:
+        details = " · ".join(f"{axis} {value:g} mm" for axis, value in zip("XYZ", nozzle_mm, strict=True))
+        clearance = report.collision.pose_clearance or {}
+        gap = clearance.get("min_clearance_mm")
+        if gap is not None:
+            details += f" | Minimum modeled clearance {gap:+.1f} mm"
+        if clearance.get("has_pose_collision"):
+            details += " | [bold red]Collision at this pose. Check geometry first.[/bold red]"
+        table.add_row("Nozzle position", details)
 
     fea = report.static_fea
     mod = report.modal_fea
@@ -4128,6 +4169,7 @@ def run_manifest_cmd(
     filament: str = typer.Option("pla", "--filament", "-f", help="Filament ID"),
     bundle_spec: bool = typer.Option(False, "--bundle-spec", help="Include full spec payload in manifest"),
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON manifest"),
+    nozzle_mm: NozzlePosition = None,
 ) -> None:
     """Build a deterministic RunManifest for reproducibility and caching."""
     from printsim.engine.manifest import build_run_manifest
@@ -4139,6 +4181,7 @@ def run_manifest_cmd(
         filament_id=filament,
         gcode_text=gcode_text,
         bundle_spec=bundle_spec,
+        **_nozzle_position_options(spec, nozzle_mm),
     )
     data = manifest_obj.to_dict()
     if json_out:

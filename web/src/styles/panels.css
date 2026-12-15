@@ -1,3 +1,17 @@
+.bom-stock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bom-stock-actions .chip-btn {
+  min-height: 32px;
+  text-transform: none;
+  white-space: nowrap;
+}
+
 /* ==========================================================================
    Clean HUD Inline Toggle, Deep Engineering Accordions & Design Sub-Accordions
    ========================================================================== */
@@ -1238,6 +1252,44 @@
 .adxl-next-meas-metric {
   font-size: var(--fs-xs);
   color: var(--muted);
+}
+
+.gcode-editor p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.gcode-editor p[role="alert"] {
+  color: var(--amber-text);
+}
+
+.gcode-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.gcode-actions .btn {
+  position: relative;
+  padding-inline: 8px;
+}
+
+.gcode-actions label:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.gcode-actions label:has(:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.gcode-editor textarea.code-editor {
+  min-height: clamp(176px, 40dvh, 460px);
 }
 
 /* Topbar Compare Button */
@@ -2638,7 +2690,7 @@
   }
 
   .topbar {
-    padding: 0 12px;
+    padding: 6px 12px;
     gap: 10px;
   }
 
@@ -2651,8 +2703,8 @@
   }
 }
 
-@media (max-width: 1240px) {
-  .brand-subtitle {
+@media (max-width: 1620px) {
+  .topbar:has(.topbar-menu-wrap) .brand-subtitle {
     display: none;
   }
 }
@@ -3061,6 +3113,11 @@
 
 .gw-goal-controls .gw-target-fields {
   margin: 0;
+}
+
+.gw-goal-controls > .gw-hint {
+  margin: 0;
+  line-height: 1.45;
 }
 
 .gw-goal-controls label {
@@ -3988,7 +4045,7 @@
 .gw-target-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 8px 0 4px; }
 .gw-target-fields label { display: grid; flex: 1 1 110px; gap: 4px; min-width: 0; }
 .gw-target-fields input { width: 100%; min-width: 0; }
-.gw-target-fields .chip-btn { min-height: 32px; }
+.gw-target-fields .chip-btn { min-height: 32px; text-transform: none; }
 .gw-target-margin { display: block; margin-top: 4px; color: var(--text-2); font-size: var(--fs-sm); }
 .gw-options-controls {
   display: flex;
@@ -4221,6 +4278,11 @@
   flex-wrap: wrap;
   gap: 6px;
   padding-top: 4px;
+}
+
+.gw-goal-actions .chip-btn {
+  text-transform: none;
+  min-height: 28px;
 }
 
 /* ─── Usability: Search Trigger, Modified-from-Stock, Plain-English KPIs, Jump Highlight ─── */

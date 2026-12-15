@@ -20,9 +20,12 @@ import { hasUpgradeSuggestion, remainingUpgradeProblems, type SkippedUpgrade } f
 import { inferAutoXBeamMaterial, isCarbonTubeMaterial } from "./beamMaterials";
 import {
   achievableAccelMmS2,
+  buildCostPerHz,
   buildCostUsd,
+  displayHz,
   formatUsd,
-  inertialFlexUm,
+  inertialFlex,
+  limitingModeIndex,
   shaperResonanceHz,
 } from "./simMetrics";
 import { applyToolheadPreset } from "./toolheadPresets";
@@ -384,6 +387,7 @@ export function buildGuidedProblems(
     spec.architecture === "corexy" || spec.architecture === "box_cartesian";
   const mod = sim.modal_fea;
   const lim = mod.limiting_modal_summary;
+  const limitingIndex = limitingModeIndex(sim);
   const ml = sim.motion_limits;
   const th = sim.thermal;
   const ts = sim.thermal_structural;
@@ -531,11 +535,11 @@ export function buildGuidedProblems(
       stepLabel: "Adjust Motion →",
       fixes,
       inspect:
-        lim?.primary_structural_mode_number != null
+        limitingIndex >= 0
           ? {
               kind: "modal_mode",
               label: "Animate Mode",
-              modeIdx: Math.max(0, lim.primary_structural_mode_number - 1),
+              modeIdx: limitingIndex,
             }
           : undefined,
     });
@@ -671,11 +675,11 @@ export function buildGuidedProblems(
       stepLabel: "Adjust Frame →",
       fixes,
       inspect:
-        lim?.primary_structural_mode_number != null
+        limitingIndex >= 0
           ? {
               kind: "modal_mode",
               label: "Animate Mode",
-              modeIdx: Math.max(0, lim.primary_structural_mode_number - 1),
+              modeIdx: limitingIndex,
             }
           : undefined,
     });
@@ -1127,7 +1131,7 @@ export function buildGuidedGoalHeadline(
   const otherEffHz = otherShaper?.effective_freq_hz ?? null;
   const achievableAccel = achievableAccelMmS2(sim);
   const accelLimFactor = ml?.accel_limiting_factor ?? "shaper";
-  const flexUm = inertialFlexUm(sim);
+  const { axis: flexAxis, um: flexUm } = inertialFlex(sim);
   const curCost = buildCostUsd(sim, bom);
 
   const shares = lim?.compliance_share_pct ?? mod.accel_bottleneck?.shares_pct;
@@ -1221,31 +1225,35 @@ export function buildGuidedGoalHeadline(
       limiterTone = margin?.meets ? "ok" : margin?.meets === false ? "warn" : "info";
     }
   } else if (goal === "stiffness") {
-    const minStiff = Math.min(fea.toolhead_stiffness_x_n_per_mm, fea.toolhead_stiffness_y_n_per_mm);
-    const flexAxis = fea.accel_deflection_y_um >= fea.accel_deflection_x_um ? "Y" : "X";
-    limiterHeadline = `${flexAxis}-axis flex reaches ${flexUm.toFixed(1)} µm under accel (${Math.round(minStiff)} N/mm)`;
-    limiterDetail = `Static gravity sag is ${fea.gravity_sag_toolhead_um.toFixed(1)} µm${sharePhrase ? ` · ${sharePhrase} on ${limAxis}` : ""}.`;
+    const stiffness = flexAxis === "X" ? fea.toolhead_stiffness_x_n_per_mm
+      : flexAxis === "Y" ? fea.toolhead_stiffness_y_n_per_mm : null;
+    limiterHeadline = `${flexUm.toFixed(1)} µm of flex under ${flexAxis} acceleration`;
+    limiterDetail = `Gravity sag is ${fea.gravity_sag_toolhead_um.toFixed(1)} µm.` +
+      (stiffness != null ? ` Toolhead stiffness on ${flexAxis} is ${Math.round(stiffness)} N/mm.` : "");
     nextCheck = "Check the frame joints and beam settings against your build before comparing braces.";
     limiterTag = flexUm > 20 ? "High Flex" : "Stiffness Limit";
     limiterTone = flexUm > 25 ? "bad" : flexUm > 10 ? "warn" : "ok";
   } else if (goal === "quality") {
-    limiterHeadline = `${limAxis} resonance at ${limEffHz.toFixed(1)} Hz sets corner ringing`;
-    limiterDetail = `${limShaperName} shaper on ${limAxis}${otherEffHz != null ? ` (vs ${otherAxis} ${otherEffHz.toFixed(1)} Hz)` : ""} · inertial nozzle flex ${flexUm.toFixed(1)} µm${sharePhrase ? ` · ${sharePhrase}` : ""}.`;
+    limiterHeadline = `${limAxis} resonance at ${displayHz(limEffHz)} Hz sets corner ringing`;
+    limiterDetail = `${limShaperName} shaper on ${limAxis}${otherEffHz != null ? ` (vs ${otherAxis} ${displayHz(otherEffHz)} Hz)` : ""} · inertial nozzle flex ${flexUm.toFixed(1)} µm${sharePhrase ? ` · ${sharePhrase}` : ""}.`;
     nextCheck = `Compare the modeled ${limAxis}-axis frequency with a measured resonance test before changing the shaper.`;
     limiterTag = `${limAxis} ${Math.round(limEffHz)} Hz`;
     limiterTone = limEffHz < 45 ? "warn" : "info";
   } else if (goal === "budget") {
-    nextCheck = "Start with tuning options, then compare added cost against the predicted gain.";
-    const costPerHz = curCost != null ? curCost / Math.max(1, limEffHz) : null;
+    nextCheck = "Start with low-cost adjustments. Check purchase prices before applying an upgrade.";
+    const costPerHz = buildCostPerHz(sim, bom);
     if (costPerHz != null && curCost != null) {
-      limiterHeadline = `Best value: ${limAxis} limits build to ${Math.round(achievableAccel).toLocaleString()} mm/s² ($${costPerHz.toFixed(2)}/Hz)`;
-      limiterDetail = `Current build is ${formatUsd(curCost)} (${limAxis} ${limEffHz.toFixed(1)} Hz). Prioritizing low-cost upgrades first.`;
-      limiterTag = `${formatUsd(curCost)} · $${costPerHz.toFixed(0)}/Hz`;
+      limiterHeadline = `${formatUsd(costPerHz, 2)}/Hz for this build`;
+      const divisor = limEffHz < 1 ? "1 Hz (minimum for this ratio)" : `${limEffHz.toFixed(2)} Hz on ${limAxis}`;
+      limiterDetail = `${formatUsd(curCost, 2)} in parts ÷ ${divisor}. A lower cost per hertz is better when both builds meet your goal.`;
+      limiterTag = `${Math.round(achievableAccel).toLocaleString()} mm/s²`;
       limiterTone = "info";
     } else {
-      limiterHeadline = `Best value: ${limAxis} limits build to ${Math.round(achievableAccel).toLocaleString()} mm/s² (cost unknown)`;
-      limiterDetail = `Some BOM items lack prices. Prioritizing low-cost tuning and printed upgrades first.`;
-      limiterTag = "Cost Unknown";
+      limiterHeadline = "Cost per hertz unavailable";
+      limiterDetail = curCost == null
+        ? "Some parts lack prices. Open the bill of materials to find the missing costs."
+        : "This build has no usable resonance estimate. Check the simulation warnings.";
+      limiterTag = curCost == null ? "Cost Unknown" : "Resonance Unknown";
       limiterTone = "warn";
     }
   } else {
@@ -1281,7 +1289,7 @@ export function buildGuidedGoalHeadline(
       limiterTone = "bad";
     } else {
       limiterHeadline = `${limAxis} shaper limits acceleration to ${roundedAccel.toLocaleString()} mm/s²`;
-      limiterDetail = `Modeled ${limAxis}-axis resonance is ${limEffHz.toFixed(1)} Hz (${limShaperName})${sharePhrase ? ` with ${sharePhrase}` : ""}.`;
+      limiterDetail = `Modeled ${limAxis}-axis resonance is ${displayHz(limEffHz)} Hz (${limShaperName})${sharePhrase ? ` with ${sharePhrase}` : ""}.`;
       limiterTag = `${limAxis} Shaper-Limited`;
       limiterTone = roundedAccel < 6500 ? "warn" : "info";
     }
@@ -1291,10 +1299,10 @@ export function buildGuidedGoalHeadline(
     const configured = spec.kinematics.max_accel_mm_s2;
     limiterDetail = `Configured ${configured.toLocaleString()} mm/s². ${limiterDetail}`;
     if (margin?.meets && target) {
-      limiterTone = "ok";
-      limiterTag = "Model meets target";
+      limiterTone = configured < target.value ? "warn" : "ok";
+      limiterTag = configured < target.value ? "Configured below target" : "Model meets target";
       nextCheck = configured < target.value
-        ? "The configured acceleration is below your target. Check the firmware limit first."
+        ? `The model has headroom, but your configuration is ${(target.value - configured).toLocaleString()} mm/s² below target. Check the firmware limit first.`
         : "The modeled acceleration meets your target. Check print time before changing parts.";
     } else {
       if (margin?.meets === false) limiterTone = "warn";

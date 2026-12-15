@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { GuidedGoalControls } from "./GuidedGoalControls";
+import { jumpToControl } from "../utils/settingsSearch";
 import { UpgradeOptimizer } from "./UpgradeOptimizer";
 import type { LocalJobProgress } from "../utils/localJobProgress";
 import {
@@ -128,6 +129,7 @@ import {
 } from "../utils/hotendPresets";
 
 export interface GuidedWizardPanelProps {
+  focusRequest?: { target: "step" | "budget" | "parts"; controlId?: string };
   optimizerInputs?: SimulationInputs;
   optimizerProgress?: LocalJobProgress | null;
   catalog: CatalogResponse | null;
@@ -223,6 +225,7 @@ function formatCostDelta(cur: number, base: number): { text: string; cls: string
 }
 
 export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
+  focusRequest,
   optimizerInputs,
   optimizerProgress,
   catalog,
@@ -271,6 +274,25 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   const [chamberExpanded, setChamberExpanded] = useState<boolean>(false);
 
   const step = controlledStep ?? localStep;
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!focusRequest) return;
+    const frame = requestAnimationFrame(() => {
+      if (focusRequest.controlId && panel.current && jumpToControl(panel.current, focusRequest.controlId)) return;
+      const selector = focusRequest.target === "budget" ? ".upgrade-optimizer"
+        : focusRequest.target === "parts" ? "#gw-compare-parts"
+        : '.gw-goal-chip[aria-pressed="true"], .gw-step-pill[aria-current="step"]';
+      const target = panel.current?.querySelector<HTMLElement>(selector);
+      if (!target) return;
+      if (focusRequest.target === "step") {
+        panel.current?.querySelector(".sidebar-scroll")?.scrollTo({ top: 0 });
+      } else {
+        target.scrollIntoView({ block: "start" });
+      }
+      target.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
   const setStep = (next: number | ((prev: number) => number)) => {
     const resolved = typeof next === "function" ? next(step) : next;
     if (onStepChange) onStepChange(resolved);
@@ -515,7 +537,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   };
 
   return (
-    <aside className="sidebar gw-sidebar">
+    <aside className="sidebar gw-sidebar" ref={panel}>
       <div className="gw-header">
         <div className="gw-header-top">
           <span className="gw-eyebrow">
@@ -523,7 +545,9 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
           </span>
           <div className="gw-header-badges">
             {step === 0 && (
-              <button type="button" className="chip-btn" onClick={() => setStep(5)}>Compare parts</button>
+              <button type="button" className="chip-btn"
+                title="Preview alternative parts against your current build. Use Compare in the toolbar to check an applied change."
+                onClick={() => setStep(5)}>Compare parts</button>
             )}
             {specChanges.length > 0 && onRevertSpecField && onResetAllToBaseline && (
               <ModifiedChangesPopover
@@ -3017,10 +3041,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
 
             {/* Interactive "What do you want to simulate?" Category Cards */}
             <div className="sub-block">
-              <div className="sub-block-title">Compare Upgrades &amp; What-Ifs</div>
+              <div className="sub-block-title" id="gw-compare-parts" tabIndex={-1}>Compare upgrades</div>
               <p className="gw-hint">
-                Pick any part of your printer to simulate multiple alternatives side by side against
-                your current machine.
+                Preview parts against your current build. After you apply a change, use Compare
+                in the toolbar to see it against your baseline.
               </p>
               <div className="gw-sim-grid">
                 {compareCategories.map((cat) => (

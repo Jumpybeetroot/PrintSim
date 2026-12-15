@@ -15,9 +15,12 @@ function pace(estimate: PrintEstimate) {
 }
 
 function payoff(label: string, saved: number, costCents: number | null) {
-  const time = saved < 0 ? `takes ${duration(-saved)} longer` : `saves ${saved === 0 ? "0 seconds" : duration(saved)}`;
+  const time = saved === 0 ? "takes the same time" :
+    saved < 0 ? `takes ${duration(-saved)} longer` : `saves ${duration(saved)}`;
   if (costCents === null) return `${label} ${time}. Its added cost is unknown.`;
-  if (costCents === 0) return `${label} ${time} at the same build cost.`;
+  if (costCents === 0) return saved === 0
+    ? `${label} matches the current print time and build cost.`
+    : `${label} ${time} at the same build cost.`;
   const cost = formatUsd(Math.abs(costCents) / 100, costCents % 100 ? 2 : 0);
   return costCents > 0
     ? `${label} ${time} for an added ${cost}.`
@@ -64,13 +67,17 @@ export function UpgradePrintResults({ builds, result, name, hotends, actions, pe
       : `At the speeds this build reaches, every move stays within the current hotend’s ${currentFlow}.`;
   }
   const partial = pendingCount > 0 || unavailableCount > 0 || upgrades.length < builds.length - 1;
+  const allTied = upgrades.length > 1 && upgrades.every(row => row.saved === 0);
+  const tiedSummary = allTied && (best.cost == null || best.cost >= 0);
   return (
     <div className="gw-print-results">
       <p className="gw-print-payoff">
         {leadWithFlow && `${current.label} covers this print’s flow demand. `}
-        {best ? payoff(best.build.label, best.saved, best.cost) : `Your current build takes an estimated ${duration(baseline.time_s)} on this print.`}
+        {tiedSummary
+          ? `The current build and ${partial ? "the" : "all"} ${upgrades.length} upgrades ${partial ? "with estimates" : "tested"} take ${duration(baseline.time_s)} on this print, rounded to 0.1 s.`
+          : best ? payoff(best.build.label, best.saved, best.cost) : `Your current build takes an estimated ${duration(baseline.time_s)} on this print.`}
       </p>
-      {best && best.saved <= 0 && upgrades.length > 1 &&
+      {!tiedSummary && best && best.saved <= 0 && upgrades.length > 1 &&
         <p>Your current build matches or beats {partial ? `the ${upgrades.length} upgrades with time estimates` : `all ${upgrades.length} compared upgrades`} on print time.</p>}
       <div className="gw-print-caption">
         <strong>{name}</strong><span>{result.move_count.toLocaleString()} moves</span>

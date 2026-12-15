@@ -1,10 +1,16 @@
 .hud-card.print-map {
   display: grid;
-  gap: 6px;
+  gap: 4px;
   width: min(408px, 100%);
-  max-height: 42vh;
+  max-height: 48vh;
   overflow: auto;
   font-variant-numeric: tabular-nums;
+}
+
+@media (max-height: 650px) {
+  .hud-card.print-map {
+    max-height: 42vh;
+  }
 }
 
 .print-map-row,
@@ -63,7 +69,8 @@
   width: 100%;
 }
 
-.print-map .hud-pill[aria-pressed="true"] {
+.print-map-channels .hud-pill[aria-pressed="true"],
+.print-mode-actions .hud-pill[aria-pressed="true"] > :first-child {
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -80,6 +87,18 @@
 .print-map-readout strong {
   font-weight: 600;
   color: var(--text);
+}
+
+.print-source-line {
+  min-height: 26px;
+  padding: 0;
+  font: inherit;
+  border: none;
+  background: transparent;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .print-map-note {

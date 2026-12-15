@@ -31,7 +31,7 @@ import {
 } from "../utils/simMetrics";
 import { diffPrinterSpecs } from "../utils/specDiff";
 import { compareUpgradePrint, printUpgradePayoff, upgradePrintBuild } from "../utils/upgradePrint";
-import { UpgradeDialog } from "./UpgradeDialog";
+import { StudioDialog } from "./StudioDialog";
 import { UpgradeComparison, type ComparisonBaseline } from "./UpgradeComparison";
 import {
   UpgradePrintComparison,
@@ -265,7 +265,7 @@ export const GuidedCompareModal: React.FC<GuidedCompareModalProps> = ({
   const colSpan = canPickTwo ? 5 : 4;
 
   return (
-    <UpgradeDialog title={category.title} onClose={onClose}>
+    <StudioDialog title={category.title} onClose={onClose}>
       {/* Current Machine Snapshot */}
       <div className="gw-options-summary">
         <div>
@@ -578,6 +578,6 @@ export const GuidedCompareModal: React.FC<GuidedCompareModalProps> = ({
           </tbody>
         </table>
       </div>
-    </UpgradeDialog>
+    </StudioDialog>
   );
 };

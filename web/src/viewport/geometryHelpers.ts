@@ -201,6 +201,79 @@ export function disposeGroupChildren(group: THREE.Group): void {
   materials.forEach((m) => m.dispose());
 }
 
+/** Fit the eight box corners between the HUDs, allowing for perspective at each depth. */
+function fitCameraFrame(
+  bounds: THREE.Box3,
+  fovDeg: number,
+  width: number,
+  height: number,
+  top: number,
+  bottom: number,
+  direction: THREE.Vector3
+) {
+  if (bounds.isEmpty() || width <= 0 || height <= 0) return null;
+  // If the HUDs overlap there is no unobscured region. Keep a usable view
+  // until the next resize instead of dividing by zero or moving past the far plane.
+  if (bottom - top < 64) {
+    top = 0;
+    bottom = height;
+  }
+  const focalPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(fovDeg / 2)));
+  const halfWidth = Math.max(1, (width - 32) * 0.45);
+  const halfHeight = (bottom - top - 24) * 0.45;
+  const shift = ((top + bottom - height) / 2) / focalPx;
+  direction.normalize();
+  const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize();
+  const up = new THREE.Vector3().crossVectors(direction, right);
+  const center = bounds.getCenter(new THREE.Vector3());
+  const corner = new THREE.Vector3();
+  let distance = 0.25;
+  for (const x of [bounds.min.x, bounds.max.x]) {
+    for (const y of [bounds.min.y, bounds.max.y]) {
+      for (const z of [bounds.min.z, bounds.max.z]) {
+        corner.set(x, y, z).sub(center);
+        const depth = corner.dot(direction);
+        // The shifted optical axis displaces nearer corners more than distant ones.
+        const screenX = Math.abs(corner.dot(right)) / halfWidth;
+        const screenY = Math.abs(corner.dot(up) - shift * depth) / halfHeight;
+        distance = Math.max(distance, depth + Math.max(0.1, focalPx * screenX, focalPx * screenY));
+      }
+    }
+  }
+  const target = center.addScaledVector(up, shift * distance);
+  return { target, position: target.clone().addScaledVector(direction, distance) };
+}
+
+/** Look down on the sliced part to see individual layers and the deposited path. */
+export function printCameraFrame(
+  bounds: THREE.Box3,
+  fovDeg: number,
+  width: number,
+  height: number,
+  top: number,
+  bottom: number
+) {
+  return fitCameraFrame(bounds, fovDeg, width, height, top, bottom, new THREE.Vector3(0.4, 1, 0.6));
+}
+
+/** Keep the familiar three-quarter view and fit the actual frame between the controls. */
+export function printerCameraFrame(
+  frameMm: [number, number, number],
+  fovDeg: number,
+  width: number,
+  height: number,
+  top: number,
+  bottom: number
+) {
+  const [x, y, z] = frameMm;
+  if (!frameMm.every((value) => Number.isFinite(value) && value > 0)) return null;
+  const box = new THREE.Box3(
+    toThree([0, y, 0], x / 2, y / 2),
+    toThree([x, 0, z], x / 2, y / 2)
+  );
+  return fitCameraFrame(box, fovDeg, width, height, top, bottom, new THREE.Vector3(7.5, 3.9, 8.2));
+}
+
 export function frameCameraToBox(
   camera: THREE.PerspectiveCamera | undefined,
   controls: OrbitControls | undefined,

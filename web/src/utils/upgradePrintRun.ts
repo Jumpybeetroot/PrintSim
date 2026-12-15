@@ -1,4 +1,5 @@
 import type { UpgradePrintSource } from "../components/UpgradePrintSource";
+import { checkGcodeText, readGcodeFile } from "./gcodeInput";
 
 export interface UpgradePrintBuild {
   id: string;
@@ -39,19 +40,9 @@ function buildKey(build: UpgradePrintBuild, diameter: number) {
 
 async function readPrint(source: UpgradePrintSource) {
   if (source.kind === "benchmark") return null;
-  const maxBytes = 8 * 1024 * 1024;
-  let text: string;
-  if (source.kind === "studio") {
-    text = source.text;
-    if (new Blob([text]).size > maxBytes) throw new Error("Use Studio G-code of 8 MiB or less.");
-  } else {
-    if (!source.file || !source.file.size) throw new Error("Choose a G-code file containing print moves.");
-    if (source.file.size > maxBytes) throw new Error("Choose a G-code file of 8 MiB or less.");
-    text = await source.file.text();
-  }
-  if (!text.trim()) throw new Error("The selected print is empty. Use G-code containing print moves.");
-  if (text.includes("\u0000") || text.startsWith("GCDE")) throw new Error("Use plain-text G-code to compare this print.");
-  return text;
+  if (source.kind === "file") return readGcodeFile(source.file);
+  checkGcodeText(source.text);
+  return source.text;
 }
 
 /** A single source and category. Completed rows survive review, reordering and filtering. */

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PoseClearanceData, SimulationResponse } from "../types";
 import { shaperDisplayName } from "../constants/printerLabels";
+import { achievableAccelMmS2, displayHz } from "../utils/simMetrics";
 
 export interface HeadPositionPreset {
   id: string;
@@ -16,6 +17,25 @@ function clamp01(v: number): number {
 
 function roundFrac(v: number): number {
   return Number(clamp01(v).toFixed(3));
+}
+
+// Coordinates are in the SVG viewBox. Drawing and pointer input share the same
+// bed outline, independent of the scale or aspect ratio of the popover.
+export function headPadBounds(delta: boolean) {
+  return { x: delta ? 34 : 18, y: 14, width: delta ? 112 : 144, height: 112 };
+}
+
+export function headPadPosition(x: number, y: number, delta: boolean): [number, number] {
+  const pad = headPadBounds(delta);
+  const u = clamp01((x - pad.x) / pad.width);
+  const v = clamp01(1 - (y - pad.y) / pad.height);
+  if (delta) {
+    const r = Math.hypot(u - 0.5, v - 0.5);
+    if (r > 0.49) {
+      return [roundFrac(0.5 + (u - 0.5) * 0.49 / r), roundFrac(0.5 + (v - 0.5) * 0.49 / r)];
+    }
+  }
+  return [roundFrac(u), roundFrac(v)];
 }
 
 function samePos(a: [number, number, number], b: [number, number, number]): boolean {
@@ -175,6 +195,7 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<[number, number, number]>(toolheadRelPos);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const padRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef(false);
   const debounceRef = useRef<number | null>(null);
@@ -197,7 +218,10 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        if (wrapRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -246,25 +270,10 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
   };
 
   const updateFromPadPointer = (clientX: number, clientY: number, commitImmediate: boolean) => {
-    const svg = padRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    const padPx = 12;
-    const innerW = Math.max(1, rect.width - 2 * padPx);
-    const innerH = Math.max(1, rect.height - 2 * padPx);
-    let u = clamp01((clientX - rect.left - padPx) / innerW);
-    // SVG top is Rear (v = 1), bottom is Front (v = 0)
-    let v = clamp01(1 - (clientY - rect.top - padPx) / innerH);
-    if (isDelta) {
-      const dx = u - 0.5;
-      const dy = v - 0.5;
-      const r = Math.hypot(dx, dy);
-      if (r > 0.49) {
-        u = 0.5 + (dx / r) * 0.49;
-        v = 0.5 + (dy / r) * 0.49;
-      }
-    }
-    const next: [number, number, number] = [roundFrac(u), roundFrac(v), draft[2]];
+    const transform = padRef.current?.getScreenCTM();
+    if (!transform) return;
+    const { x, y } = new DOMPoint(clientX, clientY).matrixTransform(transform.inverse());
+    const next: [number, number, number] = [...headPadPosition(x, y, isDelta), draft[2]];
     setDraft(next);
     if (commitImmediate) {
       commitPos(next);
@@ -281,7 +290,8 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
     Math.abs(toolheadRelPos[1] - 0.5) < 0.02 &&
     Math.abs(toolheadRelPos[2] - 0.5) < 0.02;
 
-  const hasCollision = Boolean(poseClearance?.has_pose_collision);
+  const pending = !samePos(draft, sim.geometry?.toolhead_rel_pos ?? toolheadRelPos);
+  const hasCollision = !pending && Boolean(poseClearance?.has_pose_collision);
   const minClearanceMm = poseClearance?.min_clearance_mm ?? null;
   const clearanceItems = useMemo(() => {
     if (!poseClearance?.clearances_mm) return [];
@@ -295,11 +305,7 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
     return out;
   }, [poseClearance]);
 
-  // Pad SVG coordinates (180x140 viewBox; bed inset [18..162] x [14..126])
-  const padX0 = 18;
-  const padY0 = 14;
-  const padW = 144;
-  const padH = 112;
+  const { x: padX0, y: padY0, width: padW, height: padH } = headPadBounds(isDelta);
   const nozSvgX = padX0 + draft[0] * padW;
   const nozSvgY = padY0 + (1 - draft[1]) * padH;
 
@@ -320,6 +326,7 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
   return (
     <div className="hud-display-wrap" ref={wrapRef} data-head-pos-control="viewport">
       <button
+        ref={triggerRef}
         type="button"
         className={`hud-tools-trigger ${open ? "open" : ""} ${
           hasCollision ? "has-collision" : !isCentered ? "has-active" : ""
@@ -374,7 +381,10 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
               <button
                 type="button"
                 className="part-inspector-close"
-                onClick={() => setOpen(false)}
+                onClick={() => {
+                  setOpen(false);
+                  triggerRef.current?.focus();
+                }}
                 aria-label="Close Move Head panel"
                 title="Close"
               >
@@ -573,7 +583,8 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
             </div>
           )}
 
-          {poseClearance && (
+          {pending && <div className="hint-line" role="status">Waiting for results at this position…</div>}
+          {!pending && poseClearance && (
             <div className="display-section">
               <div className="display-section-head">
                 <span className="display-section-label">Clearance at Pose</span>
@@ -629,7 +640,7 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
             </div>
           )}
 
-          {sx && sy && (
+          {!pending && sx && sy && (
             <div className="display-section">
               <div className="display-section-head">
                 <span className="display-section-label">Input Shaper Here</span>
@@ -649,14 +660,19 @@ export const ViewportHeadPositionMenu: React.FC<ViewportHeadPositionMenuProps> =
               <div className="head-pos-shaper-row">
                 <span className="head-pos-shaper-chip">
                   <span>X</span>
-                  <strong>{sx.effective_freq_hz.toFixed(1)} Hz</strong>
+                  <strong>{displayHz(sx.effective_freq_hz)} Hz</strong>
                   <span className="head-pos-shaper-type">{shaperDisplayName(sx.recommended_shaper)}</span>
                 </span>
                 <span className="head-pos-shaper-chip">
                   <span>Y</span>
-                  <strong>{sy.effective_freq_hz.toFixed(1)} Hz</strong>
+                  <strong>{displayHz(sy.effective_freq_hz)} Hz</strong>
                   <span className="head-pos-shaper-type">{shaperDisplayName(sy.recommended_shaper)}</span>
                 </span>
+              </div>
+              <div className="hint-line" role="status">
+                {hasCollision
+                  ? "Check the flagged clearance before using results at this position."
+                  : `Estimated limit here · ${achievableAccelMmS2(sim).toLocaleString()} mm/s²`}
               </div>
             </div>
           )}

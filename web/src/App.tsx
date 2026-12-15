@@ -6,7 +6,13 @@ import { UpgradePreferencesContext } from "./components/SkippedUpgrades";
 import { UpgradePrintSourceProvider } from "./components/UpgradePrintSource";
 import { PrintUpgradePayoffCard } from "./components/PrintUpgradePayoffCard";
 import type { SkippedUpgrade } from "./utils/skippedUpgrades";
+import type { GuideLink, GuideTopic, ResultsFocus } from "./utils/studioGuide";
+import { limitingModeIndex } from "./utils/simMetrics";
+import { sourceLineRange } from "./utils/gcodeInput";
 import { createUpgradeTargets } from "./utils/upgradeTargets";
+const StudioGuide = lazy(() =>
+  import("./components/StudioGuide").then((m) => ({ default: m.StudioGuide }))
+);
 const BaseMachineModal = lazy(() =>
   import("./components/BaseMachineModal").then((m) => ({ default: m.BaseMachineModal }))
 );
@@ -31,7 +37,7 @@ const RunLocalModal = lazy(() =>
 const BaselineCompareDrawer = lazy(() =>
   import("./components/BaselineCompareDrawer").then((m) => ({ default: m.BaselineCompareDrawer }))
 );
-import { DesignPanel } from "./components/DesignPanel";
+import { DesignPanel, type DesignTab } from "./components/DesignPanel";
 const GuidedWizardPanel = lazy(() =>
   import("./components/GuidedWizardPanel").then((m) => ({ default: m.GuidedWizardPanel }))
 );
@@ -986,7 +992,14 @@ export default function App() {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<string>("ldo_voron_trident_revd_300");
   const [setupDialog, setSetupDialog] = useState<"printer" | "import" | null>(null);
-  const [overviewFocusNonce, setOverviewFocusNonce] = useState(0);
+  const [resultsFocus, setResultsFocus] = useState<ResultsFocus>();
+  const [designTab, setDesignTab] = useState<DesignTab>("params");
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideTopic, setGuideTopic] = useState<GuideTopic>("start");
+  const openGuide = useCallback((topic?: GuideTopic) => {
+    if (topic) setGuideTopic(topic);
+    setGuideOpen(true);
+  }, []);
   const [filamentId, setFilamentId] = useState<string>("pla");
   const [spec, setSpec] = useState<PrinterSpecData | null>(null);
   const [yamlText, setYamlText] = useState<string>("");
@@ -1001,27 +1014,14 @@ export default function App() {
   const [beltSimRun, setBeltSimRun] = useState<BeltSimRun | null>(null);
   const [beltSimLoading, setBeltSimLoading] = useState<boolean>(false);
   const [beltSimError, setBeltSimError] = useState<string | null>(null);
-  const [beltTabFocusNonce, setBeltTabFocusNonce] = useState<number>(0);
-  const [shaperTabFocusNonce, setShaperTabFocusNonce] = useState<number>(0);
   const beltSimReqIdRef = useRef<number>(0);
   const beltSimAbortRef = useRef<AbortController | null>(null);
   const [beltPlayback] = useState<BeltPlaybackStore>(() => createBeltPlaybackStore());
   useEffect(() => () => beltPlayback.dispose(), [beltPlayback]);
-  const handleOpenBeltSimTab = useCallback(() => {
-    setBeltTabFocusNonce((n) => n + 1);
-    setNarrowPane("results");
-  }, []);
-  const handleOpenShaperTab = useCallback(() => {
-    setStudioMode((cur) => {
-      if (cur === "guided") {
-        saveStudioModePreference("standard");
-        return "standard";
-      }
-      return cur;
-    });
+  const openResults = useCallback((target: ResultsFocus["target"]) => {
     setRightSidebarCollapsed(false);
-    setShaperTabFocusNonce((n) => n + 1);
     setNarrowPane("results");
+    setResultsFocus({ target });
   }, []);
   const [exportingStep, setExportingStep] = useState<boolean>(false);
   const [exportingDxf, setExportingDxf] = useState<boolean>(false);
@@ -1109,12 +1109,15 @@ export default function App() {
     loadStudioModePreference()
   );
   const [guidedStep, setGuidedStep] = useState<number>(0);
+  const [guidedFocus, setGuidedFocus] = useState<{ target: "step" | "budget" | "parts"; controlId?: string }>();
   const [guidedGoal, setGuidedGoal] = useState<WizardGoal>(initialAutoSaved?.guidedGoal ?? "accel");
   const [settingsSearchOpen, setSettingsSearchOpen] = useState<boolean>(false);
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState<boolean>(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState<boolean>(false);
   const studioDetailLevel: MotionAmpViewLevel = studioModeToDetailLevel(studioMode);
   const handleStudioModeChange = useCallback((next: StudioMode) => {
+    if (next !== "engineer") setDesignTab("params");
+    if (next !== "guided") setGuidedFocus(undefined);
     setStudioMode(next);
     saveStudioModePreference(next);
   }, []);
@@ -1143,7 +1146,21 @@ export default function App() {
         target instanceof HTMLSelectElement ||
         Boolean(target?.isContentEditable);
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (e.defaultPrevented || e.isComposing) return;
+      const finding = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
+        if (finding && target?.closest(".settings-search-dialog")) {
+          e.preventDefault();
+          setSettingsSearchOpen(false);
+        }
+        return;
+      }
+      if (e.key === "?" && !e.altKey && !e.metaKey && !e.ctrlKey && !isEditable && !e.repeat) {
+        e.preventDefault();
+        openGuide();
+        return;
+      }
+      if (finding) {
         e.preventDefault();
         setSettingsSearchOpen((open) => !open);
         return;
@@ -1155,14 +1172,15 @@ export default function App() {
         }
         return;
       }
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f" && !isEditable) {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f" && !isEditable &&
+          !e.repeat && window.matchMedia("(min-width: 1101px)").matches) {
         e.preventDefault();
         handleToggleFocus3d();
       }
     };
     window.addEventListener("keydown", onGlobalKeyDown);
     return () => window.removeEventListener("keydown", onGlobalKeyDown);
-  }, [handleToggleFocus3d]);
+  }, [handleToggleFocus3d, openGuide]);
 
   const specChanges = useMemo(
     () => diffPrinterSpecs(spec, baselineSpec, catalog),
@@ -1176,42 +1194,37 @@ export default function App() {
       if (studioMode === "guided") {
         setGuidedStep(stepIdx);
       } else {
-        window.setTimeout(() => jumpToSettingInDom(sectionId), 60);
+        setDesignTab("params");
+        requestAnimationFrame(() => jumpToSettingInDom(sectionId));
       }
     },
     [studioMode]
   );
 
+  const handleMoveHead = useCallback(() => {
+    setViewMode("assembly");
+    setNarrowPane("view");
+    requestAnimationFrame(() => jumpToSettingInDom("viewport_head_pos"));
+  }, []);
+
   const handleSelectSearchResult = useCallback(
     (result: SettingsSearchResult) => {
+      if (result.sectionId === "gcode") return openGcodeEditor();
+      if (result.sectionId === "viewport_head_pos") return handleMoveHead();
       setNarrowPane("design");
       setLeftSidebarCollapsed(false);
-      if (result.requiresModeUpgrade) {
-        handleStudioModeChange(result.minMode);
-        window.setTimeout(
-          () => jumpToSettingInDom(result.sectionId, result.labelMatch),
-          120
-        );
-        return;
-      }
-      if (studioMode === "guided" && result.guidedStep != null) {
+      if (!result.requiresModeUpgrade && studioMode === "guided" && result.guidedStep != null) {
         setGuidedStep(result.guidedStep);
+        setGuidedFocus({ target: "step", controlId: result.guidedControlId });
         return;
       }
-      if (studioMode === "guided") {
+      if (result.requiresModeUpgrade || studioMode === "guided") {
         handleStudioModeChange(result.minMode === "guided" ? "standard" : result.minMode);
-        window.setTimeout(
-          () => jumpToSettingInDom(result.sectionId, result.labelMatch),
-          120
-        );
-        return;
       }
-      window.setTimeout(
-        () => jumpToSettingInDom(result.sectionId, result.labelMatch),
-        60
-      );
+      setDesignTab("params");
+      requestAnimationFrame(() => jumpToSettingInDom(result.sectionId, result.labelMatch, result.controlId));
     },
-    [handleStudioModeChange, studioMode]
+    [handleMoveHead, handleStudioModeChange, studioMode]
   );
 
   const handleJumpToSpecChange = useCallback(
@@ -1221,10 +1234,8 @@ export default function App() {
     [handleEditPartSection]
   );
   const handleDetailLevelChange = useCallback((next: MotionAmpViewLevel) => {
-    const mapped = detailLevelToStudioMode(next);
-    setStudioMode(mapped);
-    saveStudioModePreference(mapped);
-  }, []);
+    handleStudioModeChange(detailLevelToStudioMode(next));
+  }, [handleStudioModeChange]);
   const [inspectedPartId, setInspectedPartId] = useState<string | null>(null);
   const [flexIsolation, setFlexIsolation] = useState<FlexIsolationTarget>(NO_FLEX_ISOLATION);
   const [focusFlexRequest, setFocusFlexRequest] = useState<{
@@ -2907,9 +2918,7 @@ export default function App() {
   const handleInspectBedWarp = useCallback(() => {
     setNarrowPane("view");
     setShowBedWarp(true);
-    setViewMode((prev) =>
-      prev === "toolpath" || prev === "solid_part" || prev === "topology" ? "assembly" : prev
-    );
+    setViewMode("assembly");
   }, []);
 
   const handleFilamentChange = (nextFil: string) => {
@@ -3021,8 +3030,13 @@ export default function App() {
     setBomLoading(false);
   }, [baselineBom, baselineInputs, baselineSim, baselineSpec, clearDeepVerify, restoreInputs]);
 
+  const upgradeInputsCurrent = !loading && !viewingDeepSim && Boolean(
+    sim && spec === sim.spec && sim.thermal.filament_id === filamentId
+  );
+  // All baseline buttons capture the same solved inputs and preserve Undo.
+  // Changing the comparison reference is not an edit to the printer.
   const handleSetBaseline = useCallback((customLabel?: string) => {
-    if (!sim || !spec) return;
+    if (!sim || !spec || !upgradeInputsCurrent) return;
     const label =
       typeof customLabel === "string" && customLabel.trim()
         ? customLabel
@@ -3032,19 +3046,6 @@ export default function App() {
     setBaselineSpec(spec);
     setBaselineInputs(committedInputs.current);
     setBaselineLabel(label);
-    setHistory([]);
-    setLastChangeSummary(null);
-    setCompareMode("last");
-    setOptMessage(null);
-  }, [bom, sim, spec]);
-
-  const handlePinBaseline = useCallback(() => {
-    if (!sim || !spec) return;
-    setBaselineSim(sim);
-    setBaselineBom(bom);
-    setBaselineSpec(spec);
-    setBaselineInputs(committedInputs.current);
-    setBaselineLabel(`Pinned: ${spec.name}`);
     setBaselinePinned(true);
     if (pinTimerRef.current !== null) {
       window.clearTimeout(pinTimerRef.current);
@@ -3053,7 +3054,7 @@ export default function App() {
       setBaselinePinned(false);
       pinTimerRef.current = null;
     }, 2000);
-  }, [bom, sim, spec]);
+  }, [bom, sim, spec, upgradeInputsCurrent]);
 
   const handleInjectCustomBracket = useCallback(
     (override: CustomBracketOverrideData) => {
@@ -3202,9 +3203,6 @@ export default function App() {
         }
       : sim;
 
-  const upgradeInputsCurrent = !loading && !viewingDeepSim && Boolean(
-    sim && spec === sim.spec && sim.thermal.filament_id === filamentId
-  );
   const printInputs = committedInputs.current;
   const printDisabled = !upgradeInputsCurrent
     ? "Run the current build in standard simulation view to preview print settings."
@@ -3394,21 +3392,21 @@ export default function App() {
   const handleToggleRightSidebar = useCallback(() => {
     setRightSidebarCollapsed((v) => !v);
   }, []);
-  const handleJumpToGuidedStep = useCallback((stepIdx: number) => {
+  const handleJumpToGuidedStep = useCallback((stepIdx: number, target: "step" | "budget" | "parts" = "step") => {
     setGuidedStep(stepIdx);
     setLeftSidebarCollapsed(false);
     setNarrowPane("design");
-    if (stepIdx === 0) {
-      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(
-        '.gw-sidebar .gw-goal-chip[aria-pressed="true"]'
-      )?.focus());
-    }
+    setGuidedFocus({ target });
   }, []);
-  const handleShowLimits = useCallback(() => {
-    setRightSidebarCollapsed(false);
-    setNarrowPane("results");
-    setOverviewFocusNonce((value) => value + 1);
-  }, []);
+  const handleShowLimits = useCallback(() => openResults("overview"), [openResults]);
+  const handleOpenBeltSimTab = useCallback(() => {
+    if (studioMode !== "engineer") handleStudioModeChange("engineer");
+    openResults("belts");
+  }, [studioMode, handleStudioModeChange, openResults]);
+  const handleOpenShaperTab = useCallback(() => {
+    if (studioMode === "guided") handleStudioModeChange("standard");
+    openResults("shaper");
+  }, [studioMode, handleStudioModeChange, openResults]);
   const handleShowMachine = useCallback(() => {
     setViewMode("assembly");
     setNarrowPane("view");
@@ -3430,6 +3428,69 @@ export default function App() {
     setSetupDialog(null);
   }, []);
   const openKlipperImport = useCallback(() => setSetupDialog("import"), []);
+  function openGcodeEditor(line?: number) {
+    if (studioMode !== "engineer") handleStudioModeChange("engineer");
+    setNarrowPane("design");
+    setLeftSidebarCollapsed(false);
+    setDesignTab("gcode");
+    requestAnimationFrame(() => {
+      const input = document.querySelector<HTMLTextAreaElement>("#dp-gcode");
+      if (!input) return;
+      input.focus();
+      if (line == null) return;
+      const range = sourceLineRange(input.value, line);
+      if (!range) return;
+      input.setSelectionRange(...range);
+      const height = parseFloat(getComputedStyle(input).lineHeight);
+      input.scrollTop = (line - 1) * height - input.clientHeight / 2;
+      input.scrollLeft = 0;
+    });
+  }
+
+  function followGuide(link: GuideLink, nextMode: StudioMode) {
+    setGuideOpen(false);
+    if (link === "gcode") return openGcodeEditor();
+    if (nextMode !== studioMode) handleStudioModeChange(nextMode);
+    switch (link) {
+      case "printer": return handleOpenBaseMachineChooser();
+      case "find": return handleOpenSettingsSearch();
+      case "position": return handleMoveHead();
+      case "compare": return handleOpenCompareDrawer();
+      case "save": return handleOpenSavedBuilds();
+      case "setup": return handleJumpToGuidedStep(0);
+      case "frame": return handleJumpToGuidedStep(1);
+      case "motion": return handleJumpToGuidedStep(2);
+      case "toolhead": return handleJumpToGuidedStep(3);
+      case "bedSetup": return handleJumpToGuidedStep(4);
+      case "parts":
+      case "budget": return handleJumpToGuidedStep(5, link);
+      case "limits": return handleShowLimits();
+      case "shaper":
+      case "isolation":
+      case "measured":
+      case "belts":
+      case "bed":
+      case "bom": return openResults(link);
+      case "vibration":
+      case "flex":
+      case "print":
+        setNarrowPane("view");
+        setShowBedWarp(false);
+        if (link === "vibration") {
+          const index = limitingModeIndex(sim);
+          if (index >= 0) setSelectedModeIdx(index);
+        }
+        setViewMode(link === "vibration" ? "modal" : link === "flex" ? "fea_stress" : "toolpath");
+        requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(
+          '.hud-view-modes [aria-pressed="true"]'
+        )?.focus());
+        return;
+      default: {
+        const unhandled: never = link;
+        return unhandled;
+      }
+    }
+  }
   const handleRevertSpecField = useCallback(
     (path: string, label: string) => {
       if (!spec || !baselineSpec) return;
@@ -3730,9 +3791,9 @@ export default function App() {
           <div className="topbar-mode-switch" role="group" aria-label="Workspace mode">
             {(
               [
-                ["guided", "Guided", "Step-by-step upgrade & build wizard alongside the live 3D printer"],
-                ["standard", "Standard", "Clean studio with the ~28 highest-impact controls, Kalico / FOC & SIL, and Shaper view"],
-                ["engineer", "Engineer", "Full engineering suite: all 221 controls, YAML, G-code, Part FEA, Belts & Deep FEA"],
+                ["guided", "Guided", "Start with a goal, check your limits and compare parts"],
+                ["standard", "Standard", "Edit the main components and check vibration in Shaper"],
+                ["engineer", "Engineer", "Inspect detailed results, simulate CoreXY belts or use YAML and G-code"],
               ] as const
             ).map(([modeId, label, tip]) => (
               <button
@@ -3753,10 +3814,16 @@ export default function App() {
             className="btn topbar-search-btn"
             onClick={() => setSettingsSearchOpen(true)}
             title="Find any printer setting (⌘K / Ctrl+K)"
-            aria-label="Find a printer setting"
+            aria-keyshortcuts="Meta+k Control+k"
           >
             <span>Find</span>
-            <kbd className="topbar-kbd">⌘K</kbd>
+            <kbd aria-hidden="true" className="topbar-kbd">⌘K</kbd>
+          </button>
+
+          <button type="button" className="btn topbar-guide-btn" aria-haspopup="dialog"
+            title="Open the Studio guide for step-by-step help (?)"
+            aria-keyshortcuts="?" onClick={() => openGuide()}>
+            Guide
           </button>
 
           {history.length > 0 && (
@@ -3767,7 +3834,7 @@ export default function App() {
               title="Undo last printer change (⌘Z / Ctrl+Z)"
               aria-label="Undo last printer change"
             >
-              <span>↶ Undo</span>
+              ↶<span> Undo</span>
             </button>
           )}
 
@@ -3950,9 +4017,8 @@ export default function App() {
               type="button"
               className={`btn topbar-compare-pin ${baselinePinned ? "share-copied" : ""}`}
               disabled={!upgradeInputsCurrent}
-              onClick={handlePinBaseline}
-              title="Use current build as baseline for future comparisons"
-              aria-label={baselinePinned ? "Baseline updated" : "Use current build as baseline"}
+              onClick={() => handleSetBaseline()}
+              title="Keep this build as the reference for Compare. This replaces the previous baseline."
             >
               {baselinePinned ? "Baseline set ✓" : "Set baseline"}
             </button>
@@ -3961,7 +4027,7 @@ export default function App() {
                 type="button"
                 className="btn compare-btn topbar-compare-open"
                 onClick={() => setCompareDrawerOpen(true)}
-                title="Open side-by-side Baseline vs. Current trade-study comparison & Dual-PSD overlay"
+                title={`Compare your current build with ${baselineLabel}. Use Compare parts to preview alternatives.`}
               >
                 Compare
               </button>
@@ -3993,6 +4059,7 @@ export default function App() {
           )}
 
           {/* 6. GitHub Repository & Feedback */}
+          <div className="topbar-support">
           <a
             href="https://github.com/Jumpybeetroot/PrintSim"
             target="_blank"
@@ -4035,6 +4102,7 @@ export default function App() {
             </svg>
             <span>Ko-fi</span>
           </a>
+          </div>
         </div>
       </header>
 
@@ -4111,6 +4179,7 @@ export default function App() {
         {studioMode === "guided" ? (
           <Suspense fallback={<aside className="sidebar" aria-busy="true" />}>
             <GuidedWizardPanel
+            focusRequest={guidedFocus}
             optimizerInputs={committedInputs.current}
             optimizerProgress={IS_STATIC_PAGES ? pagesProgress : localJobProgress}
             catalog={catalog}
@@ -4153,6 +4222,8 @@ export default function App() {
           </Suspense>
         ) : (
           <DesignPanel
+            tab={designTab}
+            onTabChange={setDesignTab}
             studioMode={studioMode}
             onStudioModeChange={handleStudioModeChange}
             specChanges={specChanges}
@@ -4180,10 +4251,15 @@ export default function App() {
             onSimulateYaml={() => runSimulate({ yaml_text: yamlText }, gcodeText)}
             gcodeText={gcodeText}
             onGcodeChange={setGcodeText}
-            onRunGcode={() => {
+            onRunGcode={async () => {
               if (!spec) return;
-              runSimulate({ spec }, gcodeText, undefined, { changeLabel: "Ran G-code Print Simulation" });
+              const ok = await runSimulate({ spec }, gcodeText, undefined, { changeLabel: "Ran G-code Print Simulation" });
+              if (!ok || gcodeTextRef.current !== gcodeText) return;
+              setNarrowPane("view");
               setViewMode("toolpath");
+              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(
+                '.hud-view-modes [aria-pressed="true"]'
+              )?.focus());
             }}
             onRunPartFea={runPartFea}
             onRunStlFea={runStlFea}
@@ -4200,8 +4276,9 @@ export default function App() {
         <PrinterViewport
           sim={displaySim}
           printPreview={printPreview.report}
+          onOpenPrintSource={!printDisabled && gcodeText.trim() ? openGcodeEditor : undefined}
           modeControls={viewMode === "toolpath" && displaySim
-            ? <PrintModeControls {...printPreview} sim={displaySim} />
+            ? <PrintModeControls {...printPreview} sim={displaySim} onExplain={() => openGuide("print")} />
             : undefined}
           solidFea={solidFea}
           tetFea={tetFea}
@@ -4256,7 +4333,9 @@ export default function App() {
           guidedGoal={guidedGoal}
           upgradeInputsCurrent={upgradeInputsCurrent}
           onJumpToGuidedStep={handleJumpToGuidedStep}
-          overviewFocusNonce={overviewFocusNonce}
+          focusRequest={resultsFocus}
+          onOpenGuide={openGuide}
+          onOpenGoalTool={(link) => followGuide(link, studioMode)}
           deepVerifyResult={deepVerifyResult}
           deepVerifyLoading={deepVerifyLoading}
           onRunPceSensitivity={() => void runDeepVerify({ includePceSensitivity: true, pceSamples: 32 })}
@@ -4281,7 +4360,10 @@ export default function App() {
           activeSolidEngine={activeSolidEngine}
           topoResult={topoResult}
           viewMode={viewMode}
-          onViewModeChange={setViewMode}
+          onViewModeChange={(mode) => {
+            setNarrowPane("view");
+            setViewMode(mode);
+          }}
           onInspectModalMode={handleInspectModalMode}
           bom={bom}
           bomLoading={bomLoading}
@@ -4305,8 +4387,6 @@ export default function App() {
           onRunBeltSim={runBeltSim}
           onCancelBeltSim={cancelBeltSim}
           beltPlayback={beltPlayback}
-          beltTabFocusNonce={beltTabFocusNonce}
-          shaperTabFocusNonce={shaperTabFocusNonce}
           toolheadRelPos={toolheadRelPos}
           onToolheadRelPosChange={handleToolheadRelPosChange}
           specYaml={yamlText}
@@ -4391,7 +4471,7 @@ export default function App() {
             currentBom={bom}
             catalog={catalog}
             guidedGoal={guidedGoal}
-            onPinCurrent={upgradeInputsCurrent ? handlePinBaseline : undefined}
+            onPinCurrent={upgradeInputsCurrent ? handleSetBaseline : undefined}
             upgradeInputsCurrent={upgradeInputsCurrent}
             onPreviewSpec={previewSpecImpact}
             onApplySpec={handleSpecChange}
@@ -4406,6 +4486,8 @@ export default function App() {
             onClose={() => setSavedDrawerOpen(false)}
             currentSpec={spec}
             currentFilamentId={filamentId}
+            currentGcodeLength={gcodeText.length}
+            baselineGcodeLength={baselineSpec ? baselineInputs.gcodeText.length : 0}
             catalog={catalog}
             savedBuilds={savedBuilds}
             activeBuildId={activeSavedBuildId}
@@ -4422,6 +4504,14 @@ export default function App() {
         </Suspense>
       )}
 
+      {guideOpen && (
+        <Suspense fallback={null}>
+          <StudioGuide topic={guideTopic} onTopic={setGuideTopic}
+            mode={studioMode} sim={sim} current={upgradeInputsCurrent} bom={bomLoading ? null : bom}
+            baseline={baselineSim ? baselineLabel : null}
+            onGo={followGuide} onSelectSetting={handleSelectSearchResult} onClose={() => setGuideOpen(false)} />
+        </Suspense>
+      )}
       {settingsSearchOpen && (
         <Suspense fallback={null}>
           <SettingsSearchModal

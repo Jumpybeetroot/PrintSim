@@ -91,7 +91,7 @@ const BASE_MACHINE_CHOSEN_KEY = "printsim_studio_base_machine_chosen_v1";
 const VIEWPORT_CAMERA_KEY = "printsim_studio_viewport_camera_v1";
 const VIEWPORT_UI_STATE_KEY = "printsim_studio_viewport_ui_v1";
 const MAX_SAVED_BUILDS = 30;
-const MAX_GCODE_CHARS = 100_000;
+export const MAX_GCODE_CHARS = 100_000;
 
 const VALID_VIEW_MODES = new Set<ViewMode>([
   "assembly",

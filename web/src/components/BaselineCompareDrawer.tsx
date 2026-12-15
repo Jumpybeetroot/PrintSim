@@ -1,4 +1,4 @@
-import { achievableAccelMmS2, buildCostUsd, formatUsd, inertialFlexUm, shaperResonanceHz } from "../utils/simMetrics";
+import { achievableAccelMmS2, buildCostUsd, formatUsd, inertialFlex, inertialFlexUm, shaperResonanceHz } from "../utils/simMetrics";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
 import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
 import { formatAddedCost, type FixPreviewRunner } from "../utils/fixPreview";
@@ -128,21 +128,8 @@ export function describeLimitingSubsystem(
   }
 
   if (goal === "stiffness") {
-    const flexAxis =
-      sim.static_fea.accel_deflection_y_um >= sim.static_fea.accel_deflection_x_um ? "Y" : "X";
-    const shares = mod.limiting_modal_summary?.compliance_share_pct ?? mod.accel_bottleneck?.shares_pct;
-    if (shares) {
-      const top = (
-        [
-          ["Belt", shares.belt ?? 0],
-          ["Frame", shares.frame ?? 0],
-          ["Bracket", shares.bracket ?? 0],
-          ["Motor", shares.motor ?? 0],
-        ] as Array<[string, number]>
-      ).sort((a, b) => b[1] - a[1])[0];
-      if (top && top[1] >= 25) return `${flexAxis}-Axis ${top[0]} Compliance`;
-    }
-    return `${flexAxis}-Axis Structural Flex`;
+    // The modal compliance shares describe resonance, not this static load case.
+    return `${inertialFlex(sim).axis}-Axis Structural Flex`;
   }
 
   const accelFactor = ml?.accel_limiting_factor ?? "shaper";
@@ -1351,11 +1338,11 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
         className="compare-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Baseline Trade-Study Comparison"
+        aria-label="Compare with baseline"
       >
         <div className="compare-drawer-header">
           <div>
-            <div className="compare-drawer-title">Trade-Study Compare</div>
+            <div className="compare-drawer-title">Compare with baseline</div>
             <div className="compare-drawer-sub">
               <span className="compare-chip-base">{baselineLabel}</span>
               <span className="compare-vs">vs.</span>
@@ -1399,15 +1386,14 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
           {isIdentical ? (
             <div className="compare-section compare-verdict-card is-identical" data-compare-state="identical">
               <div className="compare-verdict-head">
-                <span className="badge-pill">Identical to Baseline</span>
                 <span className="badge-pill info">Goal: {WIZARD_GOAL_LABELS[guidedGoal]}</span>
               </div>
               <div className="compare-verdict-title">
-                No changes from {baselineLabel} yet
+                Your build matches the baseline
               </div>
               <p className="compare-verdict-body">
-                All {metrics.length} tracked performance &amp; cost metrics and spec parameters
-                match identically (0 nominal delta).
+                Edit a part or apply an upgrade to see the difference here. Previewing an option
+                or changing a target keeps your build unchanged.
               </p>
               <div className="compare-next-edit" data-upgrade-region>
                 <div className="compare-next-edit-label">Suggested Next Edit</div>
@@ -1557,11 +1543,9 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                   </tbody>
                 </table>
               </div>
-            ) : (
+            ) : !isIdentical && (
               <div className="compare-empty-diff">
-                {isIdentical
-                  ? `${metrics.length} zero-delta rows collapsed while baseline and current match.`
-                  : `None of the ${metrics.length} tracked metrics moved past display thresholds.`}
+                The build changed, but all {metrics.length} values are the same at this precision.
               </div>
             )}
 
@@ -1576,7 +1560,7 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                   {showUnchanged
                     ? `Hide ${unchangedMetrics.length} unchanged row${unchangedMetrics.length === 1 ? "" : "s"}`
                     : isIdentical
-                      ? `Show all ${metrics.length} identical rows`
+                      ? `Show all ${metrics.length} values`
                       : `Show ${unchangedMetrics.length} unchanged row${unchangedMetrics.length === 1 ? "" : "s"}`}
                 </button>
               </div>

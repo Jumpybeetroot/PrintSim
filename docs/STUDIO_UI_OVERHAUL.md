@@ -1,7 +1,7 @@
 # Studio UI Overhaul (November 2026)
 
 > [!NOTE]
-> **Historical Record (Updated December 2026):** This document records the November 2026 visual-system overhaul. Several items below have since evolved: `styles.css` was split into `web/src/styles.css` + 11 ordered partials under `web/src/styles/`; `--teal` / `--teal-text` / `--teal-rgb` were restored for secondary data series; inline `style={{}}` blocks dropped from `395` to `337`; accessible dialog focus trapping and focus return were added to drawers and modals (`BaselineCompareDrawer`, `BaseMachineModal`, `KalicoExportModal`, `KlipperImportModal`, `UpgradeDialog`); and keyboard-navigable chart text/table summaries were added in `web/src/utils/chartA11y.ts`. See [`STUDIO_STYLE_GUIDE.md`](STUDIO_STYLE_GUIDE.md) for the current live rules.
+> **Historical Record (Updated December 2026):** This document records the November 2026 visual-system overhaul. Several items below have since evolved: `styles.css` was split into `web/src/styles.css` + 11 ordered partials under `web/src/styles/`; `--teal` / `--teal-text` / `--teal-rgb` were restored for secondary data series; inline `style={{}}` blocks dropped from `395` to `337`; accessible dialog focus trapping and focus return were added to drawers and modals (`BaselineCompareDrawer`, `BaseMachineModal`, `KalicoExportModal`, `KlipperImportModal`, `StudioDialog`); and keyboard-navigable chart text/table summaries were added in `web/src/utils/chartA11y.ts`. See [`STUDIO_STYLE_GUIDE.md`](STUDIO_STYLE_GUIDE.md) for the current live rules.
 
 A record of the review and five passes that brought the web studio (`web/`) onto one visual
 system. The rules that came out of it are in [`STUDIO_STYLE_GUIDE.md`](STUDIO_STYLE_GUIDE.md);
@@ -111,7 +111,7 @@ Bugs fixed in this pass:
 - **Diagnostic severity is a keyword match** on solver text. A reliable version needs a
   `severity` field from the backend.
 - **Explanations on non-interactive text** are reachable by hover and tap but not by keyboard.
-- **Drawers and modals** *(partially addressed in Dec 2026: `BaselineCompareDrawer`, `BaseMachineModal`, `KalicoExportModal`, `KlipperImportModal`, and `UpgradeDialog` now implement `focusDialogOnOpen`, `trapDialogTabKey`, and `restoreFocusSafely`; `ParetoModal` remains to be audited).*
+- **Drawers and modals** *(partially addressed in Dec 2026: `BaselineCompareDrawer`, `BaseMachineModal`, `KalicoExportModal`, `KlipperImportModal`, and `StudioDialog` now contain keyboard focus and restore it on close. `ParetoModal` remains to be audited).*
 - **Charts** *(addressed in Dec 2026 via `web/src/utils/chartA11y.ts` and `BaselineCompareDrawer.tsx` salient-point text/table summaries).*
 - **No screen-reader run** was done; names, roles and states were checked in the DOM only.
 - **Not re-opened after the later passes:** the ADXL calibration panel, the Pareto modal and the

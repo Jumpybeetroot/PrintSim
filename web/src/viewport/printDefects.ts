@@ -22,47 +22,7 @@ export function renderPrintOverlay(
   }
 }
 
-/** Fit the eight box corners between the HUDs, allowing for perspective at each depth. */
-export function printCameraFrame(
-  bounds: THREE.Box3,
-  fovDeg: number,
-  width: number,
-  height: number,
-  top: number,
-  bottom: number
-) {
-  if (bounds.isEmpty() || width <= 0 || height <= 0) return null;
-  // If the HUDs overlap there is no unobscured region. Keep a usable view
-  // until the next resize instead of dividing by zero or moving past the far plane.
-  if (bottom - top < 64) {
-    top = 0;
-    bottom = height;
-  }
-  const focalPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(fovDeg / 2)));
-  const halfWidth = Math.max(1, (width - 32) * 0.45);
-  const halfHeight = (bottom - top - 24) * 0.45;
-  const shift = ((top + bottom - height) / 2) / focalPx;
-  const direction = new THREE.Vector3(0.4, 1, 0.6).normalize();
-  const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize();
-  const up = new THREE.Vector3().crossVectors(direction, right);
-  const center = bounds.getCenter(new THREE.Vector3());
-  const corner = new THREE.Vector3();
-  let distance = 0.25;
-  for (const x of [bounds.min.x, bounds.max.x]) {
-    for (const y of [bounds.min.y, bounds.max.y]) {
-      for (const z of [bounds.min.z, bounds.max.z]) {
-        corner.set(x, y, z).sub(center);
-        const depth = corner.dot(direction);
-        // The shifted optical axis displaces nearer corners more than distant ones.
-        const screenX = Math.abs(corner.dot(right)) / halfWidth;
-        const screenY = Math.abs(corner.dot(up) - shift * depth) / halfHeight;
-        distance = Math.max(distance, depth + Math.max(0.1, focalPx * screenX, focalPx * screenY));
-      }
-    }
-  }
-  const target = center.addScaledVector(up, shift * distance);
-  return { target, position: target.clone().addScaledVector(direction, distance) };
-}
+export { printCameraFrame } from "./geometryHelpers";
 
 /** Screen-space stroke and dot sizes are annotations, never an assumed nozzle width. */
 export function buildPrintDefectGroup(

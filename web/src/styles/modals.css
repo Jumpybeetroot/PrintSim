@@ -1101,40 +1101,130 @@
     display: none !important;
   }
 
+  /* Narrow screens use the pane switcher instead of collapsible sidebars. */
+  .hud-sidebar-toggle {
+    display: none;
+  }
+
   .hud-pill-group.hud-view-modes {
     overflow-x: auto;
     justify-content: flex-start;
   }
 }
 
-@media (max-width: 960px) {
+/* Let the bar wrap between controls, keeping the brand on the first row. */
+@media (max-width: 1380px) {
   .topbar {
-    flex-wrap: wrap;
-    padding: 8px 12px;
-    gap: 8px;
+    gap: 6px;
   }
 
   .topbar-actions {
-    flex-wrap: wrap;
-    flex-shrink: 1;
-    width: 100%;
+    display: contents;
   }
 
-  .topbar-actions > .btn.primary {
+  .brand {
+    margin-right: auto;
+    max-width: 100%;
+  }
+
+  .brand-subtitle {
+    display: none;
+  }
+
+  .topbar-opt-msg {
+    max-width: 160px;
+  }
+
+  .topbar-support {
     margin-left: auto;
   }
 }
 
+@media (max-width: 1300px) {
+  .topbar-kbd, .topbar-github-pill span, .topbar-kofi-pill span {
+    display: none;
+  }
+
+  .topbar-actions .btn {
+    padding: 5px 8px;
+    min-height: 30px;
+  }
+
+  .topbar-github-pill, .topbar-kofi-pill {
+    justify-content: center;
+    min-height: 30px;
+    min-width: 32px;
+    padding: 4px;
+  }
+
+  .topbar-mode-btn {
+    padding-inline: 7px;
+  }
+}
+
 @media (max-width: 720px) {
-  /* Anchor menus to the bar, not the trigger, so they cannot run off-screen. */
+  .topbar {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .brand {
+    flex: 1 0 calc(100% - 156px);
+    gap: 6px;
+  }
+
+  .local-job-pill, .wasm-engine-menu-wrap, .wasm-engine-pill {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .wasm-engine-pill span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar-support, .brand, .topbar-undo-btn {
+    order: -1;
+  }
+
+  .topbar-mode-switch {
+    flex: 1 0 calc(100% - 112px);
+  }
+
+  .topbar-mode-btn {
+    flex: 1;
+  }
+
+  .topbar-menu-wrap, .topbar-actions > .primary {
+    order: 1;
+  }
+
   .topbar-menu-wrap {
+    flex: 1 0 calc(50% - 54px);
+  }
+
+  .topbar-menu-trigger {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .topbar-compare-group,
+  .topbar-compare-group .btn,
+  .saved-builds-btn {
+    flex-grow: 1;
+  }
+
+  /* Anchor menus to the bar, not the trigger, so they cannot run off-screen. */
+  .topbar-menu-wrap, .wasm-engine-menu-wrap {
     position: static;
   }
 
-  .topbar-menu-popover {
+  .topbar-menu-popover, .wasm-engine-popover {
     top: 100%;
     left: 8px;
     right: 8px;
+    max-height: 60dvh;
+    overflow-y: auto;
   }
 
   .workspace,
@@ -1374,6 +1464,14 @@
   font-size: var(--fs-sm);
   color: var(--muted);
   line-height: 1.45;
+}
+
+.base-kit-subtitle a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--accent);
+  font-weight: 500;
 }
 
 .base-kit-choices {

@@ -2,13 +2,91 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
-  padding-bottom: 6px;
+  padding-bottom: 4px;
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
   color: var(--text-2);
 }
 
-.print-mode-actions,
+.print-mode-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.18fr 1fr;
+  gap: 4px;
+}
+
+.print-mode-actions .hud-pill {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 4px 2px;
+  white-space: normal;
+}
+
+.print-mode-actions .print-mode-value {
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.print-mode-actions .active .print-mode-value {
+  color: inherit;
+}
+
+.print-mode-actions .hud-pill[aria-disabled="true"] {
+  cursor: progress;
+}
+
+.print-mode-difference {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.print-mode-difference button {
+  padding: 0;
+  min-height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.print-mode-limits {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.print-mode-limits :is(th, td) {
+  padding: 0 0 0 4px;
+  text-align: right;
+}
+
+.print-mode-limits th {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.print-mode-limits th[scope="row"] {
+  padding: 0;
+  text-align: left;
+}
+
+.print-mode-limits tbody tr:last-child {
+  color: var(--text);
+}
+
+@media (max-width: 374px) {
+  .print-mode-limits {
+    font-size: var(--fs-xs);
+  }
+}
+
 .print-mode-stress {
   display: flex;
   flex-wrap: wrap;
@@ -16,7 +94,6 @@
   gap: 4px;
 }
 
-.print-mode-actions .hud-pill { flex: 1 1 auto; min-height: 28px; }
 .print-mode-stress label { display: grid; flex: 1 1 96px; gap: 4px; font-size: var(--fs-xs); }
 .print-mode-stress input { min-width: 0; width: 100%; }
 .print-mode-stress .btn { flex: 1 1 100%; }

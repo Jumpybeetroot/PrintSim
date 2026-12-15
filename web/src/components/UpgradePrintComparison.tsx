@@ -1,4 +1,5 @@
 import React, { useEffect, useReducer, useState } from "react";
+import { GCODE_FILE_TYPES } from "../utils/gcodeInput";
 import { UpgradePrintRun, type ComparePrint, type UpgradePrintBuild } from "../utils/upgradePrintRun";
 import { UpgradePrintResults, type PrintResultActions } from "./UpgradePrintResults";
 import { useUpgradePrintSource, type UpgradePrintSource } from "./UpgradePrintSource";
@@ -88,7 +89,7 @@ export function UpgradePrintComparison({ builds, comparePrint, session, hotends,
         </label>
         {source.kind === "file" && <label className="gw-print-file">G-code file
           <span className="gw-print-file-name">{source.file?.name ?? "Choose file…"}</span>
-          <input className="sr-only" type="file" aria-label="G-code file" accept=".gcode,.gco,.gc,.ngc"
+          <input className="sr-only" type="file" aria-label="G-code file" accept={GCODE_FILE_TYPES}
             onChange={(event) => changeSource({ kind: "file", file: event.target.files?.[0] ?? null })} />
         </label>}
         {(!run || state?.error) && <button className="btn primary" type="button"

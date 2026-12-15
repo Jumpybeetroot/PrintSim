@@ -49,6 +49,7 @@ review_queue/
 .agents/skills/discord-research/
 
 # OS / Editor / Local tool state
+.memory/
 .DS_Store
 .vscode/
 .idea/

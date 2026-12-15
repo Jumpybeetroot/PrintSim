@@ -86,7 +86,7 @@ import { achievableAccelMmS2, shaperResonanceHz } from "../utils/simMetrics";
 import { clearModelOverrideGroup } from "./ModelOverrideControl";
 import { GantryNumberControl } from "./GantryNumberControl";
 import { GuidedGoalControls } from "./GuidedGoalControls";
-import { UpgradeDialog } from "./UpgradeDialog";
+import { StudioDialog } from "./StudioDialog";
 
 export interface GuidedWalkthroughModalProps {
   catalog: CatalogResponse;
@@ -407,7 +407,7 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
       : "Guided Printer Walkthrough";
 
   return (
-    <UpgradeDialog title={dialogTitle} onClose={onClose}>
+    <StudioDialog title={dialogTitle} onClose={onClose}>
       {/* Dynamic Progress Header */}
       <div className="gw-wt-progress-bar">
         <div className="gw-wt-progress-meta">
@@ -1929,6 +1929,6 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
           </>
         )}
       </footer>
-    </UpgradeDialog>
+    </StudioDialog>
   );
 };

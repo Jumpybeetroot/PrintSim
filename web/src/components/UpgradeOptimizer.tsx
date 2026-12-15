@@ -113,7 +113,7 @@ export function UpgradeOptimizer({ spec, inputs, enabled, progress, onApply }: B
   const search = useUpgradeOptimizer(spec, inputs, !reason);
   const job = progress?.path === OPTIMIZE_UPGRADES ? progress : null;
   return (
-    <section className="sub-block upgrade-optimizer" aria-label="Upgrade optimizer">
+    <section className="sub-block upgrade-optimizer" aria-label="Upgrade optimizer" tabIndex={-1}>
       <div className="sub-block-title">Upgrade optimizer</div>
       {reason ? <p className="gw-hint">{reason}</p> : <>
         <p className="gw-hint">

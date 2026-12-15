@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -42,6 +43,9 @@ def test_version_parity_across_manifests_and_release_docs() -> None:
     pyproject = (REPO / "pyproject.toml").read_text(encoding="utf-8")
     m = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, flags=re.M)
     assert m is not None and m.group(1) == __version__
+
+    uv_lock = tomllib.loads((REPO / "uv.lock").read_text(encoding="utf-8"))
+    assert [p["version"] for p in uv_lock["package"] if p["name"] == "printsim"] == [__version__]
 
     pkg = json.loads((REPO / "web" / "package.json").read_text(encoding="utf-8"))
     assert pkg["version"] == __version__

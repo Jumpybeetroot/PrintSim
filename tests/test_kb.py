@@ -361,12 +361,12 @@ def test_seed_from_monolith_benchmarks_doc(tmp_path: Path) -> None:
     with TouchstoneKB(db_path) as kb:
         res1 = seed_from_benchmark_docs(kb)
         assert res1["files_processed"] >= 2
-        assert res1["builds_added"] >= 18  # 6 monolith + 13 community touchstones
+        assert res1["builds_added"] == 25  # 7 Monolith + 18 community touchstones
         assert res1["weights_added"] >= 16
         assert res1["material_tests_added"] >= 9
         assert res1["troubleshooting_added"] >= 4
 
-        # Verify all 6 named Monolith builds + key community touchstone builds are present
+        # Verify the named Monolith builds and key community touchstones.
         builds = kb.list_builds()
         names = [b["build_name"] for b in builds]
         for expected in (
@@ -376,10 +376,13 @@ def test_seed_from_monolith_benchmarks_doc(tmp_path: Path) -> None:
             "Beattune",
             "CloakedWayne",
             "dderg",
+            "Nef / zyglotop",
             "Stock Voron Trident 300",
             "Stock Voron 2.4 300",
             "RatRig V-Core 3.1 300",
             "VzBot 330 AWD",
+            "VzBot 330 2WD (Klicky, FlashSavage)",
+            "VzBot 330 2WD (SAVE_CONFIG, ckvsoft)",
             "Ender 3 V2 Klipper",
             "Prusa MK4S Input Shaper",
             "FLSUN V400 Klipper",
@@ -406,7 +409,7 @@ def test_seed_from_monolith_benchmarks_doc(tmp_path: Path) -> None:
         assert shootout_hits[0]["record"]["shaper_hz"] == pytest.approx(119.4)
         assert shootout_hits[0]["record"]["belt_pluck_hz"] == pytest.approx(266.0)
 
-        for mat_query, expected_gpa in [("PPA-CF", 10.8), ("PPS-CF", 9.2), ("PET-CF15", 6.2)]:
+        for mat_query, expected_gpa in [("PPA-CF", 10.8), ("PPS-CF", 9.2), ("PET-CF15", 5.2)]:
             mhits = kb.search(mat_query, table="material_tests")
             assert len(mhits) >= 1, f"Missing material TDS for {mat_query}"
             assert mhits[0]["record"]["modulus_gpa"] == pytest.approx(expected_gpa)
@@ -743,9 +746,9 @@ def test_kb_calibration_against_seeded_builds(tmp_path: Path) -> None:
         rep = run_kb_calibration(kb)
 
     # 6 Monolith builds + 14 mapped community touchstone builds have valid numeric X/Y Hz
-    # (VzBot 330 2WD and both VzBot 235 rows are excluded from the 330 AWD preset + Ender 7 outlier)
+    # Neither 330 2WD build nor either 235 belongs to the VzBot 330 AWD preset.
     assert rep["builds_evaluated"] == 20
-    assert rep["builds_skipped_unmapped"] == 4
+    assert rep["builds_skipped_unmapped"] == 5  # Four VzBots and the injected Ender 7
     assert rep["builds_skipped_invalid_hz"] == 1
     assert rep["presets_evaluated"] >= 6
     assert rep["x_mape_pct"] is not None and rep["x_mape_pct"] >= 0.0
@@ -756,6 +759,8 @@ def test_kb_calibration_against_seeded_builds(tmp_path: Path) -> None:
         assert row["predicted_x_hz"] > 0.0
         assert row["predicted_y_hz"] > 0.0
         assert "Ender 7" not in row["build_name"]
+        assert "VzBot 330 2WD" not in row["build_name"]
+        assert "VzBot 235" not in row["build_name"]
         assert "Bogus Sample Rate" not in row["build_name"]
         if row["measured_x_hz"] is not None:
             expected_err = round(((row["predicted_x_hz"] - row["measured_x_hz"]) / row["measured_x_hz"]) * 100.0, 2)
@@ -949,12 +954,12 @@ def test_cli_kb_end_to_end_smoke(tmp_path: Path) -> None:
     r_seed = runner.invoke(app, ["kb", "seed", "--db", str(db_path), "--json"])
     assert r_seed.exit_code == 0, r_seed.output
     seed_data = json.loads(r_seed.output)
-    assert seed_data["builds_added"] == 24  # 7 monolith + 17 community touchstones
+    assert seed_data["builds_added"] == 25  # 7 Monolith + 18 community touchstones
     assert seed_data["weights_added"] == 23
 
     r_stats = runner.invoke(app, ["kb", "stats", "--db", str(db_path), "--json"])
     assert r_stats.exit_code == 0, r_stats.output
-    assert json.loads(r_stats.output)["builds"] == 24
+    assert json.loads(r_stats.output)["builds"] == seed_data["builds_added"]
 
     r_search = runner.invoke(app, ["kb", "search", "Hanarius", "--db", str(db_path), "--json"])
     assert r_search.exit_code == 0, r_search.output
