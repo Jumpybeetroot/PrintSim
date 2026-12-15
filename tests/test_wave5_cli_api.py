@@ -227,6 +227,29 @@ def test_cli_manifest_and_evaluate_with_manifest() -> None:
     assert ev_data["run_manifest"]["digest"] == m_data["digest"]
 
 
+def test_cli_nozzle_position_matches_manifest_and_build_volume() -> None:
+    spec = str(EXAMPLES_DIR / "ldo_voron_trident_revd_300.yaml")
+    args = [spec, "--nozzle-mm", "75", "300", "125", "--json"]
+    result = RUNNER.invoke(cli_app, ["evaluate", *args, "--no-segments", "--manifest"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    manifest = RUNNER.invoke(cli_app, ["manifest", *args])
+    assert manifest.exit_code == 0, manifest.output
+    assert json.loads(manifest.stdout)["digest"] == report["run_manifest"]["digest"]
+    for settings in (report["geometry"], report["run_manifest"]["numerical_settings"]):
+        assert settings["position_ref"] == "nozzle"
+        assert settings["toolhead_rel_pos"] == [0.25, 1.0, 0.5]
+
+    for subcommand, values, axis in [
+        ("manifest", ["nan", "0", "0"], "X"),
+        ("evaluate", ["0", "-1", "0"], "Y"),
+        ("evaluate", ["0", "0", "251"], "Z"),
+    ]:
+        invalid = RUNNER.invoke(cli_app, [subcommand, spec, "--nozzle-mm", *values])
+        assert invalid.exit_code == 2
+        assert f"{axis} must be between" in invalid.output
+
+
 def test_api_and_wasm_parity_for_wave5_endpoints(tmp_path: Path) -> None:
     _, _, base_spec, cand_spec = _make_pair_specs(tmp_path)
     base_dict = base_spec.model_dump(mode="json")
